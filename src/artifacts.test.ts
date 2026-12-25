@@ -4,9 +4,10 @@ import { createFakeCommandRunner, createMemfsFs } from './__tests__/fakes.js';
 import { readPackageIdentity, resolveArtifacts } from './artifacts.js';
 
 const packageJson = JSON.stringify({ name: 'demo', version: '1.0.0' });
+const BASE_ENV = { PATH: '/usr/bin', HOME: '/root' };
 
 describe('readPackageIdentity', () => {
-	it('reads name and version from the tarball', async () => {
+	it('reads name and version from the tarball with the ambient env', async () => {
 		const runner = createFakeCommandRunner(() => ({
 			exitCode: 0,
 			stdout: packageJson,
@@ -15,13 +16,14 @@ describe('readPackageIdentity', () => {
 		const identity = await readPackageIdentity(
 			runner,
 			'/src/artifacts/demo-1.0.0.tgz',
+			BASE_ENV,
 		);
 		expect(identity).toEqual({ name: 'demo', version: '1.0.0' });
 		expect(runner.calls).toEqual([
 			{
 				command: 'tar',
 				args: ['-xOzf', '/src/artifacts/demo-1.0.0.tgz', 'package/package.json'],
-				options: { cwd: '/', env: {} },
+				options: { cwd: '/', env: BASE_ENV },
 			},
 		]);
 	});
@@ -33,7 +35,7 @@ describe('readPackageIdentity', () => {
 			stderr: 'boom',
 		}));
 		await expect(
-			readPackageIdentity(runner, '/src/broken.tgz'),
+			readPackageIdentity(runner, '/src/broken.tgz', BASE_ENV),
 		).rejects.toThrow('Failed to read package.json');
 	});
 
@@ -44,7 +46,7 @@ describe('readPackageIdentity', () => {
 			stderr: '',
 		}));
 		await expect(
-			readPackageIdentity(runner, '/src/demo.tgz'),
+			readPackageIdentity(runner, '/src/demo.tgz', BASE_ENV),
 		).rejects.toThrow('Invalid package.json');
 	});
 });
@@ -57,9 +59,13 @@ describe('resolveArtifacts', () => {
 			stdout: packageJson,
 			stderr: '',
 		}));
-		const artifacts = await resolveArtifacts(runner, fs, '/src', [
-			{ file: 'artifacts/demo-1.0.0.tgz', install: 'local' },
-		]);
+		const artifacts = await resolveArtifacts(
+			runner,
+			fs,
+			'/src',
+			[{ file: 'artifacts/demo-1.0.0.tgz', install: 'local' }],
+			BASE_ENV,
+		);
 		expect(artifacts).toEqual([
 			{
 				file: 'artifacts/demo-1.0.0.tgz',
@@ -79,9 +85,13 @@ describe('resolveArtifacts', () => {
 			stderr: '',
 		}));
 		await expect(
-			resolveArtifacts(runner, fs, '/src', [
-				{ file: 'missing.tgz', install: 'local' },
-			]),
+			resolveArtifacts(
+				runner,
+				fs,
+				'/src',
+				[{ file: 'missing.tgz', install: 'local' }],
+				BASE_ENV,
+			),
 		).rejects.toThrow('Artifact not found');
 	});
 });

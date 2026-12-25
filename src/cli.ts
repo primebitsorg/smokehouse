@@ -105,7 +105,11 @@ export async function main(
 	const outcomes = await runSmoke(config, {
 		fs: createNodeFs(),
 		runner,
-		nodevm: new FnmNodeVersionManager(runner, env.FNM_DIR ?? '/opt/fnm'),
+		nodevm: new FnmNodeVersionManager(
+			runner,
+			env.FNM_DIR ?? '/opt/fnm',
+			env,
+		),
 		pages: new PlaywrightPageDriver(),
 		paths: {
 			srcDir: options.srcDir,

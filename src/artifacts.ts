@@ -37,11 +37,12 @@ const parseIdentity = (source: string, tgzPath: string): PackageIdentity => {
 export async function readPackageIdentity(
 	runner: CommandRunner,
 	tgzPath: string,
+	env: Record<string, string | undefined>,
 ): Promise<PackageIdentity> {
 	const result = await runner.run(
 		'tar',
 		['-xOzf', tgzPath, 'package/package.json'],
-		{ cwd: '/', env: {} },
+		{ cwd: '/', env },
 	);
 	if (result.exitCode !== 0) {
 		throw new Error(
@@ -56,6 +57,7 @@ export async function resolveArtifacts(
 	fs: WorkspaceFs,
 	srcDir: string,
 	packages: PackageSpec[],
+	env: Record<string, string | undefined>,
 ): Promise<ResolvedArtifact[]> {
 	const artifacts: ResolvedArtifact[] = [];
 	for (const spec of packages) {
@@ -63,7 +65,7 @@ export async function resolveArtifacts(
 		if (!(await fs.exists(artifactPath))) {
 			throw new Error(`Artifact not found: ${artifactPath}`);
 		}
-		const identity = await readPackageIdentity(runner, artifactPath);
+		const identity = await readPackageIdentity(runner, artifactPath, env);
 		artifacts.push({ ...spec, ...identity, path: artifactPath });
 	}
 	return artifacts;

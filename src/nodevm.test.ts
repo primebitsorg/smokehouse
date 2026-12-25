@@ -3,14 +3,16 @@ import { describe, expect, it } from 'vitest';
 import { createFakeCommandRunner } from './__tests__/fakes.js';
 import { FnmNodeVersionManager } from './nodevm.js';
 
+const BASE_ENV = { PATH: '/usr/local/bin:/usr/bin', HOME: '/root' };
+
 describe('FnmNodeVersionManager', () => {
-	it('installs a node version into FNM_DIR', async () => {
+	it('installs a node version into FNM_DIR with the ambient env', async () => {
 		const runner = createFakeCommandRunner(() => ({
 			exitCode: 0,
 			stdout: '',
 			stderr: '',
 		}));
-		const manager = new FnmNodeVersionManager(runner, '/opt/fnm');
+		const manager = new FnmNodeVersionManager(runner, '/opt/fnm', BASE_ENV);
 		await manager.ensure('22');
 		expect(runner.calls).toEqual([
 			{
@@ -18,7 +20,12 @@ describe('FnmNodeVersionManager', () => {
 				args: ['install', '22'],
 				options: {
 					cwd: '/',
-					env: { FNM_DIR: '/opt/fnm', FNM_LOGLEVEL: 'error' },
+					env: {
+						PATH: '/usr/local/bin:/usr/bin',
+						HOME: '/root',
+						FNM_DIR: '/opt/fnm',
+						FNM_LOGLEVEL: 'error',
+					},
 				},
 			},
 		]);
@@ -30,7 +37,7 @@ describe('FnmNodeVersionManager', () => {
 			stdout: '',
 			stderr: 'no network',
 		}));
-		const manager = new FnmNodeVersionManager(runner, '/opt/fnm');
+		const manager = new FnmNodeVersionManager(runner, '/opt/fnm', BASE_ENV);
 		await expect(manager.ensure('22')).rejects.toThrow('fnm install 22 failed');
 	});
 
@@ -40,7 +47,7 @@ describe('FnmNodeVersionManager', () => {
 			stdout: 'v22.1.0',
 			stderr: '',
 		}));
-		const manager = new FnmNodeVersionManager(runner, '/opt/fnm');
+		const manager = new FnmNodeVersionManager(runner, '/opt/fnm', BASE_ENV);
 		const result = await manager.exec('22', 'node', ['-v'], {
 			cwd: '/work',
 			env: { PATH: '/usr/bin', FNM_DIR: '/wrong' },
@@ -52,7 +59,12 @@ describe('FnmNodeVersionManager', () => {
 				args: ['exec', '--using=22', '--', 'node', '-v'],
 				options: {
 					cwd: '/work',
-					env: { PATH: '/usr/bin', FNM_DIR: '/opt/fnm', FNM_LOGLEVEL: 'error' },
+					env: {
+						PATH: '/usr/bin',
+						HOME: '/root',
+						FNM_DIR: '/opt/fnm',
+						FNM_LOGLEVEL: 'error',
+					},
 				},
 			},
 		]);

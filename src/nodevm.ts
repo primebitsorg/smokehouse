@@ -18,6 +18,7 @@ export class FnmNodeVersionManager implements NodeVersionManager {
 	constructor(
 		private readonly runner: CommandRunner,
 		private readonly fnmDir: string,
+		private readonly baseEnv: Record<string, string | undefined>,
 	) {}
 
 	public async ensure(version: string): Promise<void> {
@@ -49,6 +50,11 @@ export class FnmNodeVersionManager implements NodeVersionManager {
 	private fnmEnv(
 		env: Record<string, string | undefined>,
 	): Record<string, string | undefined> {
-		return { ...env, FNM_DIR: this.fnmDir, FNM_LOGLEVEL: 'error' };
+		return {
+			...this.baseEnv,
+			...env,
+			FNM_DIR: this.fnmDir,
+			FNM_LOGLEVEL: 'error',
+		};
 	}
 }

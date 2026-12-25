@@ -52,6 +52,7 @@ export async function runSmoke(
 		deps.fs,
 		deps.paths.srcDir,
 		config.packages,
+		deps.baseEnv,
 	);
 	await deps.fs.mkdirp(deps.paths.outDir);
 

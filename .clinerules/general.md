@@ -25,6 +25,11 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 - Node version manager: **fnm**; `FNM_DIR=/opt/fnm`; every step is spawned as
   `fnm exec --using=<version> -- <cmd>`; `fnm install <version>` once per unique version,
   deduped, before runs start. `FNM_LOGLEVEL=error`.
+- Every spawned process gets the full ambient env (the `env` passed into `main`,
+  `deps.baseEnv`) plus its own overrides — never a partial env such as `env: {}`: a child env
+  without `PATH` cannot resolve `/usr/local/bin/fnm` (`spawn fnm ENOENT`). Hence
+  `FnmNodeVersionManager` takes `baseEnv` in its constructor and `resolveArtifacts` /
+  `readPackageIdentity` take `env`.
 - Manifest is `smoke.yml` at the mount root (`$SMOKE_SRC/smoke.yml`, default `/src`), parsed
   with `yaml`, validated/normalized with `zod` (`src/config.ts`). `expandRuns()` produces the
   `(task × node version)` matrix in declaration order; task `node:` overrides the global list.
