@@ -46,6 +46,13 @@ tasks:
     dir: smoke/project
     scripts: [check]
 
+  # A TypeScript fixture project: `tsc --noEmit` typecheck, then three separate
+  # `.ts` entry files run directly with tsx. Imports carry no `.js` suffixes.
+  - name: typescript
+    type: project
+    dir: smoke/ts
+    scripts: [typecheck, single, batch, languages]
+
   # A page fixture opened in headless Chromium: imports nanoid via an import
   # map from /node_modules (served by the runner) and calls smoke.done().
   - name: page

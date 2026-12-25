@@ -1,0 +1,16 @@
+{
+	"name": "smokehouse-ts-example",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"single": "tsx single.ts",
+		"batch": "tsx batch.ts",
+		"languages": "tsx languages.ts"
+	},
+	"devDependencies": {
+		"@types/node": "^24.19.5",
+		"tsx": "^4.23.16",
+		"typescript": "^5.8.3"
+	}
+}
