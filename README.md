@@ -1,0 +1,237 @@
+# smokehouse
+
+Clean-room smoke tests for packages you are about to publish to npm.
+
+`smokehouse` installs your **packed tarball** — the exact artifact `npm publish` would upload —
+into a fresh consumer project inside a throwaway Linux container that already has Node.js and
+Chromium, then runs the tasks you declared in `smoke.yml`. Every task runs once per Node.js
+version you list. The exit code is `0` only when every task passed on every version.
+
+## Why
+
+A package can work perfectly from your repository and still be broken for users: files missing
+from `files`, a broken `exports` map, a `bin` that does not exist after install, TypeScript types
+that do not resolve, a browser bundle that fails, a CLI that needs a dependency you forgot to
+declare. None of these show up when you run code from `src/` or via workspace links — only the
+packed tarball tells the truth.
+
+`smokehouse` exists to answer one question before publish: **does the package a real user
+installs actually work?**
+
+## Features
+
+- **Tests the tarball, not your repo.** Everything is exercised from `/src/artifacts/*.tgz`
+  installed into a fresh `node_modules`, with `file:` dependencies and `overrides`, so the
+  package always resolves to your archive.
+- **Clean room per run.** Every `(task × Node.js version)` pair gets its own empty workspace,
+  installed with that version's npm; the directory is removed afterwards. Nothing leaks between
+  runs and nothing touches your machine.
+- **Node.js version matrix.** `node: [20, 22]` globally, with per-task `node:` overrides — and
+  the whole lifecycle (fresh dir → pick Node version → install → run) is identical for every
+  task type.
+- **Three task kinds with explicit contracts** — `command` (any shell line), `project` (a
+  fixture with its own `package.json`), `page` (a fixture whose HTML page is built, served and
+  opened in headless Chromium).
+- **Browser included.** Chromium, Playwright and Vite come with the image; the `page` task calls
+  the page, injects `smoke.done()` / `smoke.fail()`, mirrors console output, records page
+  errors, and saves a screenshot on failure to `/out`.
+- **One declarative `smoke.yml`.** No test framework to learn: tests are scripts and programs
+  that consume your package the way a user would.
+- **Fast repeat runs.** Node.js versions and the npm cache live in Docker volumes, so a second
+  run does not re-download anything.
+- **No registry publishing.** No credentials, no prerelease versions, no local registry daemon.
+
+### Compared to other options
+
+| Approach | What it checks | What it misses / costs |
+| --- | --- | --- |
+| Run scripts manually in your repo | your source tree | the packed artifact: missing `files`, broken `exports`/`bin`, install-time issues |
+| `npm publish` a prerelease and install it | the real tarball | registry gets a version you must unpublish; needs auth; slow round-trip |
+| `npm link` / workspaces / `file:` to the source dir | source directory | not the tarball; layout and `files` filtering are not applied |
+| `publint`, `arethetypeswrong` | static packaging/type metadata | no runtime: nothing is installed, imported or executed (can still be run as a `command` task) |
+| Local registry (Verdaccio and alike) | the real tarball | extra daemon and config to maintain; smokehouse needs only Docker |
+| **smokehouse** | the packed tarball installed in a fresh consumer, on a Node.js matrix, in a headless browser if you want | needs Docker; Linux containers only; npm only (see `ROADMAP.md`) |
+
+## Quick start
+
+Build your package and produce the archive you will publish:
+
+```sh
+npm pack                # → my-lib-1.2.3.tgz
+mkdir -p smoke/artifacts && mv my-lib-1.2.3.tgz smoke/artifacts/
+```
+
+Put a manifest and your tests next to it:
+
+```
+.
+├── smoke.yml
+├── smoke/
+│   ├── tests/
+│   │   ├── esm.mjs          # `node smoke/tests/esm.mjs`
+│   │   ├── legacy.cjs       # `node smoke/tests/legacy.cjs`
+│   │   └── cli.sh           # `bash smoke/tests/cli.sh`
+│   ├── project/             # fixture with its own package.json
+│   └── page/index.html      # fixture opened in Chromium
+└── README.md                # reachable inside the container as $SMOKE_SRC/README.md
+```
+
+```sh
+docker run --rm \
+  -v "$PWD:/src:ro" \
+  -v "$PWD/out:/out" \
+  -v smokehouse-fnm:/opt/fnm \
+  -v smokehouse-npm:/root/.npm \
+  -v smokehouse-cache:/root/.cache \
+  primebits/smokehouse
+```
+
+## `smoke.yml`
+
+```yaml
+# Node.js versions this manifest runs on by default. Each task runs once per
+# listed version; a task can override the list with its own `node:` key.
+node: [20, 22]
+
+# Artifacts under test. Paths are relative to the mounted repo root.
+# Each `.tgz` is installed into a fresh consumer project as a `file:` dependency
+# (plus an `overrides` entry, so transitive deps resolve to your tarball too).
+# `install: local` (default) → ./node_modules/<name>, its `bin` in .bin/ (on PATH).
+# `install: global`          → `npm install -g` with a per-run prefix (bin on PATH only,
+#                              the package is NOT importable from the workspace).
+packages:
+  - dist/my-lib-1.2.3.tgz
+  - dist/my-lib-wasm-0.1.0.tgz
+  - dist/my-cli-1.0.0.tgz
+    install: global
+
+# Extra shell lines, run once per run, after the packages are installed,
+# in the workspace of the task.
+setup:
+  - npm install --no-save jsdom
+
+# Every task has: name (unique), type, optional node (override), optional timeoutMs.
+tasks:
+  # `command` — a shell line (or list of lines) executed with `bash -c`.
+  # cwd = the run workspace: ./node_modules has the artifacts, .bin/ is on PATH,
+  # ./smoke is a copy of your repo's smoke/ directory (tests + fixtures).
+  # env: SMOKE_SRC=/src (read-only repo), SMOKE_WORK=<workspace>, SMOKE_OUT=/out.
+  - name: cli
+    type: command
+    node: [20, 22, 24]
+    run: my-cli "$SMOKE_SRC/README.md" | grep -q 'Hello'
+
+  - name: node-esm
+    type: command
+    run: node smoke/tests/esm.mjs
+
+  # `project` — a fixture directory with its own package.json and dependencies.
+  # For each run the runner copies `dir` into the workspace/fixture, injects the
+  # `packages:` artifacts into its package.json (replacing a declared version
+  # range, adding the dependency if missing), runs `npm install`, then `scripts`
+  # in order (`npm run <name>`), then `run:` commands if given.
+  # Exit code of every step decides PASS/FAIL.
+  - name: example-app
+    type: project
+    dir: smoke/example-app
+    scripts: [build, check]
+
+  # `page` — a project with a fixed browser contract, executed in this order:
+  #   1. copy `dir`, inject the artifacts, `npm install` (if package.json exists)
+  #   2. run `build` command (optional; e.g. `npm run build` / `npx webpack`)
+  #   3. serve `serve:` (default `.`) on 127.0.0.1:<random> — `/node_modules/`
+  #      maps to the installed packages, so even an unbundled page works
+  #   4. open `entry:` (default index.html) in headless Chromium
+  #   5. wait for the page to call `smoke.done()`
+  #
+  # PASS: smoke.done() was called and nothing failed.
+  # FAIL: uncaught exception (pageerror), console.error, failed network request,
+  #       timeout, or `smoke.fail('message')`.
+  # A failure screenshot is saved to /out/<task>-node<version>.png; page
+  # console output is streamed to the task log.
+  #
+  # The page gets a tiny injected object: `smoke.done()` and `smoke.fail(msg)`.
+  - name: browser-page
+    type: page
+    dir: smoke/example-app
+    build: npm run build
+    serve: dist
+```
+
+Field reference:
+
+| Field | Location | Default | Meaning |
+| --- | --- | --- | --- |
+| `node` | top level / task | `22` | Node.js version(s) from the list to run on. Task value replaces the global list. |
+| `timeoutMs` | top level / task | `120000` | Per-run timeout cap passed to commands and to the page wait. |
+| `packages[]` | top level | `[]` | Tarballs to install; string shorthand = `{ file, install: 'local' }`. |
+| `setup[]` | top level | `[]` | Shell lines run after installation, once per run. |
+| `tasks[].name` | task | — | Unique name, used in logs, run dir, screenshot name. |
+| `tasks[].type` | task | — | `command` \| `project` \| `page`. |
+| `command.run` | task | — | Shell line or list of lines (`bash -c`). |
+| `project.dir` | task | — | Fixture dir relative to `/src`; must contain `package.json`. |
+| `project.scripts[]` | task | `[]` | npm scripts to run in order (`npm run <name>`). |
+| `project.run` | task | `[]` | Extra shell lines run in the fixture dir after scripts. |
+| `page.dir` | task | — | Fixture dir relative to `/src` (HTML + assets + script). |
+| `page.build` | task | none | Build command run in the fixture copy (any bundler). |
+| `page.serve` | task | `.` | Directory inside the fixture to serve. |
+| `page.entry` | task | `index.html` | File opened in Chromium. |
+
+## Page contract example
+
+```html
+<!doctype html>
+<script type="module">
+	import { nanoid } from 'nanoid'; // via an import map → /node_modules/…
+
+	try {
+		if (nanoid().length === 0) throw new Error('empty id');
+		window.smoke.done();
+	} catch (error) {
+		window.smoke.fail(error.message);
+	}
+</script>
+```
+
+## Output
+
+```
+==> cli @ node 20
+$ my-cli /src/README.md
+PASS cli @ node 20 (0.4s)
+==> browser-page @ node 22
+FAIL browser-page @ node 22 (30.0s): Page check failed: pageerror: boom
+  FAIL browser-page @ node 22: Page check failed: pageerror: boom
+Summary: 3 passed, 1 failed (of 4)
+```
+
+Exit code is `1` when any run failed, `0` otherwise. A failed run never stops the remaining runs.
+
+## Caching
+
+Mount these Docker volumes to keep repeat runs fast:
+
+| Volume | Container path | Holds |
+| --- | --- | --- |
+| any name | `/opt/fnm` (`FNM_DIR`) | Installed Node.js versions (`fnm install`) |
+| any name | `/root/.npm` | npm download cache (`_cacache`) |
+| any name | `/root/.cache` | Misc XDG cache |
+
+Per-run workspaces (`/tmp/smokehouse/<task>@node<version>`) are **not** cached — they are
+created and deleted for every run on purpose. Your repo is mounted read-only at `/src`; `/out`
+is writable for screenshots.
+
+## Examples
+
+`examples/` contains a manifest running against the published `transly` package (and `nanoid`
+for the browser page): `make deps` downloads the tarballs into `examples/artifacts/`
+(gitignored), `make test` runs the unit tests, and `make e2e` builds the image and runs the
+compose stack.
+
+## Limitations
+
+- Linux containers only (Docker required).
+- npm only for now — pnpm is on `ROADMAP.md`.
+- Runs are sequential; there is no parallelism yet (`ROADMAP.md`).
+
+
