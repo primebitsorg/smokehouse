@@ -3,7 +3,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"check": "node check.mjs"
+		"check": "node check.mjs 'How are you?'"
 	},
 	"dependencies": {
 		"commander": "^14.0.0"

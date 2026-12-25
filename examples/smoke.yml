@@ -1,5 +1,9 @@
 # smokehouse demo manifest — exercises every task type against the published
-# `transly` package (and `nanoid` for the browser page).
+# `anylang` package (and `nanoid` for the browser page).
+#
+# Temporary stand-in: transly@2.0.0 ships a broken ESM entry (it imports the
+# directory `anylang/translators`, which Node ESM rejects). Swap back to
+# transly once 2.0.1 is published.
 #
 # Tarballs are downloaded by `make deps` into examples/artifacts/ (gitignored).
 # Run the compose stack with `make e2e`.
@@ -7,7 +11,7 @@
 node: 22
 
 packages:
-  - artifacts/transly-2.0.0.tgz
+  - artifacts/anylang-5.0.3.tgz
   - artifacts/nanoid-6.0.2.tgz
 
 setup:
@@ -15,22 +19,28 @@ setup:
   - npm --version
 
 tasks:
-  # CLI from the installed tarball: its `bin` is in ./node_modules/.bin (on PATH).
+  # Placeholder for the CLI check: anylang ships no `bin`, so nothing from the
+  # tarballs lands in ./node_modules/.bin to run here yet.
   - name: cli
     type: command
-    run: transly --help
+    run: node --version
 
-  # ESM import of the installed package from a script copied with smoke/.
+  # Native ESM import of the installed package: translates a phrase with
+  # GoogleTranslator. anylang has no `exports` map, so its ESM tree is imported
+  # by explicit path (`esm/` carries its own `{"type": "module"}` marker).
   - name: esm
     type: command
     run: node smoke/tests/esm.mjs
 
-  # CJS require of the installed package (`exports.require`).
+  # CJS require of the installed package: `translateBatch` through the CJS
+  # entry. Without `exports`, CommonJS resolves the `anylang/translators`
+  # directory to its index.js.
   - name: cjs
     type: command
     run: node smoke/tests/cjs.cjs
 
-  # A fixture project with its own package.json + dependency (commander).
+  # A fixture project with its own package.json + dependency (commander):
+  # a small CLI that translates the text given on the command line.
   - name: project
     type: project
     dir: smoke/project

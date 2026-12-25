@@ -223,10 +223,11 @@ is writable for screenshots.
 
 ## Examples
 
-`examples/` contains a manifest running against the published `transly` package (and `nanoid`
+`examples/` contains a manifest running against the published `anylang` package (and `nanoid`
 for the browser page): `make deps` downloads the tarballs into `examples/artifacts/`
 (gitignored), `make test` runs the unit tests, and `make e2e` builds the image and runs the
-compose stack.
+compose stack. (`anylang` is a temporary stand-in for `transly`, whose 2.0.0 ESM entry is
+broken; see the header of `examples/smoke.yml`.)
 
 ## Limitations
 

@@ -1,13 +1,14 @@
-import { defineConfig } from 'transly';
+import { GoogleTranslator } from 'anylang/esm/translators/index.js';
 
-const config = defineConfig({
-	sourceLang: 'en',
-	targetLangs: ['de'],
-	localesDir: './locales',
-});
+const translator = new GoogleTranslator();
+const translation = await translator.translate('Hello world', 'en', 'de');
 
-if (typeof config !== 'object' || config === null) {
-	throw new Error('transly ESM entry returned an unexpected config');
+if (typeof translation !== 'string' || translation.trim().length === 0) {
+	throw new Error('GoogleTranslator returned an empty translation');
 }
 
-console.log('esm ok:', Object.keys(config).join(', '));
+if (translation.toLowerCase() === 'hello world') {
+	throw new Error(`expected German text, got the source: "${translation}"`);
+}
+
+console.log(`esm ok: "Hello world" → "${translation}"`);

@@ -1,19 +1,19 @@
 SHELL := /usr/bin/env bash
 
 ARTIFACTS_DIR := examples/artifacts
-TRANSLY_VERSION := 2.0.0
+ANYLANG_VERSION := 5.0.3
 NANOID_VERSION := 6.0.2
 
-TRANSLY_TARBALL := $(ARTIFACTS_DIR)/transly-$(TRANSLY_VERSION).tgz
+ANYLANG_TARBALL := $(ARTIFACTS_DIR)/anylang-$(ANYLANG_VERSION).tgz
 NANOID_TARBALL := $(ARTIFACTS_DIR)/nanoid-$(NANOID_VERSION).tgz
 
 .PHONY: deps test e2e build clean
 
-deps: $(TRANSLY_TARBALL) $(NANOID_TARBALL)
+deps: $(ANYLANG_TARBALL) $(NANOID_TARBALL)
 
-$(TRANSLY_TARBALL):
+$(ANYLANG_TARBALL):
 	mkdir -p $(ARTIFACTS_DIR)
-	npm pack transly@$(TRANSLY_VERSION) --pack-destination $(ARTIFACTS_DIR)
+	npm pack anylang@$(ANYLANG_VERSION) --pack-destination $(ARTIFACTS_DIR)
 
 $(NANOID_TARBALL):
 	mkdir -p $(ARTIFACTS_DIR)

@@ -78,7 +78,7 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
     and returning scripted `{ exitCode, stdout, stderr }`;
   - browser interactions are faked through `PageDriver`;
   - e2e is only the compose stack (`make e2e`).
-- `examples/` uses the published `transly@2.0.0` tarball (and `nanoid@6.0.2` for the page
+- `examples/` uses the published `anylang@5.0.3` tarball (and `nanoid@6.0.2` for the page
   fixture); `make deps` downloads them into `examples/artifacts/` which is gitignored.
   `compose.yml` builds `./src/Dockerfile` with context = package root and mounts
   `./examples:/src:ro`, `./out:/out`, plus the three cache volumes.
