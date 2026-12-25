@@ -30,7 +30,7 @@ native Node ESM. Installing the real tarball into an empty project failed immedi
 `ERR_UNSUPPORTED_DIR_IMPORT`, while `require()` of the same package passed.
 
 **"OK, but why not add that check to my CI?"** — Do it; that is exactly how `smokehouse` is
-used. CI answers *when and where* a job runs; `smokehouse` answers *what* it runs. Hand-writing
+used. CI answers _when and where_ a job runs; `smokehouse` answers _what_ it runs. Hand-writing
 the harness in a workflow or a Makefile means re-implementing, for every repository: a Node.js
 version matrix (version manager, installs, caches), `npm pack` plus a clean install as a
 `file:` dependency with `overrides` (or a global prefix and `PATH`), a fresh workspace per run
@@ -47,6 +47,34 @@ CI.
 pages), not a replacement for unit tests or source typechecking, and not a CI system — it is
 one step you run inside CI, against the exact bytes you are about to publish. It answers one
 question before publish: **does the package a real user installs actually work?**
+
+## Smoke tests are examples
+
+A task in `smoke.yml` is not an abstract unit test of your package's internals. It is a small,
+runnable example of using your package the way a consumer will: a command line, a script that
+imports the package, a fixture project, an HTML page. You write the scenario a real user should
+succeed at, and `smokehouse` runs it against the exact tarball you are about to publish — in a
+clean installation, on every Node.js version you claim to support, in a real browser if the
+scenario needs one.
+
+That makes one set of files do three jobs at once:
+
+- **End-to-end verification.** Every example is a real integration test of the shipped artifact:
+  install it, import it, start it, open it — the same steps your users take.
+- **Self-documenting usage.** The `smoke/` directory becomes a gallery of minimal, working
+  examples: how the package is installed, imported (ESM and CJS), configured, called from a CLI,
+  embedded in a server, loaded in a browser page.
+- **Documentation that cannot rot.** When the package changes and an example stops working,
+  `smokehouse` fails the run — the fix is a working example again. Examples are executed minutes
+  before a release ships.
+
+So adopting `smokehouse` gives more than a release gate: you end up with a `smoke.yml` and a
+`smoke/` directory that answer "how do I actually use this package?" with code that was run —
+and passed — on every version you support.
+
+`examples/` in this repository applies the same idea to `smokehouse` itself: manifests and
+fixtures using popular published packages — server-side and front-end — that exercise every task
+kind in a realistic setup.
 
 ## Features
 
@@ -73,16 +101,16 @@ question before publish: **does the package a real user installs actually work?*
 
 ### Compared to other options
 
-| Approach | What it checks | What it misses / costs |
-| --- | --- | --- |
-| Run scripts manually in your repo | your source tree | the packed artifact: missing `files`, broken `exports`/`bin`, install-time issues |
-| Your CI test suite | your repo, its devDependencies, your test runner's resolver | the packed artifact: `files`, `exports`/`bin`, undeclared dependencies, other Node.js versions |
-| Hand-written Makefile / shell script | whatever you remembered to script | isolation, matrix, browser provisioning, caches, reporting — re-built per repository, tied to the host toolchain |
-| `npm publish` a prerelease and install it | the real tarball | registry gets a version you must unpublish; needs auth; slow round-trip |
-| `npm link` / workspaces / `file:` to the source dir | source directory | not the tarball; layout and `files` filtering are not applied |
-| `publint`, `arethetypeswrong` | static packaging/type metadata | no runtime: nothing is installed, imported or executed (can still be run as a `command` task) |
-| Local registry (Verdaccio and alike) | the real tarball | extra daemon and config to maintain; smokehouse needs only Docker |
-| **smokehouse** | the packed tarball installed in a fresh consumer, on a Node.js matrix, in a headless browser if you want | needs Docker; Linux containers only; npm only (see `ROADMAP.md`) |
+| Approach                                            | What it checks                                                                                           | What it misses / costs                                                                                           |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Run scripts manually in your repo                   | your source tree                                                                                         | the packed artifact: missing `files`, broken `exports`/`bin`, install-time issues                                |
+| Your CI test suite                                  | your repo, its devDependencies, your test runner's resolver                                              | the packed artifact: `files`, `exports`/`bin`, undeclared dependencies, other Node.js versions                   |
+| Hand-written Makefile / shell script                | whatever you remembered to script                                                                        | isolation, matrix, browser provisioning, caches, reporting — re-built per repository, tied to the host toolchain |
+| `npm publish` a prerelease and install it           | the real tarball                                                                                         | registry gets a version you must unpublish; needs auth; slow round-trip                                          |
+| `npm link` / workspaces / `file:` to the source dir | source directory                                                                                         | not the tarball; layout and `files` filtering are not applied                                                    |
+| `publint`, `arethetypeswrong`                       | static packaging/type metadata                                                                           | no runtime: nothing is installed, imported or executed (can still be run as a `command` task)                    |
+| Local registry (Verdaccio and alike)                | the real tarball                                                                                         | extra daemon and config to maintain; smokehouse needs only Docker                                                |
+| **smokehouse**                                      | the packed tarball installed in a fresh consumer, on a Node.js matrix, in a headless browser if you want | needs Docker; Linux containers only; npm only (see `ROADMAP.md`)                                                 |
 
 ## Quick start
 
@@ -151,14 +179,14 @@ The command exits with the runner's exit code (`0` when every run passed).
 
 Images are published to GitHub Container Registry: `ghcr.io/primebitsorg/smokehouse`.
 
-| Tag | Meaning | Moves? |
-| --- | --- | --- |
-| `latest` | Newest stable release — never a PR build | on each release |
-| `0.1.0` | Exact release version — pin this in CI | never |
-| `0.1`, `0` | Floating minor / major release lines | on each release |
-| `dev` | Newest published image of any kind, including PR previews — do not pin | every publish |
-| `pr-123` | Preview built from pull request #123 | on each push to that PR |
-| `pr-123-abc1234` | Preview pinned to one commit of that PR | never |
+| Tag              | Meaning                                                                | Moves?                  |
+| ---------------- | ---------------------------------------------------------------------- | ----------------------- |
+| `latest`         | Newest stable release — never a PR build                               | on each release         |
+| `0.1.0`          | Exact release version — pin this in CI                                 | never                   |
+| `0.1`, `0`       | Floating minor / major release lines                                   | on each release         |
+| `dev`            | Newest published image of any kind, including PR previews — do not pin | every publish           |
+| `pr-123`         | Preview built from pull request #123                                   | on each push to that PR |
+| `pr-123-abc1234` | Preview pinned to one commit of that PR                                | never                   |
 
 ```sh
 docker pull ghcr.io/primebitsorg/smokehouse:latest    # newest stable
@@ -241,36 +269,36 @@ tasks:
 
 Field reference:
 
-| Field | Location | Default | Meaning |
-| --- | --- | --- | --- |
-| `node` | top level / task | `22` | Node.js version(s) from the list to run on. Task value replaces the global list. |
-| `timeoutMs` | top level / task | `120000` | Per-run timeout cap passed to commands and to the page wait. |
-| `packages[]` | top level | `[]` | Tarballs to install; string shorthand = `{ file, install: 'local' }`. |
-| `setup[]` | top level | `[]` | Shell lines run after installation, once per run. |
-| `tasks[].name` | task | — | Unique name, used in logs, run dir, screenshot name. |
-| `tasks[].type` | task | — | `command` \| `project` \| `page`. |
-| `command.run` | task | — | Shell line or list of lines (`bash -c`). |
-| `project.dir` | task | — | Fixture dir relative to `/src`; must contain `package.json`. |
-| `project.scripts[]` | task | `[]` | npm scripts to run in order (`npm run <name>`). |
-| `project.run` | task | `[]` | Extra shell lines run in the fixture dir after scripts. |
-| `page.dir` | task | — | Fixture dir relative to `/src` (HTML + assets + script). |
-| `page.build` | task | none | Build command run in the fixture copy (any bundler). |
-| `page.serve` | task | `.` | Directory inside the fixture to serve. |
-| `page.entry` | task | `index.html` | File opened in Chromium. |
+| Field               | Location         | Default      | Meaning                                                                          |
+| ------------------- | ---------------- | ------------ | -------------------------------------------------------------------------------- |
+| `node`              | top level / task | `22`         | Node.js version(s) from the list to run on. Task value replaces the global list. |
+| `timeoutMs`         | top level / task | `120000`     | Per-run timeout cap passed to commands and to the page wait.                     |
+| `packages[]`        | top level        | `[]`         | Tarballs to install; string shorthand = `{ file, install: 'local' }`.            |
+| `setup[]`           | top level        | `[]`         | Shell lines run after installation, once per run.                                |
+| `tasks[].name`      | task             | —            | Unique name, used in logs, run dir, screenshot name.                             |
+| `tasks[].type`      | task             | —            | `command` \| `project` \| `page`.                                                |
+| `command.run`       | task             | —            | Shell line or list of lines (`bash -c`).                                         |
+| `project.dir`       | task             | —            | Fixture dir relative to `/src`; must contain `package.json`.                     |
+| `project.scripts[]` | task             | `[]`         | npm scripts to run in order (`npm run <name>`).                                  |
+| `project.run`       | task             | `[]`         | Extra shell lines run in the fixture dir after scripts.                          |
+| `page.dir`          | task             | —            | Fixture dir relative to `/src` (HTML + assets + script).                         |
+| `page.build`        | task             | none         | Build command run in the fixture copy (any bundler).                             |
+| `page.serve`        | task             | `.`          | Directory inside the fixture to serve.                                           |
+| `page.entry`        | task             | `index.html` | File opened in Chromium.                                                         |
 
 ## Page contract example
 
 ```html
 <!doctype html>
 <script type="module">
-	import { nanoid } from 'nanoid'; // via an import map → /node_modules/…
+  import { nanoid } from "nanoid"; // via an import map → /node_modules/…
 
-	try {
-		if (nanoid().length === 0) throw new Error('empty id');
-		window.smoke.done();
-	} catch (error) {
-		window.smoke.fail(error.message);
-	}
+  try {
+    if (nanoid().length === 0) throw new Error("empty id");
+    window.smoke.done();
+  } catch (error) {
+    window.smoke.fail(error.message);
+  }
 </script>
 ```
 
@@ -292,11 +320,11 @@ Exit code is `1` when any run failed, `0` otherwise. A failed run never stops th
 
 Mount these Docker volumes to keep repeat runs fast:
 
-| Volume | Container path | Holds |
-| --- | --- | --- |
+| Volume   | Container path         | Holds                                      |
+| -------- | ---------------------- | ------------------------------------------ |
 | any name | `/opt/fnm` (`FNM_DIR`) | Installed Node.js versions (`fnm install`) |
-| any name | `/root/.npm` | npm download cache (`_cacache`) |
-| any name | `/root/.cache` | Misc XDG cache |
+| any name | `/root/.npm`           | npm download cache (`_cacache`)            |
+| any name | `/root/.cache`         | Misc XDG cache                             |
 
 Per-run workspaces (`/tmp/smokehouse/<task>@node<version>`) are **not** cached — they are
 created and deleted for every run on purpose. Your repo is mounted read-only at `/src`; `/out`
@@ -322,5 +350,3 @@ same-repository PRs.
 - Linux containers only (Docker required).
 - npm only for now — pnpm is on `ROADMAP.md`.
 - Runs are sequential; there is no parallelism yet (`ROADMAP.md`).
-
-
