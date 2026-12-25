@@ -8,7 +8,11 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 ## Product decisions
 
 - Package is **private** (`"private": true`); nothing is published to npm. Only the Docker
-  image is published, under the `primebits` namespace (`primebits/smokehouse`).
+  image is published, to GitHub Container Registry as `ghcr.io/primebitsorg/smokehouse`.
+- Image tags: `latest` = newest stable release only; `X.Y.Z` immutable + moving `X.Y`/`X`;
+  `dev` = newest published image of any kind (including PR previews, do not pin); PR previews
+  are `pr-<number>` and `pr-<number>-<sha>`. Releases are driven by the `package.json` version
+  on `main` (idempotent when the version tag already exists).
 - Base image is `mcr.microsoft.com/playwright:v1.52.0-noble` (already pulled; update later),
   running Playwright `playwright@1.52.0` to match its Chromium.
 - TypeScript only. The runtime image contains compiled `dist/` + production `node_modules`

@@ -83,7 +83,29 @@ docker run --rm \
   -v smokehouse-fnm:/opt/fnm \
   -v smokehouse-npm:/root/.npm \
   -v smokehouse-cache:/root/.cache \
-  primebits/smokehouse
+  ghcr.io/primebitsorg/smokehouse:0.1.0
+```
+
+Pin an exact version in CI; use `:latest` to always get the newest stable release.
+
+## Image tags
+
+Images are published to GitHub Container Registry: `ghcr.io/primebitsorg/smokehouse`.
+
+| Tag | Meaning | Moves? |
+| --- | --- | --- |
+| `latest` | Newest stable release — never a PR build | on each release |
+| `0.1.0` | Exact release version — pin this in CI | never |
+| `0.1`, `0` | Floating minor / major release lines | on each release |
+| `dev` | Newest published image of any kind, including PR previews — do not pin | every publish |
+| `pr-123` | Preview built from pull request #123 | on each push to that PR |
+| `pr-123-abc1234` | Preview pinned to one commit of that PR | never |
+
+```sh
+docker pull ghcr.io/primebitsorg/smokehouse:latest    # newest stable
+docker pull ghcr.io/primebitsorg/smokehouse:0.1.0     # predictable CI runs
+docker pull ghcr.io/primebitsorg/smokehouse:dev       # try the latest changes
+docker pull ghcr.io/primebitsorg/smokehouse:pr-123    # preview a pull request
 ```
 
 ## `smoke.yml`
@@ -228,6 +250,13 @@ for the browser page): `make deps` downloads the tarballs into `examples/artifac
 (gitignored), `make test` runs the unit tests, and `make e2e` builds the image and runs the
 compose stack. (`anylang` is a temporary stand-in for `transly`, whose 2.0.0 ESM entry is
 broken; see the header of `examples/smoke.yml`.)
+
+## Releasing
+
+Bump `version` in `package.json` on `main`: CI runs the tests and publishes `X.Y.Z`, `X.Y`, `X`,
+`latest` and `dev` to `ghcr.io/primebitsorg/smokehouse`, plus a `vX.Y.Z` GitHub release.
+Pull requests publish preview tags (`pr-<number>`, `pr-<number>-<sha>`, `dev`) for
+same-repository PRs.
 
 ## Limitations
 
