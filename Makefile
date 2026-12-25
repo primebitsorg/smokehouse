@@ -29,7 +29,7 @@ build:
 	docker compose build
 
 e2e: deps
-	docker compose up --build --abort-on-container-exit --exit-code-from smoke
+	docker compose run --rm --build -T smoke
 
 clean:
 	rm -rf $(ARTIFACTS_DIR) out dist node_modules
