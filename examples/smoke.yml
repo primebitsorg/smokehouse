@@ -1,0 +1,45 @@
+# smokehouse demo manifest — exercises every task type against the published
+# `transly` package (and `nanoid` for the browser page).
+#
+# Tarballs are downloaded by `make deps` into examples/artifacts/ (gitignored).
+# Run the compose stack with `make e2e`.
+
+node: 22
+
+packages:
+  - artifacts/transly-2.0.0.tgz
+  - artifacts/nanoid-6.0.2.tgz
+
+setup:
+  - node --version
+  - npm --version
+
+tasks:
+  # CLI from the installed tarball: its `bin` is in ./node_modules/.bin (on PATH).
+  - name: cli
+    type: command
+    run: transly --help
+
+  # ESM import of the installed package from a script copied with smoke/.
+  - name: esm
+    type: command
+    run: node smoke/tests/esm.mjs
+
+  # CJS require of the installed package (`exports.require`).
+  - name: cjs
+    type: command
+    run: node smoke/tests/cjs.cjs
+
+  # A fixture project with its own package.json + dependency (commander).
+  - name: project
+    type: project
+    dir: smoke/project
+    scripts: [check]
+
+  # A page fixture opened in headless Chromium: imports nanoid via an import
+  # map from /node_modules (served by the runner) and calls smoke.done().
+  - name: page
+    type: page
+    dir: smoke/page
+    serve: .
+    entry: index.html

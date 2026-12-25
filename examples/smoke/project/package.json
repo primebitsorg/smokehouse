@@ -1,0 +1,11 @@
+{
+	"name": "smokehouse-project-example",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"check": "node check.mjs"
+	},
+	"dependencies": {
+		"commander": "^14.0.0"
+	}
+}

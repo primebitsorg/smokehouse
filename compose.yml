@@ -1,0 +1,18 @@
+name: smokehouse
+
+services:
+  smoke:
+    build:
+      context: .
+      dockerfile: src/Dockerfile
+    volumes:
+      - ./examples:/src:ro
+      - ./out:/out
+      - smoke-fnm:/opt/fnm
+      - smoke-npm:/root/.npm
+      - smoke-cache:/root/.cache
+
+volumes:
+  smoke-fnm:
+  smoke-npm:
+  smoke-cache:

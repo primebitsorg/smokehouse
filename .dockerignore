@@ -1,0 +1,12 @@
+node_modules
+dist
+out
+examples
+Makefile
+README.md
+ROADMAP.md
+compose.yml
+.gitignore
+.clinerules
+**/*.test.ts
+src/__tests__

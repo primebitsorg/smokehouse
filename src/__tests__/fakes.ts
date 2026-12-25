@@ -1,0 +1,145 @@
+import { createFsFromVolume, Volume } from 'memfs';
+
+import type { PageDriver, PageRequest, PageResult } from '../browser.js';
+import type {
+	CommandOptions,
+	CommandResult,
+	CommandRunner,
+} from '../command.js';
+import type { WorkspaceFs } from '../fs.js';
+import type { NodeVersionManager } from '../nodevm.js';
+
+export type RecordedRun = {
+	command: string;
+	args: string[];
+	options: CommandOptions;
+};
+
+export type RecordedExec = {
+	version: string;
+	command: string;
+	args: string[];
+	options: CommandOptions;
+};
+
+type MemfsPromises = {
+	readFile(path: string, encoding?: 'utf8'): Promise<string | Uint8Array>;
+	writeFile(path: string, data: string | Uint8Array): Promise<void>;
+	mkdir(path: string, options?: { recursive?: boolean }): Promise<unknown>;
+	readdir(
+		path: string,
+		options: { withFileTypes: true },
+	): Promise<Array<{ name: string; isDirectory(): boolean }>>;
+	rm(
+		path: string,
+		options?: { recursive?: boolean; force?: boolean },
+	): Promise<void>;
+	stat(path: string): Promise<unknown>;
+};
+
+export function createMemfsFs(files: Record<string, string>): {
+	fs: WorkspaceFs;
+	readText(path: string): string;
+	exists(path: string): boolean;
+} {
+	const volume = Volume.fromJSON(files);
+	const nodeFs = createFsFromVolume(volume) as unknown as {
+		readFileSync(path: string, encoding: 'utf8'): string;
+		existsSync(path: string): boolean;
+		promises: MemfsPromises;
+	};
+	const promises = nodeFs.promises;
+
+	const fs: WorkspaceFs = {
+		readText: (file) => promises.readFile(file, 'utf8') as Promise<string>,
+		writeText: async (file, data) => {
+			await promises.writeFile(file, data);
+		},
+		readBytes: async (file) => {
+			const data = await promises.readFile(file);
+			return typeof data === 'string'
+				? new Uint8Array(Buffer.from(data, 'utf8'))
+				: new Uint8Array(data);
+		},
+		writeBytes: async (file, data) => {
+			await promises.writeFile(file, data);
+		},
+		mkdirp: async (dir) => {
+			await promises.mkdir(dir, { recursive: true });
+		},
+		listDir: async (dir) => {
+			const entries = await promises.readdir(dir, { withFileTypes: true });
+			return entries.map((entry) => ({
+				name: entry.name,
+				directory: entry.isDirectory(),
+			}));
+		},
+		rmrf: async (target) => {
+			await promises.rm(target, { recursive: true, force: true });
+		},
+		exists: async (target) => {
+			try {
+				await promises.stat(target);
+				return true;
+			} catch {
+				return false;
+			}
+		},
+	};
+
+	return {
+		fs,
+		readText: (path) => nodeFs.readFileSync(path, 'utf8'),
+		exists: (path) => nodeFs.existsSync(path),
+	};
+}
+
+export function createFakeCommandRunner(
+	respond: (run: RecordedRun) => CommandResult,
+): CommandRunner & { calls: RecordedRun[] } {
+	const calls: RecordedRun[] = [];
+	return {
+		calls,
+		run: async (command, args, options) => {
+			const record: RecordedRun = { command, args, options };
+			calls.push(record);
+			return respond(record);
+		},
+	};
+}
+
+export function createFakeNodeVersionManager(
+	respond?: (call: RecordedExec) => CommandResult | undefined,
+): {
+	manager: NodeVersionManager;
+	ensured: string[];
+	execs: RecordedExec[];
+} {
+	const ensured: string[] = [];
+	const execs: RecordedExec[] = [];
+	const manager: NodeVersionManager = {
+		ensure: async (version) => {
+			ensured.push(version);
+		},
+		exec: async (version, command, args, options) => {
+			const call: RecordedExec = { version, command, args, options };
+			execs.push(call);
+			return respond?.(call) ?? { exitCode: 0, stdout: '', stderr: '' };
+		},
+	};
+	return { manager, ensured, execs };
+}
+
+export function createFakePageDriver(result: PageResult): {
+	driver: PageDriver;
+	requests: PageRequest[];
+} {
+	const requests: PageRequest[] = [];
+	const driver: PageDriver = {
+		openPage: async (request) => {
+			requests.push(request);
+			return result;
+		},
+	};
+	return { driver, requests };
+}
