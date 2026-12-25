@@ -88,6 +88,33 @@ docker run --rm \
 
 Pin an exact version in CI; use `:latest` to always get the newest stable release.
 
+## Docker Compose
+
+Put this `compose.yml` next to your `smoke.yml`:
+
+```yaml
+services:
+  smoke:
+    image: ghcr.io/primebitsorg/smokehouse:0.1.0
+    volumes:
+      - .:/src:ro
+      - ./out:/out
+      - smoke-fnm:/opt/fnm
+      - smoke-npm:/root/.npm
+      - smoke-cache:/root/.cache
+
+volumes:
+  smoke-fnm:
+  smoke-npm:
+  smoke-cache:
+```
+
+```sh
+docker compose run --rm smoke
+```
+
+The command exits with the runner's exit code (`0` when every run passed).
+
 ## Image tags
 
 Images are published to GitHub Container Registry: `ghcr.io/primebitsorg/smokehouse`.
