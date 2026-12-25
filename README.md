@@ -7,16 +7,46 @@ into a fresh consumer project inside a throwaway Linux container that already ha
 Chromium, then runs the tasks you declared in `smoke.yml`. Every task runs once per Node.js
 version you list. The exit code is `0` only when every task passed on every version.
 
-## Why
+## Why not just CI or a Makefile?
 
-A package can work perfectly from your repository and still be broken for users: files missing
-from `files`, a broken `exports` map, a `bin` that does not exist after install, TypeScript types
-that do not resolve, a browser bundle that fails, a CLI that needs a dependency you forgot to
-declare. None of these show up when you run code from `src/` or via workspace links — only the
-packed tarball tells the truth.
+Because your CI tests the repository, while users install the tarball. Those are two different
+artifacts with different rules, and nearly every "green CI, broken release" bug lives in the
+gap between them:
 
-`smokehouse` exists to answer one question before publish: **does the package a real user
-installs actually work?**
+- CI runs the source tree with `node_modules` populated by devDependencies; hoisting makes
+  undeclared dependencies look fine.
+- Tests usually run through a bundler/test-runner resolver that is more permissive than Node
+  (directories, extensionless paths, path aliases); the emitted `dist/` and the `exports` map
+  are never exercised from a clean install.
+- Whatever Node.js version the runner happens to have is tested, not the versions you claim in
+  `engines`.
+- Real failures: a file missing from `files`, a wrong `exports` condition, a `bin` that does
+  not exist after install, a dependency forgotten in `dependencies`, an import that works in
+  Vite but is illegal in Node ESM, TypeScript types that do not resolve for consumers.
+
+We hit this while building the demo: `transly@2.0.0` shipped an ESM entry that imported a
+dependency's directory subpath — legal in CJS and in bundler/test-runner resolvers, illegal in
+native Node ESM. Installing the real tarball into an empty project failed immediately with
+`ERR_UNSUPPORTED_DIR_IMPORT`, while `require()` of the same package passed.
+
+**"OK, but why not add that check to my CI?"** — Do it; that is exactly how `smokehouse` is
+used. CI answers *when and where* a job runs; `smokehouse` answers *what* it runs. Hand-writing
+the harness in a workflow or a Makefile means re-implementing, for every repository: a Node.js
+version matrix (version manager, installs, caches), `npm pack` plus a clean install as a
+`file:` dependency with `overrides` (or a global prefix and `PATH`), a fresh workspace per run
+with the repository mounted read-only, Chromium and its system libraries for page tests,
+timeouts, failure isolation, a summary and exit codes.
+
+**"Then why not a Makefile?"** — For one Node.js version, no browser and no fixtures, a short
+script is fine. Past that, the Makefile grows into a bespoke harness that every repository
+writes differently and that is only as reproducible as the machine running it. `smokehouse`
+ships those guarantees as one pinned image that behaves the same locally (`docker run`) and in
+CI.
+
+`smokehouse` is not a test framework (tests are ordinary commands, fixture projects and HTML
+pages), not a replacement for unit tests or source typechecking, and not a CI system — it is
+one step you run inside CI, against the exact bytes you are about to publish. It answers one
+question before publish: **does the package a real user installs actually work?**
 
 ## Features
 
@@ -46,6 +76,8 @@ installs actually work?**
 | Approach | What it checks | What it misses / costs |
 | --- | --- | --- |
 | Run scripts manually in your repo | your source tree | the packed artifact: missing `files`, broken `exports`/`bin`, install-time issues |
+| Your CI test suite | your repo, its devDependencies, your test runner's resolver | the packed artifact: `files`, `exports`/`bin`, undeclared dependencies, other Node.js versions |
+| Hand-written Makefile / shell script | whatever you remembered to script | isolation, matrix, browser provisioning, caches, reporting — re-built per repository, tied to the host toolchain |
 | `npm publish` a prerelease and install it | the real tarball | registry gets a version you must unpublish; needs auth; slow round-trip |
 | `npm link` / workspaces / `file:` to the source dir | source directory | not the tarball; layout and `files` filtering are not applied |
 | `publint`, `arethetypeswrong` | static packaging/type metadata | no runtime: nothing is installed, imported or executed (can still be run as a `command` task) |
