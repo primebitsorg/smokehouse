@@ -8,7 +8,7 @@
 # Tarballs are downloaded by `make deps` into examples/artifacts/ (gitignored).
 # Run the compose stack with `make e2e`.
 
-node: 22
+node: [22, 24]
 
 packages:
   - artifacts/anylang-5.0.3.tgz
@@ -23,7 +23,7 @@ tasks:
   # tarballs lands in ./node_modules/.bin to run here yet.
   - name: cli
     type: command
-    run: node --version
+    run: "echo We are on node `node --version`"
 
   # Native ESM import of the installed package: translates a phrase with
   # GoogleTranslator. anylang has no `exports` map, so its ESM tree is imported
