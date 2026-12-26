@@ -1,3 +1,4 @@
+import semver from 'semver';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 
@@ -8,10 +9,23 @@ export type PackageSpec = {
 	install: PackageInstallMode;
 };
 
+export type PackageManagerName = 'npm' | 'pnpm' | 'yarn';
+export type PackageManagerOnIncompatible = 'skip' | 'error';
+
+export type PackageManagerSpec = {
+	name: PackageManagerName;
+	version: string | null;
+	label: string;
+	args: string[];
+	ignoreScripts: boolean;
+	onIncompatible: PackageManagerOnIncompatible;
+};
+
 export type Task = {
 	name: string;
 	dir: string | null;
 	packages: PackageSpec[];
+	packageManagers: PackageManagerSpec[];
 	scripts: string[];
 	run: string[];
 	artifacts: string[];
@@ -23,6 +37,7 @@ export type SmokeConfig = {
 	nodeVersions: string[];
 	timeoutMs: number;
 	packages: PackageSpec[];
+	packageManagers: PackageManagerSpec[];
 	tasks: Task[];
 };
 
@@ -80,11 +95,51 @@ const packageSchema = z.union([
 	}),
 ]);
 
+const packageManagerNameSchema = z.enum(['npm', 'pnpm', 'yarn']);
+const packageManagerLabelSchema = z
+	.string()
+	.min(1)
+	.regex(/^[A-Za-z0-9._-]+$/, {
+		message: 'must contain only letters, digits, ".", "_" and "-"',
+	})
+	.refine((value) => value !== '.' && value !== '..', {
+		message: 'must not be "." or ".."',
+	});
+const packageManagerVersionSchema = z
+	.string()
+	.trim()
+	.min(1)
+	.refine(
+		(value) =>
+			value.toLowerCase() === 'latest' || semver.validRange(value) !== null,
+		{
+			message:
+				'must be "latest", a version (4.19.0), partial (4.19) or a semver range (>=4)',
+		},
+	);
+const packageManagerObjectSchema = z.strictObject({
+	name: packageManagerNameSchema,
+	version: packageManagerVersionSchema.optional(),
+	label: packageManagerLabelSchema.optional(),
+	args: z.array(z.string().min(1)).optional(),
+	ignoreScripts: z.boolean().optional(),
+	onIncompatible: z.enum(['skip', 'error']).optional(),
+});
+const packageManagerSchema = z.union([
+	packageManagerNameSchema,
+	packageManagerObjectSchema,
+]);
+const packageManagerListSchema = z.union([
+	packageManagerSchema,
+	z.array(packageManagerSchema).min(1),
+]);
+
 const taskSchema = z
 	.strictObject({
 		name: z.string().min(1),
 		dir: relativePathSchema.optional(),
 		packages: z.array(packageSchema).optional(),
+		pm: packageManagerListSchema.optional(),
 		scripts: stepListSchema.optional(),
 		run: stepListSchema.optional(),
 		artifacts: z.array(artifactPathSchema).optional(),
@@ -99,6 +154,7 @@ const configSchema = z.strictObject({
 	node: nodeListSchema.optional(),
 	timeoutMs: z.number().int().positive().optional(),
 	packages: z.array(packageSchema).optional(),
+	pm: packageManagerListSchema.optional(),
 	tasks: z.array(taskSchema).min(1),
 });
 
@@ -123,6 +179,60 @@ const normalizePackages = (
 			? { file: entry, install: 'local' as const }
 			: { file: entry.file, install: entry.install ?? 'local' },
 	);
+
+type RawPackageManagerObject = {
+	name: PackageManagerName;
+	version?: string;
+	label?: string;
+	args?: string[];
+	ignoreScripts?: boolean;
+	onIncompatible?: PackageManagerOnIncompatible;
+};
+
+type RawPackageManager = PackageManagerName | RawPackageManagerObject;
+
+const normalizePackageManagers = (
+	entries: RawPackageManager[],
+): PackageManagerSpec[] => {
+	const normalized = entries.map((entry): PackageManagerSpec => {
+		const object: RawPackageManagerObject =
+			typeof entry === 'string' ? { name: entry } : entry;
+		return {
+			name: object.name,
+			version: object.version === undefined ? null : object.version,
+			label: object.label ?? object.name,
+			args: object.args ?? [],
+			ignoreScripts: object.ignoreScripts ?? false,
+			onIncompatible: object.onIncompatible ?? 'error',
+		};
+	});
+	for (const pm of normalized) {
+		if (pm.name === 'npm' && pm.version !== null) {
+			throw new ConfigError(
+				'npm version follows the selected Node.js version; pin a Node version instead',
+			);
+		}
+	}
+	const labels = new Set<string>();
+	for (const pm of normalized) {
+		if (labels.has(pm.label)) {
+			throw new ConfigError(`Duplicate package manager label: ${pm.label}`);
+		}
+		labels.add(pm.label);
+	}
+	return normalized;
+};
+
+const DEFAULT_PACKAGE_MANAGERS: PackageManagerSpec[] = [
+	{
+		name: 'npm',
+		version: null,
+		label: 'npm',
+		args: [],
+		ignoreScripts: false,
+		onIncompatible: 'error',
+	},
+];
 
 export function loadConfig(source: string): SmokeConfig {
 	let document: unknown;
@@ -152,6 +262,12 @@ export function loadConfig(source: string): SmokeConfig {
 			: normalizeNodeVersions(raw.node);
 	const globalTimeoutMs = raw.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	const packages = normalizePackages(raw.packages ?? []);
+	const packageManagers =
+		raw.pm === undefined
+			? DEFAULT_PACKAGE_MANAGERS
+			: normalizePackageManagers(
+					Array.isArray(raw.pm) ? raw.pm : [raw.pm],
+				);
 
 	const seen = new Set<string>();
 	const tasks: Task[] = raw.tasks.map((task) => {
@@ -164,6 +280,12 @@ export function loadConfig(source: string): SmokeConfig {
 			name: task.name,
 			dir: task.dir ?? null,
 			packages: normalizePackages(task.packages ?? []),
+			packageManagers:
+				task.pm === undefined
+					? packageManagers
+					: normalizePackageManagers(
+							Array.isArray(task.pm) ? task.pm : [task.pm],
+						),
 			scripts: normalizeList(task.scripts),
 			run: normalizeList(task.run),
 			artifacts: task.artifacts ?? [],
@@ -179,6 +301,7 @@ export function loadConfig(source: string): SmokeConfig {
 		nodeVersions: globalNodeVersions,
 		timeoutMs: globalTimeoutMs,
 		packages,
+		packageManagers,
 		tasks,
 	};
 }

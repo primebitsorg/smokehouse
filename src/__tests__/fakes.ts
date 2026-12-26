@@ -1,11 +1,16 @@
 import { createFsFromVolume, Volume } from 'memfs';
 
 import type {
-	CommandOptions,
 	CommandResult,
+	CommandOptions,
 	CommandRunner,
 } from '../command.js';
 import type { WorkspaceFs } from '../fs.js';
+import type {
+	PackageManagerRegistryName,
+	PackageManagerRelease,
+	PackageManagerVersionIndex,
+} from '../packagemanagers.js';
 import type { NodeRelease, NodeReleaseIndex } from '../nodeversions.js';
 import type { NodeVersionManager } from '../nodevm.js';
 
@@ -14,6 +19,14 @@ export function createFakeNodeReleaseIndex(
 ): NodeReleaseIndex {
 	return {
 		list: async () => releases,
+	};
+}
+
+export function createFakePackageManagerVersionIndex(
+	releases: Partial<Record<PackageManagerRegistryName, PackageManagerRelease[]>>,
+): PackageManagerVersionIndex {
+	return {
+		list: async (name) => releases[name] ?? [],
 	};
 }
 

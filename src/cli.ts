@@ -11,6 +11,10 @@ import {
 	fetchJson,
 	HttpNodeReleaseIndex,
 } from './nodeversions.js';
+import {
+	fetchJson as fetchPackageManagerJson,
+	HttpPackageManagerVersionIndex,
+} from './packagemanagers.js';
 import { FnmNodeVersionManager } from './nodevm.js';
 import { formatSummary, runSmoke } from './runner.js';
 
@@ -130,10 +134,14 @@ export async function main(
 				env,
 			),
 			nodeReleases: new HttpNodeReleaseIndex(fetchJson, () => Date.now()),
+			packageManagerVersions: new HttpPackageManagerVersionIndex(
+				fetchPackageManagerJson,
+			),
 			paths: {
 				srcDir: options.srcDir,
 				outDir: options.outDir,
 				runsDir: options.runsDir,
+				pmDir: env.SMOKE_PM_DIR ?? '/opt/smokehouse/pm',
 			},
 			baseEnv: env,
 			log: createLogger((line) => {

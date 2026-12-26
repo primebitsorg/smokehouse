@@ -1,0 +1,17 @@
+# smokehouse self-tests: package manager provisioning, dynamic/pinned version
+# resolution and the per-run tool environment. Run with `make self-test`.
+node: 22
+
+pm:
+  - npm
+  - { name: pnpm, label: pnpm-pinned, version: '12' }
+  - pnpm
+  - { name: yarn, label: yarn-pinned, version: '4' }
+  - yarn
+
+tasks:
+  - name: tools
+    run:
+      - node --version | grep -Fx "v$SMOKE_NODE_VERSION"
+      - '"$SMOKE_PM_BIN" --version | grep -Fx "$SMOKE_PM_VERSION"'
+      - command -v "$SMOKE_PM" >/dev/null

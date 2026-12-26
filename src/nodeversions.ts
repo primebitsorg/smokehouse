@@ -2,6 +2,7 @@ export type NodeRelease = {
 	version: string;
 	major: number;
 	codename: string | null;
+	npmVersion: string | null;
 	activeLts: boolean;
 };
 
@@ -44,7 +45,12 @@ const parseVersion = (
 
 const parseDistIndex = (
 	payload: unknown,
-): Array<{ version: string; major: number; codename: string | null }> => {
+): Array<{
+	version: string;
+	major: number;
+	codename: string | null;
+	npmVersion: string | null;
+}> => {
 	if (!Array.isArray(payload)) {
 		throw new Error('Unexpected Node.js distribution index format');
 	}
@@ -52,12 +58,13 @@ const parseDistIndex = (
 		version: string;
 		major: number;
 		codename: string | null;
+		npmVersion: string | null;
 	}> = [];
 	for (const entry of payload) {
 		if (typeof entry !== 'object' || entry === null) {
 			continue;
 		}
-		const record = entry as { version?: unknown; lts?: unknown };
+		const record = entry as { version?: unknown; lts?: unknown; npm?: unknown };
 		if (typeof record.version !== 'string') {
 			continue;
 		}
@@ -71,6 +78,10 @@ const parseDistIndex = (
 			codename:
 				typeof record.lts === 'string' && record.lts.length > 0
 					? record.lts
+					: null,
+			npmVersion:
+				typeof record.npm === 'string' && record.npm.length > 0
+					? record.npm
 					: null,
 		});
 	}

@@ -43,9 +43,16 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   concrete versions before runs via the Node dist index + Release schedule
   (`src/nodeversions.ts`, injected as `RunnerDeps.nodeReleases`), deduped per task by resolved
   version and ensured once across tasks; logs/dirs/artifacts use the resolved version and
-  codename (`v26.4.1 (Lithium)`, `@node26.4.1`). `timeoutMs` default 120000; `node` default
-  `22`. No task types, no `setup`, no page/browser contract (`ARCHITECTURE.md` is the normative
-  spec).
+  codename (`v26.4.1 (Lithium)`, `@node26.4.1`). `pm:` targets (`npm | pnpm | yarn`, default
+  `[npm]`) add a matrix axis (`src/packagemanagers.ts`, `RunnerDeps.packageManagerVersions`):
+  `{ name, version?, label?, args?, ignoreScripts?, onIncompatible? }`; npm uses Node-bundled
+  npm (version from Node metadata, `version` rejected), pnpm/Yarn 4 versions (`latest` default,
+  partial/exact/range) resolve per Node against registry `engines.node`; incompatible targets
+  `SKIP` or fail per `onIncompatible`; pnpm/Yarn versions are npm-installed into
+  `/opt/smokehouse/pm/<name>/<version>` (cached volume); `install: global` stays npm; labels and
+  run/artifact dirs include `-<label>`; per-run env adds `SMOKE_NODE_VERSION`, `SMOKE_PM`,
+  `SMOKE_PM_VERSION`, `SMOKE_PM_BIN`; `timeoutMs` default 120000; `node` default `22`. No task
+  types, no `setup`, no page/browser contract (`ARCHITECTURE.md` is the normative spec).
 - Stub packages (`packages:` global + per-task): identity (`name`, `version`) is read from the
   tarball's `package/package.json` via `tar -xOzf`; task entries override global by package
   name. Local (default): the workspace `package.json` gets
@@ -78,8 +85,9 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   `baseEnv`, `keepRuns`. Real implementations: `createNodeFs` (`src/fs.ts`),
   `SpawnCommandRunner` (`src/command.ts`), `FnmNodeVersionManager` (`src/nodevm.ts`).
 - Modules: `config.ts` (schema+normalize), `nodeversions.ts` (Node release index + node spec
-  resolution), `artifacts.ts` (tgz identity, resolve/merge stub packages), `nodevm.ts` (fnm),
-  `fs.ts` (fs adapter + `copyDir`), `workspace.ts` (example copy, stub injection,
+  resolution), `packagemanagers.ts` (pnpm/Yarn registry index + per-Node version resolution +
+  binary paths), `artifacts.ts` (tgz identity, resolve/merge stub packages), `nodevm.ts` (fnm),
+  `fs.ts` (fs adapter + `copyDir`), `workspace.ts` (example copy, stub injection per manager,
   install/script/command helpers, artifact collection, cleanup), `log.ts`, `runner.ts` (matrix
   + run lifecycle), `cli.ts` (args + real wiring). `tasks.ts`, `browser.ts`, `http.ts` are
   removed.

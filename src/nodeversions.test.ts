@@ -10,13 +10,55 @@ import {
 } from './nodeversions.js';
 
 const RELEASES: NodeRelease[] = [
-	{ version: '26.4.1', major: 26, codename: 'Lithium', activeLts: true },
-	{ version: '26.4.0', major: 26, codename: 'Lithium', activeLts: true },
-	{ version: '25.9.0', major: 25, codename: null, activeLts: false },
-	{ version: '24.12.0', major: 24, codename: 'Krypton', activeLts: true },
-	{ version: '24.11.2', major: 24, codename: 'Krypton', activeLts: true },
-	{ version: '22.20.0', major: 22, codename: 'Jod', activeLts: true },
-	{ version: '20.19.4', major: 20, codename: 'Iron', activeLts: false },
+	{
+		version: '26.4.1',
+		major: 26,
+		codename: 'Lithium',
+		npmVersion: '11.9.0',
+		activeLts: true,
+	},
+	{
+		version: '26.4.0',
+		major: 26,
+		codename: 'Lithium',
+		npmVersion: '11.9.0',
+		activeLts: true,
+	},
+	{
+		version: '25.9.0',
+		major: 25,
+		codename: null,
+		npmVersion: '11.8.0',
+		activeLts: false,
+	},
+	{
+		version: '24.12.0',
+		major: 24,
+		codename: 'Krypton',
+		npmVersion: '11.4.0',
+		activeLts: true,
+	},
+	{
+		version: '24.11.2',
+		major: 24,
+		codename: 'Krypton',
+		npmVersion: '11.4.0',
+		activeLts: true,
+	},
+	{
+		version: '22.20.0',
+		major: 22,
+		codename: 'Jod',
+		npmVersion: '10.9.2',
+		activeLts: true,
+	},
+	{
+		version: '20.19.4',
+		major: 20,
+		codename: 'Iron',
+		npmVersion: '10.8.2',
+		activeLts: false,
+	},
 ];
 
 describe('resolveNodeVersions', () => {
@@ -90,11 +132,11 @@ describe('HttpNodeReleaseIndex', () => {
 		const index = new HttpNodeReleaseIndex(
 			fetchWith({
 				[DIST_INDEX_URL]: [
-					{ version: 'v26.4.1', lts: 'Lithium' },
-					{ version: 'v25.9.0', lts: false },
-					{ version: 'v24.12.0', lts: 'Krypton' },
-					{ version: 'v22.20.0', lts: 'Jod' },
-					{ version: 'v20.19.4', lts: 'Iron' },
+					{ version: 'v26.4.1', lts: 'Lithium', npm: '11.9.0' },
+					{ version: 'v25.9.0', lts: false, npm: '11.8.0' },
+					{ version: 'v24.12.0', lts: 'Krypton', npm: '11.4.0' },
+					{ version: 'v22.20.0', lts: 'Jod', npm: '10.9.2' },
+					{ version: 'v20.19.4', lts: 'Iron', npm: '10.8.2' },
 				],
 				[RELEASE_SCHEDULE_URL]: {
 					v26: { lts: '2026-10-28', end: '2029-04-30' },
@@ -107,11 +149,41 @@ describe('HttpNodeReleaseIndex', () => {
 		);
 
 		expect(await index.list()).toEqual([
-			{ version: '26.4.1', major: 26, codename: 'Lithium', activeLts: true },
-			{ version: '25.9.0', major: 25, codename: null, activeLts: false },
-			{ version: '24.12.0', major: 24, codename: 'Krypton', activeLts: true },
-			{ version: '22.20.0', major: 22, codename: 'Jod', activeLts: true },
-			{ version: '20.19.4', major: 20, codename: 'Iron', activeLts: false },
+			{
+				version: '26.4.1',
+				major: 26,
+				codename: 'Lithium',
+				npmVersion: '11.9.0',
+				activeLts: true,
+			},
+			{
+				version: '25.9.0',
+				major: 25,
+				codename: null,
+				npmVersion: '11.8.0',
+				activeLts: false,
+			},
+			{
+				version: '24.12.0',
+				major: 24,
+				codename: 'Krypton',
+				npmVersion: '11.4.0',
+				activeLts: true,
+			},
+			{
+				version: '22.20.0',
+				major: 22,
+				codename: 'Jod',
+				npmVersion: '10.9.2',
+				activeLts: true,
+			},
+			{
+				version: '20.19.4',
+				major: 20,
+				codename: 'Iron',
+				npmVersion: '10.8.2',
+				activeLts: false,
+			},
 		]);
 	});
 

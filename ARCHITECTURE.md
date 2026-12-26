@@ -36,7 +36,7 @@ Consequences of that thesis:
 | **Example**          | A standalone project directory under `/src` (`tasks[].dir`)                        |
 | **Task**             | One entry of `tasks[]`: optional example + stubs + commands + artifacts            |
 | **Run**              | One `(task, node version)` execution                                               |
-| **Workspace**        | The throwaway directory a run executes in (`<runsDir>/<slug(task)>@node<resolved version>`) |
+| **Workspace**        | The throwaway directory a run executes in (`<runsDir>/<slug(task)>@node<resolved version>-<pm label>`) |
 | **Output artifacts** | Files the example writes (test results, reports, coverage), copied to `/out`       |
 | **Matrix**           | All runs expanded from tasks × Node versions, in declaration order                 |
 
@@ -52,6 +52,8 @@ packages: # global stubs applied to every task
   - artifacts/anylang-5.0.3.tgz
   - file: artifacts/prettier-3.10.3.tgz
     install: global # 'local' (default) | 'global'
+
+pm: [npm, pnpm, yarn] # package manager targets, default [npm]
 
 tasks: # non-empty; declaration order is run order
   - name: fullstack # unique non-empty name
@@ -73,10 +75,47 @@ tasks: # non-empty; declaration order is run order
 - A task must have at least one of `scripts` / `run`.
 - `node` entries are positive integers, numeric specs (`22`, `22.12`, `22.12.3`, optional
   `v`), `lts`, or `latest`; other strings are rejected.
+- `pm` entries are `npm | pnpm | yarn` shorthands or objects `{ name, version?, label?,
+  args?, ignoreScripts?, onIncompatible? }`; `version` is rejected for `npm` (npm follows the
+  selected Node); labels are unique slugs; list is non-empty.
 - Paths (`dir`, `artifacts`, `packages[].file`) are relative POSIX paths without `..` and
   without leading `/`; `artifacts` entries cannot be `.`.
 - `timeoutMs` is a positive integer; `install` is `'local' | 'global'`.
 - Package strings are a shorthand for `{ file, install: 'local' }`.
+
+### Package manager targets (`pm`)
+
+Top-level `pm:` (default `[npm]`) is overridden per task like `node:`. Each entry becomes
+one matrix dimension alongside the resolved Node versions (`runs = nodes × pm targets`):
+
+```yaml
+pm:
+  - npm                                          # bundled npm of each Node (version probed from metadata)
+  - { name: pnpm, version: '12' }                # newest 12.x compatible with each Node
+  - { name: yarn, label: yarn-latest }           # omitted/`latest` → newest compatible per Node
+  - { name: pnpm, label: pnpm-13, version: '13.0.0', onIncompatible: skip }
+```
+
+- `version` accepts `latest` (default when omitted), exact (`4.19.0`), partial (`4.19`) or a
+  semver range (`>=4`). Resolution runs **per Node version**: candidates are filtered by the
+  PM release's `engines.node` (npm registry metadata for `pnpm` and `@yarnpkg/cli-dist`) and
+  the highest remaining version is picked. `yarn` is Yarn 4 (Berry); Yarn Classic is not
+  supported.
+- `npm` targets use the Node-bundled npm (version from the Node dist index); setting `version`
+  on npm is a config error.
+- No compatible release: `onIncompatible: skip` records a `SKIP` outcome (reported in the
+  summary, exit code unaffected); `error` (default) fails fast before installs.
+- Non-default pnpm/Yarn versions are provisioned once per invocation with
+  `npm install --prefix <pmDir>/<name>/<version> <pkg>@<version>` (cached volume
+  `smoke-pm:/opt/smokehouse/pm`). Manager binaries are invoked by absolute path; their bin
+  dir is on the per-run `PATH`.
+- `args` is appended to the selected manager's workspace install; `ignoreScripts` disables
+  lifecycle scripts for the workspace install and for npm global stub installs.
+- `install: global` always uses npm (per-run `npm_config_prefix`).
+- Stub pinning per manager: npm `overrides`, pnpm `pnpm.overrides` (+ `overrides` in
+  `pnpm-workspace.yaml`), Yarn `resolutions`; fixtures' `packageManager` field is stripped.
+- Run labels/paths include the target: `task @ node vX.Y.Z (Codename) · pnpm@12.31.0 [label]`,
+  workspace `<slug>@node<version>-<label>`, artifacts `/out/<slug>@node<version>-<label>/`.
 
 ### Node version resolution
 
@@ -111,12 +150,15 @@ Duplicate names inside one list are an error.
 1. Parse & validate the manifest; load the Node release index and resolve each task's node
    specs into concrete versions (see *Node version resolution*), deduplicated per task in
    declaration order.
-2. Ensure every resolved Node version once, deduplicated across tasks, before any run
-   (`fnm install <version>`).
+2. Resolve package manager targets per `(task × node)` (see *Package manager targets*);
+   skipped targets become `SKIP` outcomes.
+3. Ensure every resolved Node version once, deduplicated across tasks, before any run
+   (`fnm install <version>`), then provision each required pnpm/Yarn version once into the
+   PM prefix directory.
 3. Resolve the global stub packages: read identity (`tar -xOzf <tgz> package/package.json` →
    `name`, `version`), fail on missing/invalid tarballs.
 4. For each run, in matrix order:
-   1. **Fresh workspace** — `<runsDir>/<slug(task)>@node<resolved version>` is `rm -rf`'d and
+   1. **Fresh workspace** — `<runsDir>/<slug(task)>@node<resolved version>-<pm label>` is `rm -rf`'d and
       created.
    2. **Copy example** — if `task.dir` is set, its contents are copied into the workspace root.
    3. **Resolve stubs** — merge global + task stubs.
@@ -137,7 +179,7 @@ Duplicate names inside one list are an error.
       Ordering is deterministic: **all `scripts` first, then all `run` lines**. Execution stops
       at the first non-zero exit of any step.
    8. **Collect artifacts** — for each `artifacts` entry that exists, copy it to
-      `<outDir>/<slug(task)>@node<resolved version>/<entry>` (structure preserved). Missing
+      `<outDir>/<slug(task)>@node<resolved version>-<pm label>/<entry>` (structure preserved). Missing
       paths are skipped with a log line; copy errors are warnings and never change the run
       result.
       Collection happens on success **and** failure, **before** cleanup.
@@ -155,8 +197,14 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 - Every child process receives the **full ambient environment** of the CLI process plus its
   overrides — never a partial env (a child env without `PATH` cannot resolve `fnm`).
 - Per-run environment adds:
-  - `PATH` prefixed with `<workspace>/node_modules/.bin` and `<workspace>/global/bin`;
-  - `SMOKE_SRC` (read-only source mount), `SMOKE_WORK` (workspace path), `SMOKE_OUT` (output dir).
+  - `PATH` prefixed with `<workspace>/node_modules/.bin`, `<workspace>/global/bin` and the
+    selected manager's bin dir (pnpm/Yarn targets);
+  - `SMOKE_SRC` (read-only source mount), `SMOKE_WORK` (workspace path), `SMOKE_OUT` (output dir),
+    `SMOKE_NODE_VERSION` (concrete), `SMOKE_PM` (name), `SMOKE_PM_VERSION` (concrete),
+    `SMOKE_PM_BIN` (manager binary path or `npm`);
+  - Yarn runs force `YARN_NODE_LINKER=node-modules`, global cache, non-immutable installs and
+    (with `ignoreScripts`) `YARN_ENABLE_SCRIPTS=false`; pnpm runs set `XDG_DATA_HOME` under the
+    cache volume.
 - Every command runs through `fnm exec --using=<resolved version> -- <cmd> ...` with `FNM_DIR`
   and `FNM_LOGLEVEL=error`.
 - Commands run in their own process group; stdout/stderr stream into the run log unadorned
@@ -189,6 +237,7 @@ a summary (`N passed, M failed (of T)`).
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `config.ts`    | Parse YAML, validate/normalize with zod                                                                                      |
 | `nodeversions.ts` | Fetch Node release index/schedule; resolve `lts`/`latest`/numeric specs to concrete versions with dedupe                   |
+| `packagemanagers.ts` | Fetch pnpm/Yarn registry metadata; resolve PM versions per Node against `engines.node`; binary paths                      |
 | `artifacts.ts` | Read stub identity from tarballs; resolve/merge stub sets                                                                    |
 | `nodevm.ts`    | fnm wrapper: `ensure(version)` (deduped installs), `exec(version, cmd, args, opts)`                                          |
 | `command.ts`   | `SpawnCommandRunner`: process-group spawn, timeout kill, output streaming                                                    |
@@ -199,10 +248,10 @@ a summary (`N passed, M failed (of T)`).
 | `log.ts`       | `Logger`                                                                                                                     |
 
 All external effects are injected through `RunnerDeps`: `WorkspaceFs`, `CommandRunner`,
-`NodeVersionManager`, `NodeReleaseIndex`, `Logger`, `now`, `paths`, `baseEnv`, `keepRuns`. Real
-implementations are wired in `cli.ts`; unit tests use `memfs`, fake runners, fake release
-indexes and scripted results, never the real filesystem, network, real spawns, or a real
-browser.
+`NodeVersionManager`, `NodeReleaseIndex`, `PackageManagerVersionIndex`, `Logger`, `now`,
+`paths`, `baseEnv`, `keepRuns`. Real implementations are wired in `cli.ts`; unit tests use
+`memfs`, fake runners, fake release/Package-manager indexes and scripted results, never the
+real filesystem, network, real spawns, or a real browser.
 
 Removed with this model: the `command`/`project`/`page` task types and their per-type
 lifecycles, the page contract (`smoke.done()`/`smoke.fail()`, static server, `build`/`serve`/

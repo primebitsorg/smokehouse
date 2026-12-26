@@ -1,29 +1,61 @@
 import path from 'node:path';
 
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+
 import type { ResolvedPackage } from './artifacts.js';
 import { CANCELLED_EXIT_CODE } from './command.js';
 import type { RunContext, RunnerDeps } from './context.js';
 import { copyDir } from './fs.js';
 import type { Logger } from './log.js';
+import type { ResolvedPackageManager } from './packagemanagers.js';
 
 export const slugify = (value: string): string =>
 	value.replace(/[^a-zA-Z0-9._-]+/g, '-');
 
+export type RunEnvOptions = {
+	nodeVersion: string;
+	nodeCodename: string | null;
+	packageManager: ResolvedPackageManager;
+};
+
 export function createRunEnv(
 	deps: RunnerDeps,
 	runDir: string,
+	options: RunEnvOptions,
 ): Record<string, string | undefined> {
 	const binDirs = [
 		path.posix.join(runDir, 'node_modules', '.bin'),
 		path.posix.join(runDir, 'global', 'bin'),
+		...(options.packageManager.binDir === null
+			? []
+			: [options.packageManager.binDir]),
 	];
 	const basePath = deps.baseEnv.PATH ?? '';
+	const home = deps.baseEnv.HOME ?? '/root';
+	const managerEnv: Record<string, string> = {};
+	if (options.packageManager.name === 'yarn') {
+		managerEnv.YARN_NODE_LINKER = 'node-modules';
+		managerEnv.YARN_ENABLE_GLOBAL_CACHE = 'true';
+		managerEnv.YARN_GLOBAL_FOLDER = path.posix.join(home, '.cache', 'yarn');
+		managerEnv.YARN_ENABLE_IMMUTABLE_INSTALLS = 'false';
+		if (options.packageManager.ignoreScripts) {
+			managerEnv.YARN_ENABLE_SCRIPTS = 'false';
+		}
+	}
+	if (options.packageManager.name === 'pnpm') {
+		managerEnv.XDG_DATA_HOME = path.posix.join(home, '.cache', 'pnpm-data');
+	}
 	return {
 		...deps.baseEnv,
+		...managerEnv,
 		PATH: [...binDirs, basePath].filter((part) => part.length > 0).join(':'),
 		SMOKE_SRC: deps.paths.srcDir,
 		SMOKE_WORK: runDir,
 		SMOKE_OUT: deps.paths.outDir,
+		SMOKE_NODE_VERSION: options.nodeVersion,
+		SMOKE_PM: options.packageManager.name,
+		SMOKE_PM_VERSION: options.packageManager.version,
+		SMOKE_PM_BIN: options.packageManager.bin,
 	};
 }
 
@@ -43,6 +75,27 @@ export async function runNpm(
 	const result = await ctx.deps.nodevm.exec(ctx.nodeVersion, 'npm', args, {
 		cwd,
 		env,
+		timeoutMs: ctx.task.timeoutMs,
+		onOutput: outputLogger(ctx.log),
+		signal: ctx.deps.signal,
+	});
+	if (result.exitCode === CANCELLED_EXIT_CODE) {
+		throw new Error('cancelled');
+	}
+	if (result.exitCode !== 0) {
+		throw new Error(`${failureLabel} (exit code ${result.exitCode})`);
+	}
+}
+
+export async function runTool(
+	ctx: RunContext,
+	command: string,
+	args: string[],
+	failureLabel: string,
+): Promise<void> {
+	const result = await ctx.deps.nodevm.exec(ctx.nodeVersion, command, args, {
+		cwd: ctx.runDir,
+		env: ctx.env,
 		timeoutMs: ctx.task.timeoutMs,
 		onOutput: outputLogger(ctx.log),
 		signal: ctx.deps.signal,
@@ -83,8 +136,11 @@ export async function runShell(
 	}
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
 const toRecord = (value: unknown): Record<string, string> => {
-	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+	if (!isRecord(value)) {
 		return {};
 	}
 	const record: Record<string, string> = {};
@@ -112,56 +168,130 @@ export async function injectStubManifest(
 	packages: ResolvedPackage[],
 ): Promise<void> {
 	const localPackages = packages.filter((pkg) => pkg.install === 'local');
-	if (localPackages.length === 0) {
-		return;
-	}
-
 	const manifestPath = path.posix.join(ctx.runDir, 'package.json');
+	const hasManifest = await ctx.deps.fs.exists(manifestPath);
 	let manifest: Record<string, unknown> = {
 		name: 'smokehouse-run',
 		private: true,
 	};
-	if (await ctx.deps.fs.exists(manifestPath)) {
+	if (hasManifest) {
 		let parsed: unknown;
 		try {
 			parsed = JSON.parse(await ctx.deps.fs.readText(manifestPath));
 		} catch {
 			throw new Error(`Invalid package.json in example: ${manifestPath}`);
 		}
-		if (
-			typeof parsed !== 'object' ||
-			parsed === null ||
-			Array.isArray(parsed)
-		) {
+		if (!isRecord(parsed)) {
 			throw new Error(`Invalid package.json in example: ${manifestPath}`);
 		}
-		manifest = parsed as Record<string, unknown>;
+		manifest = parsed;
 	}
 
-	const dependencies = toRecord(manifest.dependencies);
-	const overrides = toRecord(manifest.overrides);
-	for (const pkg of localPackages) {
-		const spec = `file:${pkg.path}`;
-		dependencies[pkg.name] = spec;
-		overrides[pkg.name] = spec;
+	let changed = false;
+	if ('packageManager' in manifest) {
+		delete manifest.packageManager;
+		changed = true;
 	}
-	manifest.dependencies = dependencies;
-	manifest.overrides = overrides;
 
-	await ctx.deps.fs.writeText(
-		manifestPath,
-		`${JSON.stringify(manifest, null, '\t')}\n`,
-	);
+	if (localPackages.length > 0) {
+		const dependencies = toRecord(manifest.dependencies);
+		const specs = new Map(
+			localPackages.map((pkg) => [pkg.name, `file:${pkg.path}`]),
+		);
+		for (const [name, spec] of specs) {
+			dependencies[name] = spec;
+		}
+		manifest.dependencies = dependencies;
+		if (ctx.packageManager.name === 'npm') {
+			const overrides = toRecord(manifest.overrides);
+			for (const [name, spec] of specs) {
+				overrides[name] = spec;
+			}
+			manifest.overrides = overrides;
+		} else if (ctx.packageManager.name === 'pnpm') {
+			const pnpm: Record<string, unknown> = isRecord(manifest.pnpm)
+				? { ...manifest.pnpm }
+				: {};
+			const overrides = toRecord(pnpm.overrides);
+			for (const [name, spec] of specs) {
+				overrides[name] = spec;
+			}
+			pnpm.overrides = overrides;
+			manifest.pnpm = pnpm;
+		} else {
+			const resolutions = toRecord(manifest.resolutions);
+			for (const [name, spec] of specs) {
+				resolutions[name] = spec;
+			}
+			manifest.resolutions = resolutions;
+		}
+		changed = true;
+	}
+
+	if (hasManifest) {
+		if (changed) {
+			await ctx.deps.fs.writeText(
+				manifestPath,
+				`${JSON.stringify(manifest, null, '\t')}\n`,
+			);
+		}
+	} else if (localPackages.length > 0) {
+		await ctx.deps.fs.writeText(
+			manifestPath,
+			`${JSON.stringify(manifest, null, '\t')}\n`,
+		);
+	}
+
+	if (ctx.packageManager.name === 'pnpm' && localPackages.length > 0) {
+		await injectPnpmWorkspaceOverrides(ctx, localPackages);
+	}
 }
+
+const injectPnpmWorkspaceOverrides = async (
+	ctx: RunContext,
+	localPackages: ResolvedPackage[],
+): Promise<void> => {
+	const workspacePath = path.posix.join(ctx.runDir, 'pnpm-workspace.yaml');
+	let document: Record<string, unknown> = {};
+	if (await ctx.deps.fs.exists(workspacePath)) {
+		let parsed: unknown;
+		try {
+			parsed = parseYaml(await ctx.deps.fs.readText(workspacePath));
+		} catch {
+			throw new Error(
+				`Invalid pnpm-workspace.yaml in example: ${workspacePath}`,
+			);
+		}
+		if (!isRecord(parsed)) {
+			throw new Error(
+				`Invalid pnpm-workspace.yaml in example: ${workspacePath}`,
+			);
+		}
+		document = parsed;
+	}
+	const overrides: Record<string, string> = isRecord(document.overrides)
+		? toRecord(document.overrides)
+		: {};
+	for (const pkg of localPackages) {
+		overrides[pkg.name] = `file:${pkg.path}`;
+	}
+	document.overrides = overrides;
+	await ctx.deps.fs.writeText(workspacePath, stringifyYaml(document));
+};
 
 export async function installGlobalPackages(
 	ctx: RunContext,
 	packages: ResolvedPackage[],
 ): Promise<void> {
 	for (const pkg of packages.filter((entry) => entry.install === 'global')) {
+		const args = ['install', '-g', '--no-audit', '--no-fund'];
+		if (ctx.packageManager.ignoreScripts) {
+			args.push('--ignore-scripts');
+		}
+		args.push(pkg.path);
 		await runNpm(
 			ctx,
-			['install', '-g', '--no-audit', '--no-fund', pkg.path],
+			args,
 			ctx.runDir,
 			{
 				...ctx.env,
@@ -177,22 +307,28 @@ export async function installDependencies(ctx: RunContext): Promise<void> {
 	if (!(await ctx.deps.fs.exists(manifestPath))) {
 		return;
 	}
-	ctx.log.line('$ npm install');
-	await runNpm(
-		ctx,
-		['install', '--no-audit', '--no-fund'],
-		ctx.runDir,
-		ctx.env,
-		'Dependency install failed',
-	);
+	const pm = ctx.packageManager;
+	ctx.log.line(`$ ${pm.name} install`);
+	const args = ['install'];
+	if (pm.name === 'npm') {
+		args.push('--no-audit', '--no-fund');
+	}
+	if (pm.name === 'pnpm') {
+		args.push('--no-frozen-lockfile');
+	}
+	if (pm.ignoreScripts && pm.name !== 'yarn') {
+		args.push('--ignore-scripts');
+	}
+	args.push(...pm.args);
+	await runTool(ctx, pm.bin, args, 'Dependency install failed');
 }
 
 export async function runScripts(ctx: RunContext): Promise<void> {
 	for (const script of ctx.task.scripts) {
-		ctx.log.line(`$ npm run ${script}`);
+		ctx.log.line(`$ ${ctx.packageManager.name} run ${script}`);
 		const result = await ctx.deps.nodevm.exec(
 			ctx.nodeVersion,
-			'npm',
+			ctx.packageManager.bin,
 			['run', script],
 			{
 				cwd: ctx.runDir,
@@ -207,7 +343,7 @@ export async function runScripts(ctx: RunContext): Promise<void> {
 		}
 		if (result.exitCode !== 0) {
 			throw new Error(
-				`npm run ${script} failed (exit code ${result.exitCode})`,
+				`${ctx.packageManager.name} run ${script} failed (exit code ${result.exitCode})`,
 			);
 		}
 	}
@@ -237,7 +373,7 @@ const copyEntry = async (
 export async function collectArtifacts(ctx: RunContext): Promise<void> {
 	const targetRoot = path.posix.join(
 		ctx.deps.paths.outDir,
-		`${slugify(ctx.task.name)}@node${ctx.nodeVersion}`,
+		`${slugify(ctx.task.name)}@node${ctx.nodeVersion}-${ctx.packageManager.label}`,
 	);
 	for (const relative of ctx.task.artifacts) {
 		const source = path.posix.join(ctx.runDir, relative);

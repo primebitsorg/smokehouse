@@ -3,6 +3,10 @@ import type { CommandRunner } from './command.js';
 import type { Task } from './config.js';
 import type { WorkspaceFs } from './fs.js';
 import type { Logger } from './log.js';
+import type {
+	PackageManagerVersionIndex,
+	ResolvedPackageManager,
+} from './packagemanagers.js';
 import type { NodeReleaseIndex } from './nodeversions.js';
 import type { NodeVersionManager } from './nodevm.js';
 
@@ -10,6 +14,7 @@ export type RunnerPaths = {
 	srcDir: string;
 	outDir: string;
 	runsDir: string;
+	pmDir: string;
 };
 
 export type RunnerDeps = {
@@ -17,6 +22,7 @@ export type RunnerDeps = {
 	runner: CommandRunner;
 	nodevm: NodeVersionManager;
 	nodeReleases: NodeReleaseIndex;
+	packageManagerVersions: PackageManagerVersionIndex;
 	paths: RunnerPaths;
 	baseEnv: Record<string, string | undefined>;
 	log: Logger;
@@ -29,6 +35,7 @@ export type RunContext = {
 	deps: RunnerDeps;
 	task: Task;
 	nodeVersion: string;
+	packageManager: ResolvedPackageManager;
 	runDir: string;
 	env: Record<string, string | undefined>;
 	log: Logger;

@@ -5,13 +5,24 @@ import {
 	resolvePackages,
 	type ResolvedPackage,
 } from './artifacts.js';
-import type { SmokeConfig, Task } from './config.js';
+import { CANCELLED_EXIT_CODE } from './command.js';
+import type { PackageManagerSpec, SmokeConfig, Task } from './config.js';
 import type { RunContext, RunnerDeps } from './context.js';
 import {
 	resolveNodeVersions,
 	type NodeRelease,
 	type ResolvedNodeVersion,
 } from './nodeversions.js';
+import {
+	createResolvedPackageManager,
+	packageManagerBinPath,
+	packageManagerPrefix,
+	packageManagerRegistrySpec,
+	resolvePackageManagerVersion,
+	type PackageManagerRegistryName,
+	type PackageManagerRelease,
+	type ResolvedPackageManager,
+} from './packagemanagers.js';
 import {
 	cleanupWorkspace,
 	collectArtifacts,
@@ -29,7 +40,12 @@ export type RunOutcome = {
 	taskName: string;
 	nodeVersion: string;
 	nodeCodename: string | null;
+	packageManager: string;
+	packageManagerName: string;
+	packageManagerVersion: string;
 	ok: boolean;
+	skipped: boolean;
+	skipReason: string | null;
 	durationMs: number;
 	error: string | null;
 };
@@ -42,14 +58,47 @@ export const formatNodeLabel = (
 	codename: string | null,
 ): string => `v${version}${codename === null ? '' : ` (${codename})`}`;
 
+export const formatPackageManagerLabel = (
+	name: string,
+	label: string,
+	version: string,
+): string => `${name}@${version}${label === name ? '' : ` [${label}]`}`;
+
+const formatRunLabel = (
+	taskName: string,
+	nodeVersion: string,
+	nodeCodename: string | null,
+	packageManager: {
+		packageManagerName: string;
+		packageManager: string;
+		packageManagerVersion: string;
+	},
+): string =>
+	`${taskName} @ node ${formatNodeLabel(nodeVersion, nodeCodename)} · ${formatPackageManagerLabel(
+		packageManager.packageManagerName,
+		packageManager.packageManager,
+		packageManager.packageManagerVersion,
+	)}`;
+
 export function formatSummary(outcomes: RunOutcome[]): string {
-	const passed = outcomes.filter((outcome) => outcome.ok).length;
+	const passed = outcomes.filter(
+		(outcome) => outcome.ok && !outcome.skipped,
+	).length;
 	const failed = outcomes.filter((outcome) => !outcome.ok);
+	const skipped = outcomes.filter((outcome) => outcome.skipped);
 	const lines = failed.map(
-		(outcome) =>
-			`  FAIL ${outcome.taskName} @ node ${formatNodeLabel(outcome.nodeVersion, outcome.nodeCodename)}: ${outcome.error ?? 'unknown error'}`,
+		(outcome) => `  FAIL ${formatRunLabel(
+			outcome.taskName,
+			outcome.nodeVersion,
+			outcome.nodeCodename,
+			outcome,
+		)}: ${outcome.error ?? 'unknown error'}`,
 	);
-	lines.push(`Summary: ${passed} passed, ${failed.length} failed (of ${outcomes.length})`);
+	const counts =
+		skipped.length === 0
+			? `${passed} passed, ${failed.length} failed`
+			: `${passed} passed, ${failed.length} failed, ${skipped.length} skipped`;
+	lines.push(`Summary: ${counts} (of ${outcomes.length})`);
 	return lines.join('\n');
 }
 
@@ -72,19 +121,103 @@ export async function runSmoke(
 	if (deps.signal?.aborted) {
 		return [];
 	}
-	const taskVersions = new Map<Task, ResolvedNodeVersion[]>();
+	const releaseByVersion = new Map(
+		releases.map((release) => [release.version, release]),
+	);
+	const taskNodeVersions = new Map<Task, ResolvedNodeVersion[]>();
 	for (const task of config.tasks) {
-		taskVersions.set(
+		taskNodeVersions.set(
 			task,
 			resolveNodeVersions(task.nodeVersions, releases),
 		);
 	}
-	const uniqueVersions: string[] = [];
-	for (const task of config.tasks) {
-		for (const node of taskVersions.get(task) ?? []) {
-			if (!uniqueVersions.includes(node.version)) {
-				uniqueVersions.push(node.version);
+
+	const usesManager = (name: PackageManagerRegistryName): boolean =>
+		config.tasks.some((task) =>
+			task.packageManagers.some((pm) => pm.name === name),
+		);
+	const managerReleases = new Map<
+		PackageManagerRegistryName,
+		PackageManagerRelease[]
+	>();
+	for (const name of ['pnpm', 'yarn'] as const) {
+		if (!usesManager(name)) {
+			continue;
+		}
+		if (deps.signal?.aborted) {
+			return [];
+		}
+		try {
+			managerReleases.set(
+				name,
+				await deps.packageManagerVersions.list(name),
+			);
+		} catch (caught) {
+			if (deps.signal?.aborted) {
+				return [];
 			}
+			throw caught;
+		}
+	}
+	if (deps.signal?.aborted) {
+		return [];
+	}
+
+	type PlannedEntry =
+		| {
+				kind: 'run';
+				task: Task;
+				node: ResolvedNodeVersion;
+				packageManager: ResolvedPackageManager;
+		  }
+		| {
+				kind: 'skip';
+				task: Task;
+				node: ResolvedNodeVersion;
+				target: PackageManagerSpec;
+				reason: string;
+		  };
+	const planned: PlannedEntry[] = [];
+	for (const task of config.tasks) {
+		for (const node of taskNodeVersions.get(task) ?? []) {
+			const release = releaseByVersion.get(node.version);
+			if (release === undefined) {
+				throw new Error(`Node.js release metadata missing for ${node.version}`);
+			}
+			for (const target of task.packageManagers) {
+				const resolution = resolvePackageManagerVersion(
+					target,
+					release,
+					target.name === 'npm' ? [] : (managerReleases.get(target.name) ?? []),
+				);
+				if (resolution.kind === 'skipped') {
+					planned.push({
+						kind: 'skip',
+						task,
+						node,
+						target,
+						reason: resolution.reason,
+					});
+				} else {
+					planned.push({
+						kind: 'run',
+						task,
+						node,
+						packageManager: createResolvedPackageManager(
+							target,
+							resolution.version,
+							deps.paths.pmDir,
+						),
+					});
+				}
+			}
+		}
+	}
+
+	const uniqueVersions: string[] = [];
+	for (const entry of planned) {
+		if (!uniqueVersions.includes(entry.node.version)) {
+			uniqueVersions.push(entry.node.version);
 		}
 	}
 	for (const version of uniqueVersions) {
@@ -93,6 +226,83 @@ export async function runSmoke(
 		}
 		try {
 			await deps.nodevm.ensure(version, { signal: deps.signal });
+		} catch (caught) {
+			if (deps.signal?.aborted) {
+				return [];
+			}
+			throw caught;
+		}
+	}
+	if (deps.signal?.aborted) {
+		return [];
+	}
+
+	const uniqueManagers = new Map<
+		string,
+		{ name: PackageManagerRegistryName; version: string }
+	>();
+	for (const entry of planned) {
+		if (entry.kind !== 'run' || entry.packageManager.name === 'npm') {
+			continue;
+		}
+		const key = `${entry.packageManager.name}@${entry.packageManager.version}`;
+		if (!uniqueManagers.has(key)) {
+			uniqueManagers.set(key, {
+				name: entry.packageManager.name,
+				version: entry.packageManager.version,
+			});
+		}
+	}
+	for (const manager of uniqueManagers.values()) {
+		if (deps.signal?.aborted) {
+			return [];
+		}
+		try {
+			const binPath = packageManagerBinPath(
+				deps.paths.pmDir,
+				manager.name,
+				manager.version,
+			);
+			if (await deps.fs.exists(binPath)) {
+				continue;
+			}
+			const nodeVersion = uniqueVersions[0];
+			if (nodeVersion === undefined) {
+				throw new Error(
+					'No Node.js version available to install package managers',
+				);
+			}
+			const prefix = packageManagerPrefix(
+				deps.paths.pmDir,
+				manager.name,
+				manager.version,
+			);
+			const result = await deps.nodevm.exec(
+				nodeVersion,
+				'npm',
+				[
+					'install',
+					'--prefix',
+					prefix,
+					packageManagerRegistrySpec(manager.name, manager.version),
+					'--no-audit',
+					'--no-fund',
+				],
+				{
+					cwd: '/',
+					env: deps.baseEnv,
+					timeoutMs: config.timeoutMs,
+					signal: deps.signal,
+				},
+			);
+			if (result.exitCode === CANCELLED_EXIT_CODE) {
+				return [];
+			}
+			if (result.exitCode !== 0) {
+				throw new Error(
+					`Failed to install ${manager.name}@${manager.version} (exit code ${result.exitCode})`,
+				);
+			}
 		} catch (caught) {
 			if (deps.signal?.aborted) {
 				return [];
@@ -124,26 +334,55 @@ export async function runSmoke(
 	}
 	await deps.fs.mkdirp(deps.paths.outDir);
 
-	const runs: Array<{ task: Task; node: ResolvedNodeVersion }> = [];
-	for (const task of config.tasks) {
-		for (const node of taskVersions.get(task) ?? []) {
-			runs.push({ task, node });
-		}
-	}
 	const outcomes: RunOutcome[] = [];
-	for (const run of runs) {
+	for (const entry of planned) {
 		if (deps.signal?.aborted) {
 			break;
 		}
-		const label = `${run.task.name} @ node ${formatNodeLabel(run.node.version, run.node.codename)}`;
+		if (entry.kind === 'skip') {
+			const skippedOutcome: RunOutcome = {
+				taskName: entry.task.name,
+				nodeVersion: entry.node.version,
+				nodeCodename: entry.node.codename,
+				packageManager: entry.target.label,
+				packageManagerName: entry.target.name,
+				packageManagerVersion: entry.target.version ?? 'latest',
+				ok: true,
+				skipped: true,
+				skipReason: entry.reason,
+				durationMs: 0,
+				error: null,
+			};
+			const skipLabel = formatRunLabel(
+				skippedOutcome.taskName,
+				skippedOutcome.nodeVersion,
+				skippedOutcome.nodeCodename,
+				skippedOutcome,
+			);
+			deps.log.line(`SKIP ${skipLabel}: ${entry.reason}`);
+			outcomes.push(skippedOutcome);
+			continue;
+		}
+		const packageManager = entry.packageManager;
+		const label = formatRunLabel(
+			entry.task.name,
+			entry.node.version,
+			entry.node.codename,
+			{
+				packageManager: packageManager.label,
+				packageManagerName: packageManager.name,
+				packageManagerVersion: packageManager.version,
+			},
+		);
 		const started = deps.now();
 		deps.log.line(`\n==> ${label}`);
 		let error: string | null = null;
 		try {
 			await executeRun(
-				run.task,
-				run.node,
-				taskPackages.get(run.task) ?? [],
+				entry.task,
+				entry.node,
+				packageManager,
+				taskPackages.get(entry.task) ?? [],
 				deps,
 			);
 		} catch (caught) {
@@ -151,10 +390,15 @@ export async function runSmoke(
 		}
 		const durationMs = deps.now() - started;
 		outcomes.push({
-			taskName: run.task.name,
-			nodeVersion: run.node.version,
-			nodeCodename: run.node.codename,
+			taskName: entry.task.name,
+			nodeVersion: entry.node.version,
+			nodeCodename: entry.node.codename,
+			packageManager: packageManager.label,
+			packageManagerName: packageManager.name,
+			packageManagerVersion: packageManager.version,
 			ok: error === null,
+			skipped: false,
+			skipReason: null,
 			durationMs,
 			error,
 		});
@@ -170,13 +414,14 @@ export async function runSmoke(
 async function executeRun(
 	task: Task,
 	node: ResolvedNodeVersion,
+	packageManager: ResolvedPackageManager,
 	packages: ResolvedPackage[],
 	deps: RunnerDeps,
 ): Promise<void> {
 	const nodeVersion = node.version;
 	const runDir = path.posix.join(
 		deps.paths.runsDir,
-		`${slugify(task.name)}@node${nodeVersion}`,
+		`${slugify(task.name)}@node${nodeVersion}-${packageManager.label}`,
 	);
 	await deps.fs.rmrf(runDir);
 	await deps.fs.mkdirp(runDir);
@@ -185,8 +430,13 @@ async function executeRun(
 		deps,
 		task,
 		nodeVersion,
+		packageManager,
 		runDir,
-		env: createRunEnv(deps, runDir),
+		env: createRunEnv(deps, runDir, {
+			nodeVersion,
+			nodeCodename: node.codename,
+			packageManager,
+		}),
 		log: deps.log,
 		packages,
 	};

@@ -9,7 +9,7 @@ ANYLANG_TARBALL := $(ARTIFACTS_DIR)/anylang-$(ANYLANG_VERSION).tgz
 NANOID_TARBALL := $(ARTIFACTS_DIR)/nanoid-$(NANOID_VERSION).tgz
 PRETTIER_TARBALL := $(ARTIFACTS_DIR)/prettier-$(PRETTIER_VERSION).tgz
 
-.PHONY: deps test e2e build clean
+.PHONY: deps test e2e self-test matrix build clean
 
 deps: $(ANYLANG_TARBALL) $(NANOID_TARBALL) $(PRETTIER_TARBALL)
 
@@ -36,6 +36,12 @@ build:
 
 e2e: deps
 	docker compose run --rm --build -T smoke
+
+self-test:
+	docker compose run --rm --build -T smoke --config /src/self.yml
+
+matrix:
+	docker compose run --rm --build -T smoke --config /src/matrix.yml
 
 clean:
 	rm -rf $(ARTIFACTS_DIR) out dist node_modules

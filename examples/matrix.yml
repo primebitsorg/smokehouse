@@ -1,0 +1,29 @@
+# Complex matrix: Node LTS lines × package manager variants.
+# Cheap runs (no external dependency installs) verifying matrix expansion,
+# labels, env, skip policy and script execution through each manager.
+# Run with `make matrix`.
+node: lts
+
+pm:
+  - npm
+  - { name: npm, label: npm-legacy, args: ['--legacy-peer-deps'] }
+  - pnpm
+  - { name: pnpm, label: pnpm-12, version: '12' }
+  - yarn
+  - { name: yarn, label: yarn-no-scripts, ignoreScripts: true }
+  - { name: yarn, label: yarn-missing, version: '>=99', onIncompatible: skip }
+
+tasks:
+  - name: env
+    run:
+      - node --version | grep -Fx "v$SMOKE_NODE_VERSION"
+      - '"$SMOKE_PM_BIN" --version | grep -Fx "$SMOKE_PM_VERSION"'
+      - command -v "$SMOKE_PM" >/dev/null
+
+  - name: scripts
+    dir: matrix-project
+    pm:
+      - npm
+      - pnpm
+      - yarn
+    scripts: [check]

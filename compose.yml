@@ -14,9 +14,12 @@ services:
       - smoke-cache:/root/.cache
       # base image already sets PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
       - smoke-browsers:/ms-playwright
+      # package manager versions provisioned on demand (npm-installed prefixes)
+      - smoke-pm:/opt/smokehouse/pm
 
 volumes:
   smoke-fnm:
   smoke-npm:
   smoke-cache:
   smoke-browsers:
+  smoke-pm:
