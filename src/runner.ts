@@ -6,9 +6,13 @@ import {
 	type ResolvedPackage,
 } from './artifacts.js';
 import type { SmokeConfig, Task } from './config.js';
-import { expandRuns } from './config.js';
 import type { RunContext, RunnerDeps } from './context.js';
 import { prefixLogger } from './log.js';
+import {
+	resolveNodeVersions,
+	type NodeRelease,
+	type ResolvedNodeVersion,
+} from './nodeversions.js';
 import {
 	cleanupWorkspace,
 	collectArtifacts,
@@ -25,6 +29,7 @@ import {
 export type RunOutcome = {
 	taskName: string;
 	nodeVersion: string;
+	nodeCodename: string | null;
 	ok: boolean;
 	durationMs: number;
 	error: string | null;
@@ -33,12 +38,17 @@ export type RunOutcome = {
 const formatDuration = (durationMs: number): string =>
 	`${(durationMs / 1000).toFixed(1)}s`;
 
+export const formatNodeLabel = (
+	version: string,
+	codename: string | null,
+): string => `v${version}${codename === null ? '' : ` (${codename})`}`;
+
 export function formatSummary(outcomes: RunOutcome[]): string {
 	const passed = outcomes.filter((outcome) => outcome.ok).length;
 	const failed = outcomes.filter((outcome) => !outcome.ok);
 	const lines = failed.map(
 		(outcome) =>
-			`  FAIL ${outcome.taskName} @ node ${outcome.nodeVersion}: ${outcome.error ?? 'unknown error'}`,
+			`  FAIL ${outcome.taskName} @ node ${formatNodeLabel(outcome.nodeVersion, outcome.nodeCodename)}: ${outcome.error ?? 'unknown error'}`,
 	);
 	lines.push(`Summary: ${passed} passed, ${failed.length} failed (of ${outcomes.length})`);
 	return lines.join('\n');
@@ -51,8 +61,34 @@ export async function runSmoke(
 	if (deps.signal?.aborted) {
 		return [];
 	}
-	const runs = expandRuns(config);
-	for (const version of [...new Set(runs.map((run) => run.nodeVersion))]) {
+	let releases: NodeRelease[];
+	try {
+		releases = await deps.nodeReleases.list();
+	} catch (caught) {
+		if (deps.signal?.aborted) {
+			return [];
+		}
+		throw caught;
+	}
+	if (deps.signal?.aborted) {
+		return [];
+	}
+	const taskVersions = new Map<Task, ResolvedNodeVersion[]>();
+	for (const task of config.tasks) {
+		taskVersions.set(
+			task,
+			resolveNodeVersions(task.nodeVersions, releases),
+		);
+	}
+	const uniqueVersions: string[] = [];
+	for (const task of config.tasks) {
+		for (const node of taskVersions.get(task) ?? []) {
+			if (!uniqueVersions.includes(node.version)) {
+				uniqueVersions.push(node.version);
+			}
+		}
+	}
+	for (const version of uniqueVersions) {
 		if (deps.signal?.aborted) {
 			return [];
 		}
@@ -89,19 +125,25 @@ export async function runSmoke(
 	}
 	await deps.fs.mkdirp(deps.paths.outDir);
 
+	const runs: Array<{ task: Task; node: ResolvedNodeVersion }> = [];
+	for (const task of config.tasks) {
+		for (const node of taskVersions.get(task) ?? []) {
+			runs.push({ task, node });
+		}
+	}
 	const outcomes: RunOutcome[] = [];
 	for (const run of runs) {
 		if (deps.signal?.aborted) {
 			break;
 		}
-		const label = `${run.task.name} @ node ${run.nodeVersion}`;
+		const label = `${run.task.name} @ node ${formatNodeLabel(run.node.version, run.node.codename)}`;
 		const started = deps.now();
 		deps.log.line(`\n==> ${label}`);
 		let error: string | null = null;
 		try {
 			await executeRun(
 				run.task,
-				run.nodeVersion,
+				run.node,
 				taskPackages.get(run.task) ?? [],
 				deps,
 			);
@@ -111,7 +153,8 @@ export async function runSmoke(
 		const durationMs = deps.now() - started;
 		outcomes.push({
 			taskName: run.task.name,
-			nodeVersion: run.nodeVersion,
+			nodeVersion: run.node.version,
+			nodeCodename: run.node.codename,
 			ok: error === null,
 			durationMs,
 			error,
@@ -127,10 +170,11 @@ export async function runSmoke(
 
 async function executeRun(
 	task: Task,
-	nodeVersion: string,
+	node: ResolvedNodeVersion,
 	packages: ResolvedPackage[],
 	deps: RunnerDeps,
 ): Promise<void> {
+	const nodeVersion = node.version;
 	const runDir = path.posix.join(
 		deps.paths.runsDir,
 		`${slugify(task.name)}@node${nodeVersion}`,
@@ -144,7 +188,10 @@ async function executeRun(
 		nodeVersion,
 		runDir,
 		env: createRunEnv(deps, runDir),
-		log: prefixLogger(deps.log, `[${task.name} @ node ${nodeVersion}]`),
+		log: prefixLogger(
+			deps.log,
+			`[${task.name} @ node ${formatNodeLabel(node.version, node.codename)}]`,
+		),
 		packages,
 	};
 

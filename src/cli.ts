@@ -7,6 +7,10 @@ import { SpawnCommandRunner } from './command.js';
 import { loadConfig } from './config.js';
 import { createNodeFs } from './fs.js';
 import { createLogger } from './log.js';
+import {
+	fetchJson,
+	HttpNodeReleaseIndex,
+} from './nodeversions.js';
 import { FnmNodeVersionManager } from './nodevm.js';
 import { formatSummary, runSmoke } from './runner.js';
 
@@ -125,6 +129,7 @@ export async function main(
 				env.FNM_DIR ?? '/opt/fnm',
 				env,
 			),
+			nodeReleases: new HttpNodeReleaseIndex(fetchJson, () => Date.now()),
 			paths: {
 				srcDir: options.srcDir,
 				outDir: options.outDir,

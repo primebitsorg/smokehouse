@@ -36,7 +36,7 @@ Consequences of that thesis:
 | **Example**          | A standalone project directory under `/src` (`tasks[].dir`)                        |
 | **Task**             | One entry of `tasks[]`: optional example + stubs + commands + artifacts            |
 | **Run**              | One `(task, node version)` execution                                               |
-| **Workspace**        | The throwaway directory a run executes in (`<runsDir>/<slug(task)>@node<version>`) |
+| **Workspace**        | The throwaway directory a run executes in (`<runsDir>/<slug(task)>@node<resolved version>`) |
 | **Output artifacts** | Files the example writes (test results, reports, coverage), copied to `/out`       |
 | **Matrix**           | All runs expanded from tasks × Node versions, in declaration order                 |
 
@@ -45,7 +45,7 @@ Consequences of that thesis:
 Located at `$SMOKE_SRC/smoke.yml` (default `/src/smoke.yml`); overridden by `--config`.
 
 ```yaml
-node: [22, 24] # default Node matrix (string | number | list), default ['22']
+node: [lts, 22] # Node specs: numeric, 'lts' (all active LTS lines) or 'latest'; default ['22']
 timeoutMs: 120000 # default per-command timeout, default 120000
 
 packages: # global stubs applied to every task
@@ -71,11 +71,34 @@ tasks: # non-empty; declaration order is run order
 - Unknown keys are rejected (strict schema); the manifest is validated before anything runs.
 - Task names are non-empty and unique.
 - A task must have at least one of `scripts` / `run`.
-- `node` values are non-empty strings or positive integers, normalized to strings.
+- `node` entries are positive integers, numeric specs (`22`, `22.12`, `22.12.3`, optional
+  `v`), `lts`, or `latest`; other strings are rejected.
 - Paths (`dir`, `artifacts`, `packages[].file`) are relative POSIX paths without `..` and
   without leading `/`; `artifacts` entries cannot be `.`.
 - `timeoutMs` is a positive integer; `install` is `'local' | 'global'`.
 - Package strings are a shorthand for `{ file, install: 'local' }`.
+
+### Node version resolution
+
+Node specs are resolved to concrete versions before any run, using the official Node.js
+distribution index (`https://nodejs.org/dist/index.json`) and release schedule
+(`https://raw.githubusercontent.com/nodejs/Release/main/schedule.json`):
+
+The index is fetched once per invocation before any `fnm install`; a fetch failure or a spec
+that matches no release aborts the whole invocation with no runs started.
+
+- numeric partials (`22`, `22.12`) resolve to the newest matching patch; full versions
+  (`22.12.3`) resolve to themselves and must exist in the index;
+- `latest` resolves to the single newest release;
+- `lts` expands to the newest patch of **every active LTS line** (LTS start passed, EOL not
+  reached), newest major first — e.g. `26.4.1 (Lithium)`, `24.12.0 (Krypton)`,
+  `22.20.0 (Jod)`;
+- specs are deduplicated per task by resolved version (first occurrence wins, declaration
+  order preserved), so `[latest, lts]` yields one run per unique version;
+- an unknown spec or unmatched version fails the whole invocation before any install;
+- runs, logs and artifacts use the resolved version and its codename
+  (`==> app @ node v26.4.1 (Lithium)`, workspace `<slug>@node26.4.1`, artifacts
+  `/out/<slug>@node26.4.1/`).
 
 ### Stub merging
 
@@ -85,13 +108,16 @@ Duplicate names inside one list are an error.
 
 ## Run lifecycle
 
-1. Parse & validate the manifest; expand the matrix:
-   `for task in tasks (declaration order): for version in task.nodeVersions`.
-2. Ensure every Node version once, deduplicated, before any run (`fnm install <version>`).
+1. Parse & validate the manifest; load the Node release index and resolve each task's node
+   specs into concrete versions (see *Node version resolution*), deduplicated per task in
+   declaration order.
+2. Ensure every resolved Node version once, deduplicated across tasks, before any run
+   (`fnm install <version>`).
 3. Resolve the global stub packages: read identity (`tar -xOzf <tgz> package/package.json` →
    `name`, `version`), fail on missing/invalid tarballs.
 4. For each run, in matrix order:
-   1. **Fresh workspace** — `<runsDir>/<slug(task)>@node<version>` is `rm -rf`'d and created.
+   1. **Fresh workspace** — `<runsDir>/<slug(task)>@node<resolved version>` is `rm -rf`'d and
+      created.
    2. **Copy example** — if `task.dir` is set, its contents are copied into the workspace root.
    3. **Resolve stubs** — merge global + task stubs.
    4. **Inject stubs** —
@@ -111,8 +137,9 @@ Duplicate names inside one list are an error.
       Ordering is deterministic: **all `scripts` first, then all `run` lines**. Execution stops
       at the first non-zero exit of any step.
    8. **Collect artifacts** — for each `artifacts` entry that exists, copy it to
-      `<outDir>/<slug(task)>@node<version>/<entry>` (structure preserved). Missing paths are
-      skipped with a log line; copy errors are warnings and never change the run result.
+      `<outDir>/<slug(task)>@node<resolved version>/<entry>` (structure preserved). Missing
+      paths are skipped with a log line; copy errors are warnings and never change the run
+      result.
       Collection happens on success **and** failure, **before** cleanup.
    9. **Teardown & cleanup** — kill the run's process group, then delete the workspace unless
       `--keep`.
@@ -130,10 +157,10 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 - Per-run environment adds:
   - `PATH` prefixed with `<workspace>/node_modules/.bin` and `<workspace>/global/bin`;
   - `SMOKE_SRC` (read-only source mount), `SMOKE_WORK` (workspace path), `SMOKE_OUT` (output dir).
-- Every command runs through `fnm exec --using=<version> -- <cmd> ...` with `FNM_DIR` and
-  `FNM_LOGLEVEL=error`.
+- Every command runs through `fnm exec --using=<resolved version> -- <cmd> ...` with `FNM_DIR`
+  and `FNM_LOGLEVEL=error`.
 - Commands run in their own process group; stdout/stderr stream into the run log with a
-  `[<task> @ node <version>]` prefix.
+  `[<task> @ node v<version> (<codename>)]` prefix.
 - No globals are injected into examples: no `smoke.done()`, no page objects, no browser
   contract. Browser tests are the example's own tooling (e.g. Playwright in its
   `devDependencies`, using the browsers baked into the image at `PLAYWRIGHT_BROWSERS_PATH`).
@@ -159,7 +186,8 @@ a summary (`N passed, M failed (of T)`).
 
 | Module         | Responsibility                                                                                                               |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `config.ts`    | Parse YAML, validate/normalize with zod, expand the matrix (`expandRuns`)                                                    |
+| `config.ts`    | Parse YAML, validate/normalize with zod                                                                                      |
+| `nodeversions.ts` | Fetch Node release index/schedule; resolve `lts`/`latest`/numeric specs to concrete versions with dedupe                   |
 | `artifacts.ts` | Read stub identity from tarballs; resolve/merge stub sets                                                                    |
 | `nodevm.ts`    | fnm wrapper: `ensure(version)` (deduped installs), `exec(version, cmd, args, opts)`                                          |
 | `command.ts`   | `SpawnCommandRunner`: process-group spawn, timeout kill, output streaming                                                    |
@@ -170,9 +198,10 @@ a summary (`N passed, M failed (of T)`).
 | `log.ts`       | `Logger` + `prefixLogger`                                                                                                    |
 
 All external effects are injected through `RunnerDeps`: `WorkspaceFs`, `CommandRunner`,
-`NodeVersionManager`, `Logger`, `now`, `paths`, `baseEnv`, `keepRuns`. Real implementations are
-wired in `cli.ts`; unit tests use `memfs`, fake runners and scripted results, never the real
-filesystem, real spawns, or a real browser.
+`NodeVersionManager`, `NodeReleaseIndex`, `Logger`, `now`, `paths`, `baseEnv`, `keepRuns`. Real
+implementations are wired in `cli.ts`; unit tests use `memfs`, fake runners, fake release
+indexes and scripted results, never the real filesystem, network, real spawns, or a real
+browser.
 
 Removed with this model: the `command`/`project`/`page` task types and their per-type
 lifecycles, the page contract (`smoke.done()`/`smoke.fail()`, static server, `build`/`serve`/

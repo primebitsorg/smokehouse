@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ConfigError, expandRuns, loadConfig } from './config.js';
+import { ConfigError, loadConfig } from './config.js';
 
 describe('loadConfig', () => {
 	it('applies defaults to a minimal task', () => {
@@ -168,23 +168,34 @@ tasks:
 	it('rejects an empty task list', () => {
 		expect(() => loadConfig('tasks: []')).toThrow(ConfigError);
 	});
-});
 
-describe('expandRuns', () => {
-	it('expands tasks in order over their node versions', () => {
-		const config = loadConfig(`node: [20, 22]
+	it('accepts node specs: numbers, partial/full versions, lts and latest', () => {
+		const config = loadConfig(`node: [lts, latest, 22, "22.12", "22.12.3", v24]
 tasks:
-  - name: first
-    run: echo first
-  - name: second
-    node: 22
-    run: echo second
+  - name: specs
+    run: echo hi
 `);
-		const runs = expandRuns(config);
-		expect(runs.map((run) => `${run.task.name}@${run.nodeVersion}`)).toEqual([
-			'first@20',
-			'first@22',
-			'second@22',
+		expect(config.nodeVersions).toEqual([
+			'lts',
+			'latest',
+			'22',
+			'22.12',
+			'22.12.3',
+			'v24',
 		]);
+		expect(config.tasks[0]?.nodeVersions).toEqual(config.nodeVersions);
+	});
+
+	it('rejects invalid node specs', () => {
+		for (const value of ['lts/jod', 'jod', 'latest-ish', '22.x', '..', '  ']) {
+			expect(() =>
+				loadConfig(`node: ${JSON.stringify(value)}
+tasks:
+  - name: bad
+    run: echo hi
+`),
+			).toThrow(ConfigError);
+		}
 	});
 });
+

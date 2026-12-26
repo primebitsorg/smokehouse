@@ -6,7 +6,16 @@ import type {
 	CommandRunner,
 } from '../command.js';
 import type { WorkspaceFs } from '../fs.js';
+import type { NodeRelease, NodeReleaseIndex } from '../nodeversions.js';
 import type { NodeVersionManager } from '../nodevm.js';
+
+export function createFakeNodeReleaseIndex(
+	releases: NodeRelease[],
+): NodeReleaseIndex {
+	return {
+		list: async () => releases,
+	};
+}
 
 export type RecordedRun = {
 	command: string;

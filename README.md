@@ -198,9 +198,11 @@ docker pull ghcr.io/primebitsorg/smokehouse:pr-123    # preview a pull request
 ## `smoke.yml`
 
 ```yaml
-# Node.js versions this manifest runs on by default. Each task runs once per
-# listed version; a task can override the list with its own `node:` key.
-node: [20, 22]
+# Node.js versions this manifest runs on by default. Values: a version or
+# partial version (22, 22.12.3), `latest` (newest release) or `lts` (newest
+# patch of every active LTS line). Each task runs once per resolved version;
+# a task can override the list with its own `node:` key.
+node: [lts, 22]
 
 # Artifacts under test. Paths are relative to the mounted repo root.
 # Each `.tgz` is installed into a fresh consumer project as a `file:` dependency
@@ -271,7 +273,7 @@ Field reference:
 
 | Field               | Location         | Default      | Meaning                                                                          |
 | ------------------- | ---------------- | ------------ | -------------------------------------------------------------------------------- |
-| `node`              | top level / task | `22`         | Node.js version(s) from the list to run on. Task value replaces the global list. |
+| `node`              | top level / task | `22`         | Version specs: numeric, `latest`, or `lts` (all active LTS lines). Resolved to concrete versions; overlaps are deduped. Task value replaces the global list. |
 | `timeoutMs`         | top level / task | `120000`     | Per-run timeout cap passed to commands and to the page wait.                     |
 | `packages[]`        | top level        | `[]`         | Tarballs to install; string shorthand = `{ file, install: 'local' }`.            |
 | `setup[]`           | top level        | `[]`         | Shell lines run after installation, once per run.                                |
@@ -326,9 +328,9 @@ Mount these Docker volumes to keep repeat runs fast:
 | any name | `/root/.npm`           | npm download cache (`_cacache`)            |
 | any name | `/root/.cache`         | Misc XDG cache                             |
 
-Per-run workspaces (`/tmp/smokehouse/<task>@node<version>`) are **not** cached — they are
-created and deleted for every run on purpose. Your repo is mounted read-only at `/src`; `/out`
-is writable for screenshots.
+Per-run workspaces (`/tmp/smokehouse/<task>@node<resolved version>`) are **not** cached — they
+are created and deleted for every run on purpose. Your repo is mounted read-only at `/src`;
+`/out` is writable for screenshots.
 
 ## Browser tests (Playwright)
 

@@ -27,8 +27,8 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 ## Runner mechanics
 
 - Node version manager: **fnm**; `FNM_DIR=/opt/fnm`; every command is spawned as
-  `fnm exec --using=<version> -- <cmd>`; `fnm install <version>` once per unique version,
-  deduped, before runs start. `FNM_LOGLEVEL=error`.
+  `fnm exec --using=<resolved version> -- <cmd>`; `fnm install <version>` once per unique
+  resolved version, deduped, before runs start. `FNM_LOGLEVEL=error`.
 - Every spawned process gets the full ambient env (the `env` passed into `main`,
   `deps.baseEnv`) plus its own overrides — never a partial env such as `env: {}`: a child env
   without `PATH` cannot resolve `/usr/local/bin/fnm` (`spawn fnm ENOENT`). Hence
@@ -38,9 +38,14 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   with `yaml`, validated/normalized with `zod` (`src/config.ts`); **strict** (unknown keys
   rejected), paths relative without `..`, a task needs `scripts` or `run`. One flat task shape:
   `name`, `dir?`, `packages?`, `scripts?`, `run?`, `artifacts?`, `node?`, `timeoutMs?`;
-  `scripts`/`run` accept a string or a list. `expandRuns()` produces the `(task × node version)`
-  matrix in declaration order; `timeoutMs` default 120000; `node` default `22`. No task types,
-  no `setup`, no page/browser contract (`ARCHITECTURE.md` is the normative spec).
+  `scripts`/`run` accept a string or a list. Node specs are numeric (`22`, `22.12.3`, optional
+  `v`), `latest` (newest release) or `lts` (newest patch of every active LTS line); resolved to
+  concrete versions before runs via the Node dist index + Release schedule
+  (`src/nodeversions.ts`, injected as `RunnerDeps.nodeReleases`), deduped per task by resolved
+  version and ensured once across tasks; logs/dirs/artifacts use the resolved version and
+  codename (`v26.4.1 (Lithium)`, `@node26.4.1`). `timeoutMs` default 120000; `node` default
+  `22`. No task types, no `setup`, no page/browser contract (`ARCHITECTURE.md` is the normative
+  spec).
 - Stub packages (`packages:` global + per-task): identity (`name`, `version`) is read from the
   tarball's `package/package.json` via `tar -xOzf`; task entries override global by package
   name. Local (default): the workspace `package.json` gets
@@ -72,11 +77,12 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   `WorkspaceFs` (fs), `CommandRunner` (spawn), `NodeVersionManager`, `Logger`, `now`, `paths`,
   `baseEnv`, `keepRuns`. Real implementations: `createNodeFs` (`src/fs.ts`),
   `SpawnCommandRunner` (`src/command.ts`), `FnmNodeVersionManager` (`src/nodevm.ts`).
-- Modules: `config.ts` (schema+normalize+expand), `artifacts.ts` (tgz identity, resolve/merge
-  stub packages), `nodevm.ts` (fnm), `fs.ts` (fs adapter + `copyDir`), `workspace.ts` (example
-  copy, stub injection, install/script/command helpers, artifact collection, cleanup), `log.ts`,
-  `runner.ts` (matrix + run lifecycle), `cli.ts` (args + real wiring). `tasks.ts`, `browser.ts`,
-  `http.ts` are removed.
+- Modules: `config.ts` (schema+normalize), `nodeversions.ts` (Node release index + node spec
+  resolution), `artifacts.ts` (tgz identity, resolve/merge stub packages), `nodevm.ts` (fnm),
+  `fs.ts` (fs adapter + `copyDir`), `workspace.ts` (example copy, stub injection,
+  install/script/command helpers, artifact collection, cleanup), `log.ts`, `runner.ts` (matrix
+  + run lifecycle), `cli.ts` (args + real wiring). `tasks.ts`, `browser.ts`, `http.ts` are
+  removed.
 - Unit tests live beside sources as `src/*.test.ts` (vitest; shared fakes in
   `src/__tests__/fakes.ts`). Rules:
   - **Never touch the real filesystem** in unit tests — use `memfs` via `createMemfsFs`;

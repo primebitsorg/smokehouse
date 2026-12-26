@@ -3,6 +3,7 @@ import type { CommandRunner } from './command.js';
 import type { Task } from './config.js';
 import type { WorkspaceFs } from './fs.js';
 import type { Logger } from './log.js';
+import type { NodeReleaseIndex } from './nodeversions.js';
 import type { NodeVersionManager } from './nodevm.js';
 
 export type RunnerPaths = {
@@ -15,6 +16,7 @@ export type RunnerDeps = {
 	fs: WorkspaceFs;
 	runner: CommandRunner;
 	nodevm: NodeVersionManager;
+	nodeReleases: NodeReleaseIndex;
 	paths: RunnerPaths;
 	baseEnv: Record<string, string | undefined>;
 	log: Logger;

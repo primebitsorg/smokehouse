@@ -26,11 +26,6 @@ export type SmokeConfig = {
 	tasks: Task[];
 };
 
-export type ExpandedRun = {
-	task: Task;
-	nodeVersion: string;
-};
-
 export const DEFAULT_NODE_VERSION = '22';
 export const DEFAULT_TIMEOUT_MS = 120_000;
 
@@ -41,7 +36,17 @@ export class ConfigError extends Error {
 	}
 }
 
-const nodeValueSchema = z.union([z.string().min(1), z.number().int().positive()]);
+const nodeSpecPattern = /^(?:v?\d+(?:\.\d+){0,2}|lts|latest)$/i;
+const nodeValueSchema = z.union([
+	z
+		.string()
+		.trim()
+		.min(1)
+		.regex(nodeSpecPattern, {
+			message: 'must be a Node.js version (22, 22.12.3), "lts" or "latest"',
+		}),
+	z.number().int().positive(),
+]);
 const nodeListSchema = z.union([
 	nodeValueSchema,
 	z.array(nodeValueSchema).min(1),
@@ -102,9 +107,10 @@ type NodeValue = string | number;
 const normalizeNodeVersions = (
 	value: NodeValue | NodeValue[],
 ): string[] =>
-	(Array.isArray(value) ? value : [value])
-		.map((item) => String(item).trim())
-		.filter((item) => item.length > 0);
+	(Array.isArray(value) ? value : [value]).map((item) => {
+		const text = String(item).trim();
+		return /^(lts|latest)$/i.test(text) ? text.toLowerCase() : text;
+	});
 
 const normalizeList = (value: string | string[] | undefined): string[] =>
 	value === undefined ? [] : Array.isArray(value) ? value : [value];
@@ -175,14 +181,4 @@ export function loadConfig(source: string): SmokeConfig {
 		packages,
 		tasks,
 	};
-}
-
-export function expandRuns(config: SmokeConfig): ExpandedRun[] {
-	const runs: ExpandedRun[] = [];
-	for (const task of config.tasks) {
-		for (const nodeVersion of task.nodeVersions) {
-			runs.push({ task, nodeVersion });
-		}
-	}
-	return runs;
 }
