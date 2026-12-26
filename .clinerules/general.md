@@ -80,8 +80,9 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   - **Never spawn real commands** — fake `CommandRunner` / `NodeVersionManager` recording calls
     and returning scripted `{ exitCode, stdout, stderr }`;
   - e2e is only the compose stack (`make e2e`).
-- `examples/` uses the published `anylang@5.0.3` tarball (and `nanoid@6.0.2` for the page
-  fixture); `make deps` downloads them into `examples/artifacts/` which is gitignored.
+- `examples/` uses the published `anylang@5.0.3`, `nanoid@6.0.2` (page fixture) and
+  `prettier@3.10.3` (CLI example, `install: global`) tarballs; `make deps` downloads them into
+  `examples/artifacts/` which is gitignored.
   `compose.yml` builds `./src/Dockerfile` with context = package root and mounts
   `./examples:/src:ro`, `./out:/out`, plus the three cache volumes.
 

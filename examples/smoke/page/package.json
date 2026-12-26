@@ -1,0 +1,14 @@
+{
+	"name": "smokehouse-page-example",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"test": "playwright test"
+	},
+	"dependencies": {
+		"nanoid": "^6.0.2"
+	},
+	"devDependencies": {
+		"@playwright/test": "1.52.0"
+	}
+}

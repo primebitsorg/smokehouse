@@ -1,62 +1,60 @@
-# smokehouse demo manifest — exercises every task type against the published
-# `anylang` package (and `nanoid` for the browser page).
+# smokehouse demo manifest — every task runs a standalone example project from
+# examples/smoke/ with the task's stub packages replacing their dependencies.
 #
-# Temporary stand-in: transly@2.0.0 ships a broken ESM entry (it imports the
-# directory `anylang/translators`, which Node ESM rejects). Swap back to
-# transly once 2.0.1 is published.
+# `packages` are stub packages: the tarball replaces that dependency in the
+# copied example. Omit `install` for a local dependency; `install: global`
+# exposes the package's `bin` on PATH without making it importable.
 #
 # Tarballs are downloaded by `make deps` into examples/artifacts/ (gitignored).
 # Run the compose stack with `make e2e`.
 
 node: [22, 24]
 
-packages:
-  - artifacts/anylang-5.0.3.tgz
-  - artifacts/nanoid-6.0.2.tgz
-
-setup:
-  - node --version
-  - npm --version
-
 tasks:
-  # Placeholder for the CLI check: anylang ships no `bin`, so nothing from the
-  # tarballs lands in ./node_modules/.bin to run here yet.
+  # CLI example: a globally installed Prettier from the stubbed tarball checks a
+  # markdown file.
   - name: cli
-    type: command
-    run: "echo We are on node `node --version`"
+    dir: smoke/cli
+    packages:
+      - file: artifacts/prettier-3.10.3.tgz
+        install: global
+    run:
+      - prettier --version
+      - prettier --check input.md
 
-  # Native ESM import of the installed package: translates a phrase with
-  # GoogleTranslator. anylang has no `exports` map, so its ESM tree is imported
-  # by explicit path (`esm/` carries its own `{"type": "module"}` marker).
+  # ESM entry: translates a phrase with GoogleTranslator through anylang's ESM tree.
   - name: esm
-    type: command
-    run: node smoke/tests/esm.mjs
+    dir: smoke/tests
+    packages:
+      - artifacts/anylang-5.0.3.tgz
+    scripts: [esm]
 
-  # CJS require of the installed package: `translateBatch` through the CJS
-  # entry. Without `exports`, CommonJS resolves the `anylang/translators`
-  # directory to its index.js.
+  # CJS entry: `translateBatch` through anylang's CommonJS tree.
   - name: cjs
-    type: command
-    run: node smoke/tests/cjs.cjs
+    dir: smoke/tests
+    packages:
+      - artifacts/anylang-5.0.3.tgz
+    scripts: [cjs]
 
-  # A fixture project with its own package.json + dependency (commander):
-  # a small CLI that translates the text given on the command line.
+  # Example CLI project (commander) translating the text passed on the command line.
   - name: project
-    type: project
     dir: smoke/project
+    packages:
+      - artifacts/anylang-5.0.3.tgz
     scripts: [check]
 
-  # A TypeScript fixture project: `tsc --noEmit` typecheck, then three separate
-  # `.ts` entry files run directly with tsx. Imports carry no `.js` suffixes.
+  # TypeScript example: `tsc --noEmit` typecheck, then three entry files via tsx.
   - name: typescript
-    type: project
     dir: smoke/ts
+    packages:
+      - artifacts/anylang-5.0.3.tgz
     scripts: [typecheck, single, batch, languages]
 
-  # A page fixture opened in headless Chromium: imports nanoid via an import
-  # map from /node_modules (served by the runner) and calls smoke.done().
+  # Browser example: static page loading the stubbed package through an import
+  # map, driven by Playwright Test (screenshots/traces kept on failure).
   - name: page
-    type: page
     dir: smoke/page
-    serve: .
-    entry: index.html
+    packages:
+      - artifacts/nanoid-6.0.2.tgz
+    scripts: [test]
+    artifacts: [test-results, playwright-report]

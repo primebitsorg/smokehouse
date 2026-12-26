@@ -12,16 +12,8 @@
 		<script type="module">
 			import { nanoid } from 'nanoid';
 
-			try {
-				const id = nanoid();
-				if (typeof id !== 'string' || id.length === 0) {
-					throw new Error('nanoid returned an empty id');
-				}
-				document.getElementById('result').textContent = `ok ${id}`;
-				window.smoke.done();
-			} catch (error) {
-				window.smoke.fail(error instanceof Error ? error.message : String(error));
-			}
+			const id = nanoid();
+			document.getElementById('result').textContent = `ok ${id}`;
 		</script>
 	</body>
 </html>

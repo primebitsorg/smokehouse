@@ -8,6 +8,9 @@
 		"batch": "tsx batch.ts",
 		"languages": "tsx languages.ts"
 	},
+	"dependencies": {
+		"anylang": "^5.0.3"
+	},
 	"devDependencies": {
 		"@types/node": "^24.19.5",
 		"tsx": "^4.23.16",

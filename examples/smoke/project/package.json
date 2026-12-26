@@ -6,6 +6,7 @@
 		"check": "node check.mjs 'How are you?'"
 	},
 	"dependencies": {
+		"anylang": "^5.0.3",
 		"commander": "^14.0.0"
 	}
 }

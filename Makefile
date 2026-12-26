@@ -3,13 +3,15 @@ SHELL := /usr/bin/env bash
 ARTIFACTS_DIR := examples/artifacts
 ANYLANG_VERSION := 5.0.3
 NANOID_VERSION := 6.0.2
+PRETTIER_VERSION := 3.10.3
 
 ANYLANG_TARBALL := $(ARTIFACTS_DIR)/anylang-$(ANYLANG_VERSION).tgz
 NANOID_TARBALL := $(ARTIFACTS_DIR)/nanoid-$(NANOID_VERSION).tgz
+PRETTIER_TARBALL := $(ARTIFACTS_DIR)/prettier-$(PRETTIER_VERSION).tgz
 
 .PHONY: deps test e2e build clean
 
-deps: $(ANYLANG_TARBALL) $(NANOID_TARBALL)
+deps: $(ANYLANG_TARBALL) $(NANOID_TARBALL) $(PRETTIER_TARBALL)
 
 $(ANYLANG_TARBALL):
 	mkdir -p $(ARTIFACTS_DIR)
@@ -18,6 +20,10 @@ $(ANYLANG_TARBALL):
 $(NANOID_TARBALL):
 	mkdir -p $(ARTIFACTS_DIR)
 	npm pack nanoid@$(NANOID_VERSION) --pack-destination $(ARTIFACTS_DIR)
+
+$(PRETTIER_TARBALL):
+	mkdir -p $(ARTIFACTS_DIR)
+	npm pack prettier@$(PRETTIER_VERSION) --pack-destination $(ARTIFACTS_DIR)
 
 node_modules: package.json
 	npm install --no-audit --no-fund
