@@ -137,8 +137,14 @@ export function createFakeCommandRunner(
 	};
 }
 
+export type RecordedOutputChunk = {
+	stream: 'stdout' | 'stderr';
+	text: string;
+};
+
 export function createFakeNodeVersionManager(
 	respond?: (call: RecordedExec) => CommandResult | undefined,
+	output?: (call: RecordedExec) => RecordedOutputChunk[],
 ): {
 	manager: NodeVersionManager;
 	ensured: string[];
@@ -153,6 +159,9 @@ export function createFakeNodeVersionManager(
 		exec: async (version, command, args, options) => {
 			const call: RecordedExec = { version, command, args, options };
 			execs.push(call);
+			for (const chunk of output?.(call) ?? []) {
+				options.onOutput?.(chunk.text);
+			}
 			return respond?.(call) ?? { exitCode: 0, stdout: '', stderr: '' };
 		},
 	};

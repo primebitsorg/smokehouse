@@ -48,6 +48,54 @@ describe('loadConfig', () => {
 		expect(config.tasks[0]?.run).toEqual(['echo one']);
 	});
 
+	it('rejects empty script/run lists and non-string steps', () => {
+		expect(() =>
+			loadConfig(`tasks:
+  - name: empty-run
+    run: []
+`),
+		).toThrow(ConfigError);
+		expect(() =>
+			loadConfig(`tasks:
+  - name: empty-scripts
+    scripts: []
+`),
+		).toThrow(ConfigError);
+		expect(() =>
+			loadConfig(`tasks:
+  - name: bad-run
+    run: [123]
+`),
+		).toThrow(ConfigError);
+		expect(() =>
+			loadConfig(`tasks:
+  - name: bad-script
+    scripts: [{}]
+`),
+		).toThrow(ConfigError);
+		expect(() =>
+			loadConfig(`tasks:
+  - name: unknown-step-key
+    run:
+      - command: echo hi
+        unexpected: true
+`),
+		).toThrow(ConfigError);
+	});
+
+	it('preserves the order of script and run lists and allows both', () => {
+		const config = loadConfig(`tasks:
+  - name: both
+    scripts: [build, test]
+    run:
+      - echo one
+      - echo two
+`);
+
+		expect(config.tasks[0]?.scripts).toEqual(['build', 'test']);
+		expect(config.tasks[0]?.run).toEqual(['echo one', 'echo two']);
+	});
+
 	it('normalizes packages, node numbers and per-task overrides', () => {
 		const config = loadConfig(`node: [20, 22]
 timeoutMs: 5000

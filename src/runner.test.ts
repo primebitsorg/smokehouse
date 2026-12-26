@@ -7,6 +7,7 @@ import {
 	createFakePackageManagerVersionIndex,
 	createMemfsFs,
 	type RecordedExec,
+	type RecordedOutputChunk,
 	type RecordedRun,
 } from './__tests__/fakes.js';
 import type { CommandResult } from './command.js';
@@ -58,6 +59,7 @@ const createHarness = (
 	files: Record<string, string>,
 	options: {
 		respond?: (call: RecordedExec) => CommandResult | undefined;
+		output?: (call: RecordedExec) => RecordedOutputChunk[];
 		respondRun?: (call: RecordedRun) => CommandResult | undefined;
 		keepRuns?: boolean;
 		signal?: AbortSignal;
@@ -84,7 +86,7 @@ const createHarness = (
 			options.respondRun?.(call) ?? { exitCode: 0, stdout: '', stderr: '' }
 		);
 	});
-	const nodevm = createFakeNodeVersionManager(options.respond);
+	const nodevm = createFakeNodeVersionManager(options.respond, options.output);
 	const lines: string[] = [];
 	let tick = 0;
 	const deps: RunnerDeps = {
@@ -358,6 +360,120 @@ tasks:
 	});
 });
 
+describe('runSmoke — output streaming and log contract', () => {
+	it('streams run command stdout and stderr chunks unprefixed between header and PASS', async () => {
+		const { deps, lines } = createHarness(
+			{
+				'/src/smoke/app/package.json': JSON.stringify({ name: 'app' }),
+			},
+			{
+				output: (call) =>
+					call.command === 'bash'
+						? [
+								{ stream: 'stdout', text: 'first line\n' },
+								{ stream: 'stderr', text: 'warning line\n' },
+								{ stream: 'stdout', text: 'second\nline\n' },
+							]
+						: [],
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: stream
+    dir: smoke/app
+    run: echo hi
+`);
+
+		await runSmoke(config, deps);
+
+		const headerIndex = lines.findIndex((line) =>
+			line.includes('==> stream @ node'),
+		);
+		const passIndex = lines.findIndex((line) =>
+			line.startsWith('PASS stream @ node'),
+		);
+		expect(headerIndex).toBeGreaterThanOrEqual(0);
+		expect(passIndex).toBeGreaterThan(headerIndex);
+		const childLines = lines.slice(headerIndex + 1, passIndex);
+		expect(childLines).toContain('first line\n');
+		expect(childLines).toContain('warning line\n');
+		expect(childLines).toContain('second\nline\n');
+		expect(
+			childLines.every((line) => !line.includes('[stream @ node')),
+		).toBe(true);
+	});
+
+	it('streams scripts step stdout and stderr unprefixed', async () => {
+		const { deps, lines } = createHarness(
+			{
+				'/src/smoke/app/package.json': JSON.stringify({
+					name: 'app',
+					scripts: { check: 'node check.mjs' },
+				}),
+			},
+			{
+				output: (call) =>
+					call.command === 'npm' && call.args[0] === 'run'
+						? [
+								{ stream: 'stdout', text: 'script ok\n' },
+								{ stream: 'stderr', text: 'script warning\n' },
+							]
+						: [],
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: scripts-output
+    dir: smoke/app
+    scripts: [check]
+`);
+
+		await runSmoke(config, deps);
+
+		expect(lines).toContain('script ok\n');
+		expect(lines).toContain('script warning\n');
+		expect(
+			lines.some((line) => line.includes('[scripts-output @ node')),
+		).toBe(false);
+	});
+
+	it('emits header, child output and a single FAIL line with error details', async () => {
+		const { deps, lines } = createHarness(
+			{},
+			{
+				respond: (call) =>
+					call.command === 'bash'
+						? { exitCode: 1, stdout: '', stderr: 'boom\n' }
+						: { exitCode: 0, stdout: '', stderr: '' },
+				output: (call) =>
+					call.command === 'bash'
+						? [{ stream: 'stderr', text: 'boom\n' }]
+						: [],
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: sample
+    run: echo boom
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		const headerIndex = lines.findIndex((line) =>
+			line.includes('==> sample @ node v22.20.0 (Jod) · npm@10.9.2'),
+		);
+		const boomIndex = lines.indexOf('boom\n');
+		expect(headerIndex).toBeGreaterThanOrEqual(0);
+		expect(boomIndex).toBeGreaterThan(headerIndex);
+		const failLines = lines.filter(
+			(line) =>
+				line ===
+				'FAIL sample @ node v22.20.0 (Jod) · npm@10.9.2 (1.0s): Command failed (exit code 1): echo boom',
+		);
+		expect(failLines).toHaveLength(1);
+		expect(formatSummary(outcomes)).toBe(
+			'  FAIL sample @ node v22.20.0 (Jod) · npm@10.9.2: Command failed (exit code 1): echo boom\nSummary: 0 passed, 1 failed (of 1)',
+		);
+	});
+});
+
 describe('runSmoke — global stubs and per-task overrides', () => {
 	it('installs global stubs into a per-run prefix', async () => {
 		const { deps, nodevm } = createHarness({ [DEMO_TARBALL]: '' });
@@ -417,6 +533,157 @@ tasks:
 		expect(
 			commandRunner.calls.filter((call) => call.command === 'tar'),
 		).toHaveLength(2);
+	});
+});
+
+describe('runSmoke — step ordering and failure semantics', () => {
+	it('runs global install, dependency install, scripts then run lines in order', async () => {
+		const { deps, nodevm, memfs } = createHarness({
+			[DEMO_TARBALL]: '',
+			'/src/smoke/app/package.json': JSON.stringify({
+				name: 'app',
+				scripts: { build: 'vite build', test: 'node test.mjs' },
+			}),
+		});
+		const config = loadConfig(`packages:
+  - file: artifacts/demo-1.0.0.tgz
+    install: global
+tasks:
+  - name: order
+    dir: smoke/app
+    scripts: [build, test]
+    run:
+      - echo one
+      - echo two
+`);
+
+		await runSmoke(config, deps);
+
+		expect(
+			nodevm.execs.map((exec) => `${exec.command} ${exec.args.join(' ')}`),
+		).toEqual([
+			`npm install -g --no-audit --no-fund ${DEMO_TARBALL}`,
+			'npm install --no-audit --no-fund',
+			'npm run build',
+			'npm run test',
+			'bash -c echo one',
+			'bash -c echo two',
+		]);
+		expect(
+			(JSON.parse(memfs.readText('/runs/order@node22.20.0-npm/package.json')) as {
+				name: string;
+			}).name,
+		).toBe('app');
+	});
+
+	it('fails a run command on non-zero exit and skips later run lines', async () => {
+		const { deps, nodevm, lines } = createHarness(
+			{},
+			{
+				respond: (call) =>
+					call.command === 'bash' && call.args[1] === 'echo bad'
+						? { exitCode: 2, stdout: '', stderr: 'bad command\n' }
+						: { exitCode: 0, stdout: '', stderr: '' },
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: fail-run
+    run:
+      - echo first
+      - echo bad
+      - echo never
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.ok).toBe(false);
+		expect(outcomes[0]?.error).toBe('Command failed (exit code 2): echo bad');
+		expect(nodevm.execs.map((exec) => exec.args.join(' '))).toEqual([
+			'-c echo first',
+			'-c echo bad',
+		]);
+		expect(
+			lines.some((line) => line.includes('FAIL fail-run @ node')),
+		).toBe(true);
+	});
+
+	it('fails a script on non-zero exit and skips remaining scripts and run lines', async () => {
+		const { deps, nodevm } = createHarness(
+			{
+				'/src/smoke/app/package.json': JSON.stringify({ name: 'app' }),
+			},
+			{
+				respond: (call) =>
+					call.command === 'npm' && call.args.join(' ') === 'run build'
+						? { exitCode: 4, stdout: '', stderr: '' }
+						: { exitCode: 0, stdout: '', stderr: '' },
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: fail-script
+    dir: smoke/app
+    scripts: [build, test]
+    run: echo never
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.ok).toBe(false);
+		expect(outcomes[0]?.error).toBe('npm run build failed (exit code 4)');
+		expect(
+			nodevm.execs.map((exec) => `${exec.command} ${exec.args.join(' ')}`),
+		).toEqual(['npm install --no-audit --no-fund', 'npm run build']);
+	});
+
+	it('reports dependency install and global install failures', async () => {
+		const { deps: depDeps, nodevm: depNodevm } = createHarness(
+			{
+				'/src/smoke/app/package.json': JSON.stringify({ name: 'app' }),
+			},
+			{
+				respond: (call) =>
+					call.command === 'npm' && call.args[0] === 'install'
+						? { exitCode: 5, stdout: '', stderr: '' }
+						: { exitCode: 0, stdout: '', stderr: '' },
+			},
+		);
+		const depConfig = loadConfig(`tasks:
+  - name: dep-fail
+    dir: smoke/app
+    run: echo never
+`);
+		const depOutcomes = await runSmoke(depConfig, depDeps);
+		expect(depOutcomes[0]?.error).toBe(
+			'Dependency install failed (exit code 5)',
+		);
+		expect(depNodevm.execs.map((exec) => exec.args.join(' '))).toEqual([
+			'install --no-audit --no-fund',
+		]);
+
+		const { deps: globalDeps } = createHarness(
+			{
+				[DEMO_TARBALL]: '',
+				'/src/smoke/app/package.json': JSON.stringify({ name: 'app' }),
+			},
+			{
+				respond: (call) =>
+					call.command === 'npm' && call.args.includes('-g')
+						? { exitCode: 6, stdout: '', stderr: '' }
+						: { exitCode: 0, stdout: '', stderr: '' },
+			},
+		);
+		const globalConfig = loadConfig(`packages:
+  - file: artifacts/demo-1.0.0.tgz
+    install: global
+tasks:
+  - name: global-fail
+    dir: smoke/app
+    run: echo never
+`);
+		const globalOutcomes = await runSmoke(globalConfig, globalDeps);
+		expect(globalOutcomes[0]?.error).toBe(
+			'Global install of demo failed (exit code 6)',
+		);
 	});
 });
 
@@ -796,6 +1063,90 @@ tasks:
 	});
 });
 
+describe('runSmoke — artifacts and cleanup failure isolation', () => {
+	it('logs artifact copy errors without failing the run', async () => {
+		const { deps, lines } = createHarness({
+			'/src/smoke/app/report.txt': 'ok',
+		});
+		const originalWriteBytes = deps.fs.writeBytes.bind(deps.fs);
+		deps.fs = {
+			...deps.fs,
+			writeBytes: async (file, data) => {
+				if (file.includes('/out/')) {
+					throw new Error('disk full');
+				}
+				await originalWriteBytes(file, data);
+			},
+		};
+		const config = loadConfig(`tasks:
+  - name: app
+    dir: smoke/app
+    run: echo ok
+    artifacts: [report.txt]
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.ok).toBe(true);
+		expect(
+			lines.some((line) =>
+				line.startsWith('artifacts: failed to copy report.txt: disk full'),
+			),
+		).toBe(true);
+	});
+
+	it('logs cleanup failures and preserves the original step error', async () => {
+		const { deps, lines } = createHarness(
+			{},
+			{
+				keepRuns: false,
+				respond: (call) =>
+					call.command === 'bash'
+						? { exitCode: 1, stdout: '', stderr: '' }
+						: { exitCode: 0, stdout: '', stderr: '' },
+			},
+		);
+		let rmrfCalls = 0;
+		deps.fs = {
+			...deps.fs,
+			rmrf: async (target) => {
+				if (target.startsWith('/runs/')) {
+					rmrfCalls += 1;
+					if (rmrfCalls > 1) {
+						throw new Error('rm failed');
+					}
+				}
+			},
+		};
+		const config = loadConfig(`tasks:
+  - name: cleanup-fail
+    run: echo fail
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.ok).toBe(false);
+		expect(outcomes[0]?.error).toBe(
+			'Command failed (exit code 1): echo fail',
+		);
+		expect(lines).toContain('cleanup failed: rm failed');
+	});
+
+	it('skips missing artifacts on a successful run', async () => {
+		const { deps, lines } = createHarness({});
+		const config = loadConfig(`tasks:
+  - name: app
+    run: echo ok
+    artifacts: [missing]
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.ok).toBe(true);
+		expect(lines).toContain('artifacts: missing not found, skipped');
+	});
+});
+
 describe('runSmoke — cancellation', () => {
 	it('does not start any runs when aborted before start', async () => {
 		const controller = new AbortController();
@@ -844,6 +1195,190 @@ describe('runSmoke — cancellation', () => {
 		expect(nodevm.execs[0]?.options.signal).toBe(controller.signal);
 		expect(memfs.exists('/runs/first@node22.20.0-npm')).toBe(false);
 	});
+
+	it('cancels the run when aborted during a script step', async () => {
+		const controller = new AbortController();
+		const { deps, memfs, nodevm } = createHarness(
+			{
+				'/src/smoke/app/package.json': JSON.stringify({ name: 'app' }),
+			},
+			{
+				signal: controller.signal,
+				keepRuns: false,
+				respond: (call) => {
+					if (
+						call.command === 'npm' &&
+						call.args.join(' ') === 'run build'
+					) {
+						controller.abort();
+						return { exitCode: 130, stdout: '', stderr: 'Cancelled' };
+					}
+					return { exitCode: 0, stdout: '', stderr: '' };
+				},
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: script-abort
+    dir: smoke/app
+    scripts: [build, test]
+    run: echo never
+  - name: later
+    run: echo later
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes).toHaveLength(1);
+		expect(outcomes[0]?.ok).toBe(false);
+		expect(outcomes[0]?.error).toBe('cancelled');
+		expect(
+			nodevm.execs.map((exec) => `${exec.command} ${exec.args.join(' ')}`),
+		).toEqual(['npm install --no-audit --no-fund', 'npm run build']);
+		expect(memfs.exists('/runs/script-abort@node22.20.0-npm')).toBe(false);
+	});
+
+	it('cancels the run when aborted during dependency install', async () => {
+		const controller = new AbortController();
+		const { deps, memfs, nodevm } = createHarness(
+			{
+				'/src/smoke/app/package.json': JSON.stringify({ name: 'app' }),
+			},
+			{
+				signal: controller.signal,
+				keepRuns: false,
+				respond: (call) => {
+					if (call.command === 'npm' && call.args[0] === 'install') {
+						controller.abort();
+						return { exitCode: 130, stdout: '', stderr: 'Cancelled' };
+					}
+					return { exitCode: 0, stdout: '', stderr: '' };
+				},
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: install-abort
+    dir: smoke/app
+    scripts: [build]
+    run: echo never
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes).toHaveLength(1);
+		expect(outcomes[0]?.error).toBe('cancelled');
+		expect(
+			nodevm.execs.map((exec) => `${exec.command} ${exec.args.join(' ')}`),
+		).toEqual(['npm install --no-audit --no-fund']);
+		expect(memfs.exists('/runs/install-abort@node22.20.0-npm')).toBe(false);
+	});
+});
+
+describe('runSmoke — manifest merge preservation', () => {
+	it('preserves existing override keys and unrelated manifest fields', async () => {
+		const { deps, memfs } = createHarness({
+			[DEMO_TARBALL]: '',
+			'/src/smoke/app/package.json': JSON.stringify({
+				name: 'app',
+				version: '1.0.0',
+				packageManager: 'npm@11.0.0',
+				dependencies: { demo: '^1.0.0', react: '^19.0.0' },
+				overrides: { other: '2.0.0' },
+				custom: { keep: true },
+			}),
+		});
+		const config = loadConfig(`node: 22
+packages:
+  - artifacts/demo-1.0.0.tgz
+tasks:
+  - name: merge
+    dir: smoke/app
+    run: echo hi
+`);
+
+		await runSmoke(config, deps);
+
+		const manifest = JSON.parse(
+			memfs.readText('/runs/merge@node22.20.0-npm/package.json'),
+		) as Record<string, unknown>;
+		expect(manifest.packageManager).toBeUndefined();
+		expect(manifest.custom).toEqual({ keep: true });
+		expect(manifest.dependencies).toEqual({
+			demo: `file:${DEMO_TARBALL}`,
+			react: '^19.0.0',
+		});
+		expect(manifest.overrides).toEqual({
+			other: '2.0.0',
+			demo: `file:${DEMO_TARBALL}`,
+		});
+	});
+
+	it('does not rewrite a manifest when nothing changes', async () => {
+		const sourceManifest = JSON.stringify(
+			{ name: 'app', dependencies: { react: '^19.0.0' } },
+			null,
+			'  ',
+		);
+		const { deps, memfs } = createHarness({
+			'/src/smoke/app/package.json': sourceManifest,
+		});
+		const config = loadConfig(`tasks:
+  - name: unchanged
+    dir: smoke/app
+    run: echo hi
+`);
+
+		await runSmoke(config, deps);
+
+		expect(memfs.readText('/runs/unchanged@node22.20.0-npm/package.json')).toBe(
+			sourceManifest,
+		);
+	});
+
+	it('merges pnpm overrides and preserves pnpm-workspace.yaml content', async () => {
+		const { deps, memfs } = createHarness(
+			{
+				[DEMO_TARBALL]: '',
+				'/src/smoke/app/package.json': JSON.stringify({
+					name: 'app',
+					pnpm: { overrides: { keep: '1.0.0' } },
+				}),
+				'/src/smoke/app/pnpm-workspace.yaml':
+					'packages:\n  - apps/*\noverrides:\n  extra: 3.0.0\n',
+			},
+			{
+				packageManagers: {
+					pnpm: [{ version: '12.31.0', enginesNode: '>=18' }],
+				},
+			},
+		);
+		const config = loadConfig(`node: 22
+pm: [pnpm]
+packages:
+  - artifacts/demo-1.0.0.tgz
+tasks:
+  - name: pnpm-merge
+    dir: smoke/app
+    run: echo hi
+`);
+
+		await runSmoke(config, deps);
+
+		const manifest = JSON.parse(
+			memfs.readText('/runs/pnpm-merge@node22.20.0-pnpm/package.json'),
+		) as { pnpm?: { overrides?: Record<string, string> } };
+		expect(manifest.pnpm?.overrides).toEqual({
+			keep: '1.0.0',
+			demo: `file:${DEMO_TARBALL}`,
+		});
+		const workspace = memfs.readText(
+			'/runs/pnpm-merge@node22.20.0-pnpm/pnpm-workspace.yaml',
+		);
+		expect(workspace).toContain('apps/*');
+		expect(workspace).toContain('extra');
+		expect(workspace).toContain('3.0.0');
+		expect(workspace).toContain('demo');
+		expect(workspace).toContain(`file:${DEMO_TARBALL}`);
+	});
 });
 
 describe('formatSummary', () => {
@@ -879,6 +1414,38 @@ describe('formatSummary', () => {
 		expect(summary).toBe(
 			'  FAIL b @ node v20.19.4 (Iron) · npm@10.8.2: boom\nSummary: 1 passed, 1 failed (of 2)',
 		);
+	});
+
+	it('counts skipped outcomes separately', () => {
+		const summary = formatSummary([
+			{
+				taskName: 'a',
+				nodeVersion: '22.20.0',
+				nodeCodename: 'Jod',
+				packageManager: 'pnpm',
+				packageManagerName: 'pnpm',
+				packageManagerVersion: '13.0.0',
+				ok: true,
+				skipped: true,
+				skipReason: 'no release supports Node 22',
+				durationMs: 0,
+				error: null,
+			},
+			{
+				taskName: 'a',
+				nodeVersion: '22.20.0',
+				nodeCodename: 'Jod',
+				packageManager: 'npm',
+				packageManagerName: 'npm',
+				packageManagerVersion: '10.9.2',
+				ok: true,
+				skipped: false,
+				skipReason: null,
+				durationMs: 1,
+				error: null,
+			},
+		]);
+		expect(summary).toBe('Summary: 1 passed, 0 failed, 1 skipped (of 2)');
 	});
 });
 
