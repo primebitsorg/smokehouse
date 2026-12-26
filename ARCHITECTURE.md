@@ -1,0 +1,208 @@
+# smokehouse runner architecture
+
+Status: pre-1.0 specification. This file is the normative contract of the runner and its
+manifest (`smoke.yml`). The user-facing introduction lives in `README.md`.
+
+## Purpose
+
+`smokehouse` is a pre-publish gate for npm packages. It verifies the **packed tarball** — the
+exact artifact `npm publish` uploads — by substituting it for the package's dependency inside
+**standalone example projects**, then running those projects' own commands in a clean room on a
+Node.js version matrix.
+
+The whole runner reduces to: **copy an example, patch its dependencies with the given tarballs,
+install, run the example's commands, collect declared artifacts, clean up.**
+
+Consequences of that thesis:
+
+- An example is an ordinary, self-contained project: `npm install && npm run build && npm test`
+  works in its directory without smokehouse. Everything about _how_ to build/test/serve/drive a
+  browser lives in the example (`package.json`, `playwright.config.ts`, …).
+- `smoke.yml` only says **where** the example is, **what to patch**, **what to run**, and
+  **what output to keep**. There are no task types, no page/browser contract, no injected page
+  globals, no manifest DSL for processes or services.
+- Smokehouse is not a test framework, not a CI system, not a container orchestrator. Docker
+  Compose provides the substrate; smokehouse encodes the package-verification protocol that
+  compose does not: tarball substitution with transitive `overrides`, read-only source, fresh
+  workspaces, a Node matrix in one run, browser-ready image, uniform exit code and summary.
+- Container services (databases, queues) are out of scope: real containers belong to real
+  compose; background processes belong to the example's own scripts.
+
+## Terminology
+
+| Term                 | Meaning                                                                            |
+| -------------------- | ---------------------------------------------------------------------------------- |
+| **Stub package**     | A tarball (unreleased version) that replaces a dependency of the example           |
+| **Example**          | A standalone project directory under `/src` (`tasks[].dir`)                        |
+| **Task**             | One entry of `tasks[]`: optional example + stubs + commands + artifacts            |
+| **Run**              | One `(task, node version)` execution                                               |
+| **Workspace**        | The throwaway directory a run executes in (`<runsDir>/<slug(task)>@node<version>`) |
+| **Output artifacts** | Files the example writes (test results, reports, coverage), copied to `/out`       |
+| **Matrix**           | All runs expanded from tasks × Node versions, in declaration order                 |
+
+## Manifest (`smoke.yml`)
+
+Located at `$SMOKE_SRC/smoke.yml` (default `/src/smoke.yml`); overridden by `--config`.
+
+```yaml
+node: [22, 24] # default Node matrix (string | number | list), default ['22']
+timeoutMs: 120000 # default per-command timeout, default 120000
+
+packages: # global stubs applied to every task
+  - artifacts/anylang-5.0.3.tgz
+  - file: artifacts/prettier-3.10.3.tgz
+    install: global # 'local' (default) | 'global'
+
+tasks: # non-empty; declaration order is run order
+  - name: fullstack # unique non-empty name
+    dir: smoke/fullstack # optional example project, path relative to /src
+    packages: # optional per-task stubs; override global entries by package name
+      - artifacts/anylang-5.0.4-beta.tgz
+    scripts: [build, test] # optional: `npm run <name>` steps, in order
+    run: # optional: shell lines (`bash -c`), in order
+      - node-check --strict
+    artifacts: [test-results, playwright-report] # optional: paths relative to the run root
+    node: 24 # optional per-task Node matrix override
+    timeoutMs: 60000 # optional per-task timeout override
+```
+
+### Validation rules
+
+- Unknown keys are rejected (strict schema); the manifest is validated before anything runs.
+- Task names are non-empty and unique.
+- A task must have at least one of `scripts` / `run`.
+- `node` values are non-empty strings or positive integers, normalized to strings.
+- Paths (`dir`, `artifacts`, `packages[].file`) are relative POSIX paths without `..` and
+  without leading `/`; `artifacts` entries cannot be `.`.
+- `timeoutMs` is a positive integer; `install` is `'local' | 'global'`.
+- Package strings are a shorthand for `{ file, install: 'local' }`.
+
+### Stub merging
+
+Global `packages` apply to every task. A task's `packages` entries replace global entries with
+the same package **name** (identity read from the tarball); other global entries remain.
+Duplicate names inside one list are an error.
+
+## Run lifecycle
+
+1. Parse & validate the manifest; expand the matrix:
+   `for task in tasks (declaration order): for version in task.nodeVersions`.
+2. Ensure every Node version once, deduplicated, before any run (`fnm install <version>`).
+3. Resolve the global stub packages: read identity (`tar -xOzf <tgz> package/package.json` →
+   `name`, `version`), fail on missing/invalid tarballs.
+4. For each run, in matrix order:
+   1. **Fresh workspace** — `<runsDir>/<slug(task)>@node<version>` is `rm -rf`'d and created.
+   2. **Copy example** — if `task.dir` is set, its contents are copied into the workspace root.
+   3. **Resolve stubs** — merge global + task stubs.
+   4. **Inject stubs** —
+      - _local_ stubs: write `dependencies[<name>] = "file:<abs tarball>"` and
+        `overrides[<name>] = "file:<abs tarball>"` into the workspace `package.json`. The
+        example's own `package.json` is parsed and patched; if the example has none and local
+        stubs exist, a minimal `{ name: "smokehouse-run", private: true }` manifest is generated.
+        The package is added if the example does not declare it.
+      - _global_ stubs: `npm install -g --no-audit --no-fund <abs tarball>` with
+        `npm_config_prefix=<workspace>/global`; its `bin` lands on `PATH`, the package is not
+        importable from the project.
+   5. **Install** — if the workspace has a `package.json`, run
+      `npm install --no-audit --no-fund` (with the task's Node). Plain `install` is used so
+      stub overrides apply even if the example ships a lockfile in the copy.
+   6. **Scripts** — for each `scripts` entry, `npm run <name>` in the workspace root.
+   7. **Commands** — for each `run` entry, `bash -c <line>` in the workspace root.
+      Ordering is deterministic: **all `scripts` first, then all `run` lines**. Execution stops
+      at the first non-zero exit of any step.
+   8. **Collect artifacts** — for each `artifacts` entry that exists, copy it to
+      `<outDir>/<slug(task)>@node<version>/<entry>` (structure preserved). Missing paths are
+      skipped with a log line; copy errors are warnings and never change the run result.
+      Collection happens on success **and** failure, **before** cleanup.
+   9. **Teardown & cleanup** — kill the run's process group, then delete the workspace unless
+      `--keep`.
+
+5. Print the summary in matrix order; exit `0` only if every run passed.
+
+A failed run never stops the remaining runs. `timeoutMs` caps each spawned command
+(`npm install`, each script, each `run` line); on timeout the whole process group is
+SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
+
+## Environment and process contract
+
+- Every child process receives the **full ambient environment** of the CLI process plus its
+  overrides — never a partial env (a child env without `PATH` cannot resolve `fnm`).
+- Per-run environment adds:
+  - `PATH` prefixed with `<workspace>/node_modules/.bin` and `<workspace>/global/bin`;
+  - `SMOKE_SRC` (read-only source mount), `SMOKE_WORK` (workspace path), `SMOKE_OUT` (output dir).
+- Every command runs through `fnm exec --using=<version> -- <cmd> ...` with `FNM_DIR` and
+  `FNM_LOGLEVEL=error`.
+- Commands run in their own process group; stdout/stderr stream into the run log with a
+  `[<task> @ node <version>]` prefix.
+- No globals are injected into examples: no `smoke.done()`, no page objects, no browser
+  contract. Browser tests are the example's own tooling (e.g. Playwright in its
+  `devDependencies`, using the browsers baked into the image at `PLAYWRIGHT_BROWSERS_PATH`).
+
+## CLI
+
+| Flag / env                    | Default                | Meaning                               |
+| ----------------------------- | ---------------------- | ------------------------------------- |
+| `--config <path>`             | `$SMOKE_SRC/smoke.yml` | Manifest path                         |
+| `--src <dir>` / `SMOKE_SRC`   | `/src`                 | Read-only source mount                |
+| `--out <dir>` / `SMOKE_OUT`   | `/out`                 | Writable output directory (artifacts) |
+| `--runs <dir>` / `SMOKE_RUNS` | `/tmp/smokehouse`      | Workspace root                        |
+| `--keep`                      | off                    | Keep workspaces after runs            |
+| `--task <name>`               | all                    | Run only this task                    |
+| `-h`, `--help`                | —                      | Usage                                 |
+| `FNM_DIR`                     | `/opt/fnm`             | Node runtime cache                    |
+
+Exit code: `0` if every run passed, `1` otherwise (config/usage errors currently also exit `1`;
+a distinct `2` is planned, see #24). Logging: per-run prefixed lines plus `PASS`/`FAIL` lines and
+a summary (`N passed, M failed (of T)`).
+
+## Module map
+
+| Module         | Responsibility                                                                                                               |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `config.ts`    | Parse YAML, validate/normalize with zod, expand the matrix (`expandRuns`)                                                    |
+| `artifacts.ts` | Read stub identity from tarballs; resolve/merge stub sets                                                                    |
+| `nodevm.ts`    | fnm wrapper: `ensure(version)` (deduped installs), `exec(version, cmd, args, opts)`                                          |
+| `command.ts`   | `SpawnCommandRunner`: process-group spawn, timeout kill, output streaming                                                    |
+| `fs.ts`        | `WorkspaceFs` adapter over `node:fs` (+ `copyDir`)                                                                           |
+| `workspace.ts` | Run env construction, stub injection into `package.json`, `npm install`/script/command runners, artifact collection, cleanup |
+| `runner.ts`    | Orchestration: ensure Nodes, resolve stubs, iterate runs, collect outcomes, format summary                                   |
+| `cli.ts`       | Argument/env parsing, wiring real dependencies (`RunnerDeps`)                                                                |
+| `log.ts`       | `Logger` + `prefixLogger`                                                                                                    |
+
+All external effects are injected through `RunnerDeps`: `WorkspaceFs`, `CommandRunner`,
+`NodeVersionManager`, `Logger`, `now`, `paths`, `baseEnv`, `keepRuns`. Real implementations are
+wired in `cli.ts`; unit tests use `memfs`, fake runners and scripted results, never the real
+filesystem, real spawns, or a real browser.
+
+Removed with this model: the `command`/`project`/`page` task types and their per-type
+lifecycles, the page contract (`smoke.done()`/`smoke.fail()`, static server, `build`/`serve`/
+`entry`), the global `setup:` block, and the runner's own Playwright dependency (the base image
+keeps the browsers for examples).
+
+## Invariants
+
+- `/src` is never written; the workspace is the only writable location and is deleted after the
+  run unless `--keep`.
+- Stubs are injected only into the copied example, never into `/src`.
+- Every spawned process gets the full ambient env + overrides; never a partial env.
+- Every run starts from an empty workspace; no state leaks between runs or Node versions.
+- Run order and summary order are deterministic (declaration order); one failed run never stops
+  the others.
+- Artifacts are collected before cleanup and never affect the run result.
+- Unknown manifest keys are rejected; a typo fails loudly instead of producing a false green.
+
+## Testing
+
+- Unit tests beside sources (`src/*.test.ts`, Vitest): `memfs` filesystem, fake command runner
+  and node version manager, scripted outputs — no real FS, no real spawns.
+- End-to-end: the compose stack (`make e2e`) runs the demo `examples/` through the built image.
+
+## Out of scope / planned
+
+Out of scope by design: task types, a page/browser contract, a services/process DSL, container
+orchestration, Windows containers.
+
+Tracked in GitHub issues: concurrency (#19, #20), generated JSON Schema (#21), strict unknown-key
+validation (#22), manifest version + `--version` (#23), exit-code taxonomy (#24), verbosity (#25),
+cancellation (#26), install knobs (#27), pnpm/yarn (#28), image releases (#29), and the rest of
+the backlog.
