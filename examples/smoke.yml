@@ -58,3 +58,24 @@ tasks:
       - artifacts/nanoid-6.0.2.tgz
     scripts: [test]
     artifacts: [test-results, playwright-report]
+
+  # Express example: a real server process embedding the stubbed anylang
+  # behind a JSON API, called by a separate fetch script. `npm test` runs
+  # start-server-and-test: start the server, wait for /health, run the fetch
+  # client, then shut the server down.
+  - name: express
+    dir: smoke/express
+    packages:
+      - artifacts/anylang-5.0.3.tgz
+    scripts: [test]
+
+  # React + TypeScript example: TSX app using the stubbed nanoid, vitest unit
+  # test rendered in jsdom, Vite production build, then Playwright in real
+  # Chromium against the built page served by `vite preview`.
+  - name: react
+    dir: smoke/react
+    packages:
+      - artifacts/nanoid-6.0.2.tgz
+    scripts: [typecheck, test, build, test:e2e]
+    artifacts: [test-results, playwright-report]
+    timeoutMs: 300000

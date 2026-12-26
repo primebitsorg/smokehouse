@@ -97,11 +97,9 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   shell inspection. Discover files via `search_codebase` / `read_files`;
   if the layout stays opaque, ask the user for a listing.
 - Never read `node_modules`; use public types, docs, and first-party code.
-- Definition of done (in order): `npm run lint` (tsc --noEmit + prettier
-  check + eslint, zero warnings) -> `npx vitest run` (node + browser
-  projects) -> `npm run build` (verify worker chunks land in `dist/` and
-  `dist/esm/`) -> `npm run test:package` (rebuilds, packs, publint, then
-  Docker clean-room smoke cases).
+- Definition of done (in order): `npm run typecheck` (tsc --noEmit) ->
+  `npm test` (vitest run) -> `npm run build` (tsc -p tsconfig.build.json) ->
+  `make e2e` (Docker clean-room smoke stack over `examples/`).
 - When presenting changes, attach the relevant verification subset and
   what to check; never declare done without it.
 
@@ -127,8 +125,8 @@ inside an options object.
 
 # Formatting
 
-Prettier is the sole formatting authority (`.prettierrc`). Never hand-wrap
-or hand-fix style — run `npm run prettify` or use the editor formatter.
+No formatter is configured in this repo. Match the surrounding file: tabs in
+TS/JS/JSON, two-space indentation in YAML.
 
 # Testing
 
@@ -160,9 +158,9 @@ or hand-fix style — run `npm run prettify` or use the editor formatter.
 - One behavior per test with a descriptive name; keep assertions focused on
   outcomes, and make stress/perf tests state their workload and thresholds.
   Use minimal purpose-built fixtures that still mirror real input shapes.
-- Tests are excluded from eslint but remain type-checked by tsc and checked by
-  prettier; keep them clean and warning-free anyway. Run the relevant test
-  file(s), then the full Vitest projects per the done definition.
+- Unit tests live under `src/` and are type-checked by tsc; keep them clean
+  and warning-free anyway. Run the relevant test file(s), then the full suite
+  per the done definition.
 
 # Documentation
 
