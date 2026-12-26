@@ -330,6 +330,62 @@ Per-run workspaces (`/tmp/smokehouse/<task>@node<version>`) are **not** cached �
 created and deleted for every run on purpose. Your repo is mounted read-only at `/src`; `/out`
 is writable for screenshots.
 
+## Browser tests (Playwright)
+
+The image ships Playwright browsers for its own Playwright version, while your example may use
+any `@playwright/test` version. Playwright only runs with the browser build matching its own
+version, so **never try to pin `@playwright/test` to the image's version** — let the example
+install the browser it expects:
+
+```json
+{
+  "scripts": {
+    "pretest": "playwright install chromium --only-shell",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
+  }
+}
+```
+
+- `pretest` runs automatically before `npm run test`, so both smokehouse and anyone running the
+  example standalone (`npm install && npm test`) get the matching browser with no extra
+  configuration.
+- `--only-shell` downloads only the headless shell (smaller, faster). Drop it for headed runs,
+  or install other engines explicitly (`playwright install firefox webkit`).
+- `playwright install` is a no-op when the browser is already present. If the image lacks a
+  system library for a newer browser build, use `playwright install --with-deps chromium`.
+- Same for the `playwright` library (no test runner): run `npx playwright install chromium`
+  before your script.
+
+### Caching
+
+Mount these Docker volumes to keep repeat runs fast — the first three cache the toolchain, the
+last one caches the browsers:
+
+| Volume   | Container path                                | Holds                                                         |
+| -------- | --------------------------------------------- | ------------------------------------------------------------- |
+| any name | `/opt/fnm` (`FNM_DIR`)                        | Installed Node.js versions (`fnm install`)                    |
+| any name | `/root/.npm`                                  | npm download cache (`_cacache`)                               |
+| any name | `/root/.cache`                                | Misc XDG cache                                                |
+| any name | `/ms-playwright` (`PLAYWRIGHT_BROWSERS_PATH`) | Playwright browsers, including versions installed by examples |
+
+```sh
+docker run --rm \
+  -v "$PWD:/src:ro" \
+  -v "$PWD/out:/out" \
+  -v smokehouse-fnm:/opt/fnm \
+  -v smokehouse-npm:/root/.npm \
+  -v smokehouse-cache:/root/.cache \
+  -v smokehouse-browsers:/ms-playwright \
+  ghcr.io/primebitsorg/smokehouse:0.1.0
+```
+
+The image's own browser is copied into an empty `/ms-playwright` volume on first use, and any
+browser version installed by an example stays there for later runs — so `playwright install`
+costs a download only once.
+
 ## Examples
 
 `examples/` contains a manifest running against the published `anylang` package (and `nanoid`
