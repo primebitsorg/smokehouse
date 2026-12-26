@@ -11,8 +11,11 @@ services:
       - smoke-fnm:/opt/fnm
       - smoke-npm:/root/.npm
       - smoke-cache:/root/.cache
+      # base image already sets PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+      - smoke-browsers:/ms-playwright
 
 volumes:
   smoke-fnm:
   smoke-npm:
   smoke-cache:
+  smoke-browsers:
