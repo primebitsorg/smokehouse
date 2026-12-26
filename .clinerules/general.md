@@ -108,6 +108,8 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   `make e2e` (Docker clean-room smoke stack over `examples/`).
 - When presenting changes, attach the relevant verification subset and
   what to check; never declare done without it.
+- GitHub tracker workflow (dedup-first triage, issue/comment shapes, plan-vs-act mutations):
+  see `.clinerules/github.md`.
 
 # Communication
 
