@@ -271,22 +271,22 @@ tasks:
 
 Field reference:
 
-| Field               | Location         | Default      | Meaning                                                                          |
-| ------------------- | ---------------- | ------------ | -------------------------------------------------------------------------------- |
+| Field               | Location         | Default      | Meaning                                                                                                                                                      |
+| ------------------- | ---------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `node`              | top level / task | `22`         | Version specs: numeric, `latest`, or `lts` (all active LTS lines). Resolved to concrete versions; overlaps are deduped. Task value replaces the global list. |
-| `timeoutMs`         | top level / task | `120000`     | Per-run timeout cap passed to commands and to the page wait.                     |
-| `packages[]`        | top level        | `[]`         | Tarballs to install; string shorthand = `{ file, install: 'local' }`.            |
-| `setup[]`           | top level        | `[]`         | Shell lines run after installation, once per run.                                |
-| `tasks[].name`      | task             | —            | Unique name, used in logs, run dir, screenshot name.                             |
-| `tasks[].type`      | task             | —            | `command` \| `project` \| `page`.                                                |
-| `command.run`       | task             | —            | Shell line or list of lines (`bash -c`).                                         |
-| `project.dir`       | task             | —            | Fixture dir relative to `/src`; must contain `package.json`.                     |
-| `project.scripts[]` | task             | `[]`         | npm scripts to run in order (`npm run <name>`).                                  |
-| `project.run`       | task             | `[]`         | Extra shell lines run in the fixture dir after scripts.                          |
-| `page.dir`          | task             | —            | Fixture dir relative to `/src` (HTML + assets + script).                         |
-| `page.build`        | task             | none         | Build command run in the fixture copy (any bundler).                             |
-| `page.serve`        | task             | `.`          | Directory inside the fixture to serve.                                           |
-| `page.entry`        | task             | `index.html` | File opened in Chromium.                                                         |
+| `timeoutMs`         | top level / task | `120000`     | Per-run timeout cap passed to commands and to the page wait.                                                                                                 |
+| `packages[]`        | top level        | `[]`         | Tarballs to install; string shorthand = `{ file, install: 'local' }`.                                                                                        |
+| `setup[]`           | top level        | `[]`         | Shell lines run after installation, once per run.                                                                                                            |
+| `tasks[].name`      | task             | —            | Unique name, used in logs, run dir, screenshot name.                                                                                                         |
+| `tasks[].type`      | task             | —            | `command` \| `project` \| `page`.                                                                                                                            |
+| `command.run`       | task             | —            | Shell line or list of lines (`bash -c`).                                                                                                                     |
+| `project.dir`       | task             | —            | Fixture dir relative to `/src`; must contain `package.json`.                                                                                                 |
+| `project.scripts[]` | task             | `[]`         | npm scripts to run in order (`npm run <name>`).                                                                                                              |
+| `project.run`       | task             | `[]`         | Extra shell lines run in the fixture dir after scripts.                                                                                                      |
+| `page.dir`          | task             | —            | Fixture dir relative to `/src` (HTML + assets + script).                                                                                                     |
+| `page.build`        | task             | none         | Build command run in the fixture copy (any bundler).                                                                                                         |
+| `page.serve`        | task             | `.`          | Directory inside the fixture to serve.                                                                                                                       |
+| `page.entry`        | task             | `index.html` | File opened in Chromium.                                                                                                                                     |
 
 ## Page contract example
 
@@ -408,3 +408,154 @@ same-repository PRs.
 - Linux containers only (Docker required).
 - npm only for now — pnpm is on `ROADMAP.md`.
 - Runs are sequential; there is no parallelism yet (`ROADMAP.md`).
+
+## FAQ: why not just Docker and a Makefile?
+
+You can approximate smokehouse with a [Docker](https://www.docker.com/) image and a
+[GNU Make](https://www.gnu.org/software/make/) target: pack the tarball, install it somewhere,
+loop over Node versions, run a script. Nothing smokehouse does is impossible to write by hand.
+The difference is **where in the pipeline it runs and what it can see**.
+
+Smokehouse is the **last gate before `npm publish`**. It assumes you already have:
+
+- unit/integration tests, typecheck and linters — they run on the repository, its
+  devDependencies, your tools and your local environment;
+- packaging linters such as [publint](https://publint.dev/) and
+  [arethetypeswrong](https://github.com/arethetypeswrong/arethetypeswrong.github.io), plus
+  asset assertions — they validate declared metadata and statically referenced files;
+- CI on your platform and Node version.
+
+None of those executes the **packed tarball** in a **clean consumer install**. That is
+smokehouse's job: install the exact `.tgz` that will be uploaded into a fresh workspace (only
+its declared dependencies, no repository `node_modules`, no lockfile shadowing), run real
+consumer scenarios against it once per resolved Node version, and keep artifacts when a run
+fails. Containers, the version matrix and command execution are commodity — the consumer
+environment fidelity and the scenarios executed in it are the product.
+
+### Defects that pass your existing stages and are caught today
+
+**1. Undeclared runtime dependency hidden by the repository's `node_modules`**
+
+- _Defect:_ your package imports `debug` or a subdependency that is only present because the
+  monorepo/root `node_modules` hoists it (or another devDependency pulls it in). Tests, lint
+  and typecheck pass; a consumer's clean install throws `ERR_MODULE_NOT_FOUND`.
+- _How smokehouse catches it:_ the example runs in a fresh workspace where only the example's
+  declared dependencies and the tarball are installed. Even if dependency linting exists,
+  conditional/optional adapters and hoisted transitives often slip past it — the runtime path
+  does not.
+- _Damage prevented:_ publishing a package that only works on the author's machine.
+
+**2. Runtime-loaded asset missing from the tarball**
+
+- _Defect:_ code reads `./templates/error.json`, a locale file, a WASM file or a dynamically
+  imported plugin (`import('./plugins/' + name + '.js')`). It exists in the repo so source
+  tests pass; the packed archive lacks it. Asset linters and assertions only see statically
+  referenced paths.
+- _How smokehouse catches it:_ the example exercises the real feature against the installed
+  tarball; the `readFile`/dynamic import fails at runtime.
+- _Damage prevented:_ a `ENOENT`/`ERR_MODULE_NOT_FOUND` crash for consumers on a specific
+  code path.
+
+**3. Tests ran against `src/`, tarball shipped stale or partial `dist/`**
+
+- _Defect:_ tests import TypeScript sources via Vitest/tsx, or `dist/` was not rebuilt before
+  `npm pack`; the tarball misses the new export or contains yesterday's code. Repo CI is green
+  because every stage tests the source tree, not the archive.
+- _How smokehouse catches it:_ smokehouse never imports the source tree — examples resolve the
+  package from the installed tarball only, so the runtime call fails on the stale/incomplete
+  build and blocks the publish.
+- _Damage prevented:_ the classic "green CI, broken release" where the published bytes were
+  never executed.
+
+**4. Runtime API newer than the claimed Node support**
+
+- _Defect:_ code uses `Promise.withResolvers`, `import.meta.dirname`, `Array.fromAsync`, etc.,
+  while `engines` claims Node 20+. The author runs Node 22+, tests pass; consumers on the older
+  LTS crash. API linters catch some cases but not feature-detected, conditional or dependency
+  paths.
+- _How smokehouse catches it:_ `node: lts` resolves every active LTS line (today 22.x, 24.x,
+  26.x patches) and runs the same example under each concrete version; the older line fails in
+  real execution.
+- _Damage prevented:_ breaking every consumer on an LTS you claim to support.
+
+**5. CLI/bin works from the repo entry but not from the installed package**
+
+- _Defect:_ `bin/cli.js` reads a file relative to `process.cwd()` or resolves `../package.json`
+  assuming the repo layout. `node src/cli.js` works; after installing, the bin crashes in a
+  user's project directory (`ENOENT`, wrong path, missing data). Static checks confirm the bin
+  file exists and has a shebang — not what it does when invoked.
+- _How smokehouse catches it:_ the example installs the tarball (`install: global` or local)
+  and invokes the command from a fresh consumer workspace with the run `PATH`; the real
+  invocation fails.
+- _Damage prevented:_ a broken command for everyone who installs the package.
+
+**6. Dual-package runtime breakage on the `require()` path**
+
+- _Defect:_ the ESM side works (Vitest/tsx/bundler transforms are tolerant). The CJS entry — or
+  a transitive dependency that became ESM-only — fails under plain Node (`require()` of ESM,
+  top-level await in a CJS build, `__dirname` in ESM). No metadata linter catches a runtime
+  loader failure.
+- _How smokehouse catches it:_ separate ESM and CJS example scripts run against the installed
+  tarball under the real Node binary; the CJS run fails.
+- _Damage prevented:_ breaking every `require('your-pkg')` consumer while your ESM-oriented
+  setup stays green.
+
+### Checks on the roadmap (not implemented yet)
+
+**7. Peer-range incompatibility at runtime**
+
+- _Defect:_ `peerDependencies: { "react": "^18 || ^19" }`, but the code relies on a React 19
+  API/behavior. npm only warns; consumers on React 18 fail at runtime.
+- _Planned detection:_ execute the example once per declared peer combination with the real
+  peer installed; the older major run fails.
+- _Damage prevented:_ claiming a peer range that crashes half the consumers who satisfy it.
+
+**8. Reliance on npm hoisting / flat `node_modules`**
+
+- _Defect:_ code imports a package that is not declared but happens to be nested under a
+  declared dependency and hoisted by npm. Works for npm users; fails under pnpm/Yarn strict
+  `node_modules` with `Cannot find package`.
+- _Planned detection:_ run the example under the selected package manager(s); strict resolution
+  fails immediately.
+- _Damage prevented:_ shipping a package that breaks for pnpm/Yarn users while npm looks fine.
+
+**9. Package that only works when install scripts run**
+
+- _Defect:_ a `postinstall`/`prepare` script fetches or generates a runtime file or links a
+  native binary. CI environments that install with `--ignore-scripts` leave the package broken
+  at runtime.
+- _Planned detection:_ run the same example with scripts disabled; the runtime step fails.
+- _Damage prevented:_ breaking installs in environments that harden installs by disabling
+  scripts.
+
+**10. Node-only code reaching the browser**
+
+- _Defect:_ the browser path pulls in `node:fs`/`process` or a Node-only subdependency. Node
+  tests and declaration checks look fine; a real browser bundle fails to build or throws in
+  Chromium.
+- _Planned detection:_ bundle a real browser entry against the installed tarball and load it
+  in Chromium; build/runtime fails on the Node-only module or missing globals.
+- _Damage prevented:_ "works in Node, explodes in front-end consumers".
+
+**11. Dependency-tree / platform drift**
+
+- _Defect:_ a dependency update requires Node 22 while your package claims `>=20`; or a native
+  binary has no build for the target platform (Linux arm64/musl), so loading fails only there.
+- _Planned detection:_ check resolved transitive `engines` against the matrix before installs,
+  and run the example on each declared platform.
+- _Damage prevented:_ promising environments where the installed tree cannot actually run.
+
+### Why not write this check myself?
+
+Because the hard part is not the loop — it is fabricating a trustworthy consumer environment
+and knowing which behaviors to execute in it. A homegrown script usually runs in the repo
+checkout with the repo's `node_modules`, a lockfile, a single Node version and source-relative
+imports; each of those turns real consumer failures into green builds. Doing it properly means
+fresh workspaces per run, exact-tarball injection, an isolated dependency set, resolved Node
+versions, timeouts and process-group cleanup, failure isolation, and artifacts collected even
+when a run fails — the parts smokehouse implements once and maintains as a pinned image. You
+can build that reliably; but then you are maintaining a release harness instead of your
+package.
+
+Smokehouse does not replace your tests, typecheck, linters or `publint` — keep them. Run it
+**after** them, on the artifact you are about to publish.
