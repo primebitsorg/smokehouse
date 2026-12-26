@@ -1,10 +1,28 @@
 import { describe, expect, it } from 'vitest';
 
 import { createFakeCommandRunner, createMemfsFs } from './__tests__/fakes.js';
-import { readPackageIdentity, resolveArtifacts } from './artifacts.js';
+import {
+	mergeStubs,
+	readPackageIdentity,
+	resolvePackages,
+	type ResolvedPackage,
+} from './artifacts.js';
 
 const packageJson = JSON.stringify({ name: 'demo', version: '1.0.0' });
 const BASE_ENV = { PATH: '/usr/bin', HOME: '/root' };
+
+const resolved = (
+	file: string,
+	name: string,
+	version: string,
+	install: 'local' | 'global' = 'local',
+): ResolvedPackage => ({
+	file,
+	install,
+	name,
+	version,
+	path: `/src/${file}`,
+});
 
 describe('readPackageIdentity', () => {
 	it('reads name and version from the tarball with the ambient env', async () => {
@@ -51,7 +69,7 @@ describe('readPackageIdentity', () => {
 	});
 });
 
-describe('resolveArtifacts', () => {
+describe('resolvePackages', () => {
 	it('resolves paths and reads identities', async () => {
 		const { fs } = createMemfsFs({ '/src/artifacts/demo-1.0.0.tgz': '' });
 		const runner = createFakeCommandRunner(() => ({
@@ -59,14 +77,14 @@ describe('resolveArtifacts', () => {
 			stdout: packageJson,
 			stderr: '',
 		}));
-		const artifacts = await resolveArtifacts(
+		const packages = await resolvePackages(
 			runner,
 			fs,
 			'/src',
 			[{ file: 'artifacts/demo-1.0.0.tgz', install: 'local' }],
 			BASE_ENV,
 		);
-		expect(artifacts).toEqual([
+		expect(packages).toEqual([
 			{
 				file: 'artifacts/demo-1.0.0.tgz',
 				install: 'local',
@@ -77,7 +95,7 @@ describe('resolveArtifacts', () => {
 		]);
 	});
 
-	it('throws when the artifact is missing', async () => {
+	it('throws when the package tarball is missing', async () => {
 		const { fs } = createMemfsFs({});
 		const runner = createFakeCommandRunner(() => ({
 			exitCode: 0,
@@ -85,13 +103,55 @@ describe('resolveArtifacts', () => {
 			stderr: '',
 		}));
 		await expect(
-			resolveArtifacts(
+			resolvePackages(
 				runner,
 				fs,
 				'/src',
 				[{ file: 'missing.tgz', install: 'local' }],
 				BASE_ENV,
 			),
-		).rejects.toThrow('Artifact not found');
+		).rejects.toThrow('Package tarball not found');
+	});
+
+	it('throws on duplicate package names in one list', async () => {
+		const { fs } = createMemfsFs({
+			'/src/artifacts/a.tgz': '',
+			'/src/artifacts/b.tgz': '',
+		});
+		const runner = createFakeCommandRunner(() => ({
+			exitCode: 0,
+			stdout: packageJson,
+			stderr: '',
+		}));
+		await expect(
+			resolvePackages(
+				runner,
+				fs,
+				'/src',
+				[
+					{ file: 'artifacts/a.tgz', install: 'local' },
+					{ file: 'artifacts/b.tgz', install: 'local' },
+				],
+				BASE_ENV,
+			),
+		).rejects.toThrow('Duplicate stub package: demo');
+	});
+});
+
+describe('mergeStubs', () => {
+	it('overrides global stubs by package name and appends task-only stubs', () => {
+		const globalPackages = [
+			resolved('artifacts/a-1.0.0.tgz', 'a', '1.0.0'),
+			resolved('artifacts/b-1.0.0.tgz', 'b', '1.0.0'),
+		];
+		const taskPackages = [
+			resolved('artifacts/a-2.0.0.tgz', 'a', '2.0.0'),
+			resolved('artifacts/c-1.0.0.tgz', 'c', '1.0.0'),
+		];
+		expect(mergeStubs(globalPackages, taskPackages)).toEqual([
+			resolved('artifacts/a-2.0.0.tgz', 'a', '2.0.0'),
+			resolved('artifacts/b-1.0.0.tgz', 'b', '1.0.0'),
+			resolved('artifacts/c-1.0.0.tgz', 'c', '1.0.0'),
+		]);
 	});
 });

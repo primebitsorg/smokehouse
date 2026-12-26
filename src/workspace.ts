@@ -1,9 +1,8 @@
 import path from 'node:path';
 
-import type { ResolvedArtifact } from './artifacts.js';
-import type { SmokeConfig } from './config.js';
+import type { ResolvedPackage } from './artifacts.js';
 import type { RunContext, RunnerDeps } from './context.js';
-import { copyDir, type WorkspaceFs } from './fs.js';
+import { copyDir } from './fs.js';
 import type { Logger } from './log.js';
 
 export const slugify = (value: string): string =>
@@ -26,19 +25,6 @@ export function createRunEnv(
 		SMOKE_OUT: deps.paths.outDir,
 	};
 }
-
-export const fixtureEnv = (
-	ctx: RunContext,
-	fixtureDir: string,
-): Record<string, string | undefined> => ({
-	...ctx.env,
-	PATH: [
-		path.posix.join(fixtureDir, 'node_modules', '.bin'),
-		ctx.env.PATH ?? '',
-	]
-		.filter((part) => part.length > 0)
-		.join(':'),
-});
 
 const outputLogger =
 	(log: Logger) =>
@@ -96,140 +82,167 @@ const toRecord = (value: unknown): Record<string, string> => {
 	return record;
 };
 
-async function writeConsumerManifest(
-	fs: WorkspaceFs,
-	runDir: string,
-	artifacts: ResolvedArtifact[],
+export async function copyExample(ctx: RunContext): Promise<void> {
+	if (ctx.task.dir === null) {
+		return;
+	}
+	const source = path.posix.join(ctx.deps.paths.srcDir, ctx.task.dir);
+	if (!(await ctx.deps.fs.exists(source))) {
+		throw new Error(`Example directory not found: ${source}`);
+	}
+	await copyDir(ctx.deps.fs, source, ctx.runDir);
+}
+
+export async function injectStubManifest(
+	ctx: RunContext,
+	packages: ResolvedPackage[],
 ): Promise<void> {
-	const dependencies: Record<string, string> = {};
-	const overrides: Record<string, string> = {};
-	for (const artifact of artifacts) {
-		if (artifact.install !== 'local') {
-			continue;
-		}
-		const spec = `file:${artifact.path}`;
-		dependencies[artifact.name] = spec;
-		overrides[artifact.name] = spec;
+	const localPackages = packages.filter((pkg) => pkg.install === 'local');
+	if (localPackages.length === 0) {
+		return;
 	}
 
-	const manifest: Record<string, unknown> = {
+	const manifestPath = path.posix.join(ctx.runDir, 'package.json');
+	let manifest: Record<string, unknown> = {
 		name: 'smokehouse-run',
 		private: true,
 	};
-	if (Object.keys(dependencies).length > 0) {
-		manifest.dependencies = dependencies;
-		manifest.overrides = overrides;
+	if (await ctx.deps.fs.exists(manifestPath)) {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(await ctx.deps.fs.readText(manifestPath));
+		} catch {
+			throw new Error(`Invalid package.json in example: ${manifestPath}`);
+		}
+		if (
+			typeof parsed !== 'object' ||
+			parsed === null ||
+			Array.isArray(parsed)
+		) {
+			throw new Error(`Invalid package.json in example: ${manifestPath}`);
+		}
+		manifest = parsed as Record<string, unknown>;
 	}
-	await fs.writeText(
-		path.posix.join(runDir, 'package.json'),
+
+	const dependencies = toRecord(manifest.dependencies);
+	const overrides = toRecord(manifest.overrides);
+	for (const pkg of localPackages) {
+		const spec = `file:${pkg.path}`;
+		dependencies[pkg.name] = spec;
+		overrides[pkg.name] = spec;
+	}
+	manifest.dependencies = dependencies;
+	manifest.overrides = overrides;
+
+	await ctx.deps.fs.writeText(
+		manifestPath,
 		`${JSON.stringify(manifest, null, '\t')}\n`,
 	);
 }
 
-export async function prepareWorkspace(
-	config: SmokeConfig,
+export async function installGlobalPackages(
 	ctx: RunContext,
+	packages: ResolvedPackage[],
 ): Promise<void> {
-	await writeConsumerManifest(ctx.deps.fs, ctx.runDir, ctx.artifacts);
-
-	const localArtifacts = ctx.artifacts.filter(
-		(artifact) => artifact.install === 'local',
-	);
-	if (localArtifacts.length > 0) {
+	for (const pkg of packages.filter((entry) => entry.install === 'global')) {
 		await runNpm(
 			ctx,
-			['install', '--no-audit', '--no-fund'],
-			ctx.runDir,
-			ctx.env,
-			'Artifact install failed',
-		);
-	}
-
-	for (const artifact of ctx.artifacts.filter(
-		(entry) => entry.install === 'global',
-	)) {
-		await runNpm(
-			ctx,
-			['install', '-g', '--no-audit', '--no-fund', artifact.path],
+			['install', '-g', '--no-audit', '--no-fund', pkg.path],
 			ctx.runDir,
 			{
 				...ctx.env,
 				npm_config_prefix: path.posix.join(ctx.runDir, 'global'),
 			},
-			`Global install of ${artifact.name} failed`,
+			`Global install of ${pkg.name} failed`,
 		);
-	}
-
-	const smokeDir = path.posix.join(ctx.deps.paths.srcDir, 'smoke');
-	if (await ctx.deps.fs.exists(smokeDir)) {
-		await copyDir(ctx.deps.fs, smokeDir, path.posix.join(ctx.runDir, 'smoke'));
-	}
-
-	for (const line of config.setup) {
-		ctx.log.line(`$ ${line}`);
-		await runShell(ctx, line, ctx.runDir);
 	}
 }
 
-async function injectArtifacts(
-	ctx: RunContext,
-	fixtureDir: string,
-): Promise<boolean> {
-	const manifestPath = path.posix.join(fixtureDir, 'package.json');
+export async function installDependencies(ctx: RunContext): Promise<void> {
+	const manifestPath = path.posix.join(ctx.runDir, 'package.json');
 	if (!(await ctx.deps.fs.exists(manifestPath))) {
-		return false;
+		return;
 	}
-
-	const manifest = JSON.parse(
-		await ctx.deps.fs.readText(manifestPath),
-	) as Record<string, unknown>;
-	const dependencies = toRecord(manifest.dependencies);
-	const overrides = toRecord(manifest.overrides);
-
-	for (const artifact of ctx.artifacts) {
-		if (artifact.install !== 'local') {
-			continue;
-		}
-		const spec = `file:${artifact.path}`;
-		dependencies[artifact.name] = spec;
-		overrides[artifact.name] = spec;
-	}
-
-	manifest.dependencies = dependencies;
-	if (Object.keys(overrides).length > 0) {
-		manifest.overrides = overrides;
-	}
-	await ctx.deps.fs.writeText(
-		manifestPath,
-		`${JSON.stringify(manifest, null, '\t')}\n`,
+	ctx.log.line('$ npm install');
+	await runNpm(
+		ctx,
+		['install', '--no-audit', '--no-fund'],
+		ctx.runDir,
+		ctx.env,
+		'Dependency install failed',
 	);
-	return true;
 }
 
-export async function prepareFixture(
-	ctx: RunContext,
-	dir: string,
-	required: boolean,
-): Promise<string> {
-	const fixtureDir = path.posix.join(ctx.runDir, 'fixture');
-	await copyDir(
-		ctx.deps.fs,
-		path.posix.join(ctx.deps.paths.srcDir, dir),
-		fixtureDir,
-	);
-	const hasManifest = await injectArtifacts(ctx, fixtureDir);
-	if (!hasManifest && required) {
-		throw new Error(`Fixture project ${dir} has no package.json`);
-	}
-	if (hasManifest) {
-		ctx.log.line(`$ npm install (${dir})`);
-		await runNpm(
-			ctx,
-			['install', '--no-audit', '--no-fund'],
-			fixtureDir,
-			fixtureEnv(ctx, fixtureDir),
-			`npm install failed in ${dir}`,
+export async function runScripts(ctx: RunContext): Promise<void> {
+	for (const script of ctx.task.scripts) {
+		ctx.log.line(`$ npm run ${script}`);
+		const result = await ctx.deps.nodevm.exec(
+			ctx.nodeVersion,
+			'npm',
+			['run', script],
+			{
+				cwd: ctx.runDir,
+				env: ctx.env,
+				timeoutMs: ctx.task.timeoutMs,
+				onOutput: outputLogger(ctx.log),
+			},
 		);
+		if (result.exitCode !== 0) {
+			throw new Error(
+				`npm run ${script} failed (exit code ${result.exitCode})`,
+			);
+		}
 	}
-	return fixtureDir;
+}
+
+export async function runCommands(ctx: RunContext): Promise<void> {
+	for (const command of ctx.task.run) {
+		ctx.log.line(`$ ${command}`);
+		await runShell(ctx, command, ctx.runDir);
+	}
+}
+
+const copyEntry = async (
+	ctx: RunContext,
+	from: string,
+	to: string,
+	directory: boolean,
+): Promise<void> => {
+	if (directory) {
+		await copyDir(ctx.deps.fs, from, to);
+		return;
+	}
+	await ctx.deps.fs.mkdirp(path.posix.dirname(to));
+	await ctx.deps.fs.writeBytes(to, await ctx.deps.fs.readBytes(from));
+};
+
+export async function collectArtifacts(ctx: RunContext): Promise<void> {
+	const targetRoot = path.posix.join(
+		ctx.deps.paths.outDir,
+		`${slugify(ctx.task.name)}@node${ctx.nodeVersion}`,
+	);
+	for (const relative of ctx.task.artifacts) {
+		const source = path.posix.join(ctx.runDir, relative);
+		try {
+			const stat = await ctx.deps.fs.stat(source);
+			if (stat === null) {
+				ctx.log.line(`artifacts: ${relative} not found, skipped`);
+				continue;
+			}
+			const destination = path.posix.join(targetRoot, relative);
+			await copyEntry(ctx, source, destination, stat.directory);
+			ctx.log.line(`artifacts: ${relative} saved to ${destination}`);
+		} catch (error) {
+			ctx.log.line(
+				`artifacts: failed to copy ${relative}: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+	}
+}
+
+export async function cleanupWorkspace(ctx: RunContext): Promise<void> {
+	if (ctx.deps.keepRuns) {
+		return;
+	}
+	await ctx.deps.fs.rmrf(ctx.runDir);
 }

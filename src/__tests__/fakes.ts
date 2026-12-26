@@ -1,6 +1,5 @@
 import { createFsFromVolume, Volume } from 'memfs';
 
-import type { PageDriver, PageRequest, PageResult } from '../browser.js';
 import type {
 	CommandOptions,
 	CommandResult,
@@ -34,7 +33,7 @@ type MemfsPromises = {
 		path: string,
 		options?: { recursive?: boolean; force?: boolean },
 	): Promise<void>;
-	stat(path: string): Promise<unknown>;
+	stat(path: string): Promise<{ isDirectory(): boolean }>;
 };
 
 export function createMemfsFs(files: Record<string, string>): {
@@ -85,6 +84,14 @@ export function createMemfsFs(files: Record<string, string>): {
 				return false;
 			}
 		},
+		stat: async (target) => {
+			try {
+				const stats = await promises.stat(target);
+				return { directory: stats.isDirectory() };
+			} catch {
+				return null;
+			}
+		},
 	};
 
 	return {
@@ -128,18 +135,4 @@ export function createFakeNodeVersionManager(
 		},
 	};
 	return { manager, ensured, execs };
-}
-
-export function createFakePageDriver(result: PageResult): {
-	driver: PageDriver;
-	requests: PageRequest[];
-} {
-	const requests: PageRequest[] = [];
-	const driver: PageDriver = {
-		openPage: async (request) => {
-			requests.push(request);
-			return result;
-		},
-	};
-	return { driver, requests };
 }

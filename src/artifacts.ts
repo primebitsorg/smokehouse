@@ -9,7 +9,7 @@ export type PackageIdentity = {
 	version: string;
 };
 
-export type ResolvedArtifact = PackageSpec &
+export type ResolvedPackage = PackageSpec &
 	PackageIdentity & {
 		path: string;
 	};
@@ -52,21 +52,50 @@ export async function readPackageIdentity(
 	return parseIdentity(result.stdout, tgzPath);
 }
 
-export async function resolveArtifacts(
+export async function resolvePackages(
 	runner: CommandRunner,
 	fs: WorkspaceFs,
 	srcDir: string,
 	packages: PackageSpec[],
 	env: Record<string, string | undefined>,
-): Promise<ResolvedArtifact[]> {
-	const artifacts: ResolvedArtifact[] = [];
+): Promise<ResolvedPackage[]> {
+	const resolved: ResolvedPackage[] = [];
+	const names = new Set<string>();
 	for (const spec of packages) {
-		const artifactPath = path.posix.join(srcDir, spec.file);
-		if (!(await fs.exists(artifactPath))) {
-			throw new Error(`Artifact not found: ${artifactPath}`);
+		const packagePath = path.posix.join(srcDir, spec.file);
+		if (!(await fs.exists(packagePath))) {
+			throw new Error(`Package tarball not found: ${packagePath}`);
 		}
-		const identity = await readPackageIdentity(runner, artifactPath, env);
-		artifacts.push({ ...spec, ...identity, path: artifactPath });
+		const identity = await readPackageIdentity(runner, packagePath, env);
+		if (names.has(identity.name)) {
+			throw new Error(`Duplicate stub package: ${identity.name}`);
+		}
+		names.add(identity.name);
+		resolved.push({ ...spec, ...identity, path: packagePath });
 	}
-	return artifacts;
+	return resolved;
+}
+
+export function mergeStubs(
+	globalPackages: ResolvedPackage[],
+	taskPackages: ResolvedPackage[],
+): ResolvedPackage[] {
+	const overrides = new Map(taskPackages.map((pkg) => [pkg.name, pkg]));
+	const merged: ResolvedPackage[] = [];
+	const used = new Set<string>();
+	for (const pkg of globalPackages) {
+		const override = overrides.get(pkg.name);
+		if (override !== undefined) {
+			merged.push(override);
+			used.add(override.name);
+		} else {
+			merged.push(pkg);
+		}
+	}
+	for (const pkg of taskPackages) {
+		if (!used.has(pkg.name)) {
+			merged.push(pkg);
+		}
+	}
+	return merged;
 }

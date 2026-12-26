@@ -3,7 +3,6 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { PlaywrightPageDriver } from './browser.js';
 import { SpawnCommandRunner } from './command.js';
 import { loadConfig } from './config.js';
 import { createNodeFs } from './fs.js';
@@ -110,7 +109,6 @@ export async function main(
 			env.FNM_DIR ?? '/opt/fnm',
 			env,
 		),
-		pages: new PlaywrightPageDriver(),
 		paths: {
 			srcDir: options.srcDir,
 			outDir: options.outDir,

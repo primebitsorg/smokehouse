@@ -21,6 +21,19 @@ export interface CommandRunner {
 	): Promise<CommandResult>;
 }
 
+const KILL_GRACE_MS = 1000;
+
+const killGroup = (pid: number | undefined, signal: NodeJS.Signals): void => {
+	if (pid === undefined) {
+		return;
+	}
+	try {
+		process.kill(-pid, signal);
+	} catch {
+		// The process group is already gone.
+	}
+};
+
 export class SpawnCommandRunner implements CommandRunner {
 	public run(
 		command: string,
@@ -32,12 +45,15 @@ export class SpawnCommandRunner implements CommandRunner {
 				cwd: options.cwd,
 				env: options.env as NodeJS.ProcessEnv,
 				stdio: ['ignore', 'pipe', 'pipe'],
+				detached: true,
 			});
 
 			let stdout = '';
 			let stderr = '';
 			let settled = false;
+			let timedOut = false;
 			let timer: NodeJS.Timeout | undefined;
+			let killTimer: NodeJS.Timeout | undefined;
 
 			const finish = (exitCode: number): void => {
 				if (settled) {
@@ -47,14 +63,20 @@ export class SpawnCommandRunner implements CommandRunner {
 				if (timer !== undefined) {
 					clearTimeout(timer);
 				}
+				if (killTimer !== undefined) {
+					clearTimeout(killTimer);
+				}
 				resolve({ exitCode, stdout, stderr });
 			};
 
 			if (options.timeoutMs !== undefined) {
 				timer = setTimeout(() => {
-					child.kill('SIGKILL');
+					timedOut = true;
 					stderr += `\nTimed out after ${options.timeoutMs}ms`;
-					finish(124);
+					killGroup(child.pid, 'SIGTERM');
+					killTimer = setTimeout(() => {
+						killGroup(child.pid, 'SIGKILL');
+					}, KILL_GRACE_MS);
 				}, options.timeoutMs);
 			}
 
@@ -75,7 +97,14 @@ export class SpawnCommandRunner implements CommandRunner {
 				finish(1);
 			});
 
-			child.on('close', (code) => finish(code ?? 1));
+			child.on('exit', () => {
+				if (!timedOut) {
+					// Reap any descendants left in the command's process group.
+					killGroup(child.pid, 'SIGKILL');
+				}
+			});
+
+			child.on('close', (code) => finish(timedOut ? 124 : (code ?? 1)));
 		});
 	}
 }

@@ -2,6 +2,7 @@ import { promises as nodeFs } from 'node:fs';
 import path from 'node:path';
 
 export type DirEntry = { name: string; directory: boolean };
+export type FileStat = { directory: boolean };
 
 export type WorkspaceFs = {
 	readText(file: string): Promise<string>;
@@ -12,6 +13,7 @@ export type WorkspaceFs = {
 	listDir(dir: string): Promise<DirEntry[]>;
 	rmrf(target: string): Promise<void>;
 	exists(target: string): Promise<boolean>;
+	stat(target: string): Promise<FileStat | null>;
 };
 
 export function createNodeFs(): WorkspaceFs {
@@ -43,6 +45,14 @@ export function createNodeFs(): WorkspaceFs {
 				return true;
 			} catch {
 				return false;
+			}
+		},
+		stat: async (target) => {
+			try {
+				const stats = await nodeFs.stat(target);
+				return { directory: stats.isDirectory() };
+			} catch {
+				return null;
 			}
 		},
 	};

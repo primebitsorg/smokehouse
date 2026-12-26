@@ -1,44 +1,28 @@
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 
+export type PackageInstallMode = 'local' | 'global';
+
 export type PackageSpec = {
 	file: string;
-	install: 'local' | 'global';
+	install: PackageInstallMode;
 };
 
-export type TaskBase = {
+export type Task = {
 	name: string;
+	dir: string | null;
+	packages: PackageSpec[];
+	scripts: string[];
+	run: string[];
+	artifacts: string[];
 	nodeVersions: string[];
 	timeoutMs: number;
 };
-
-export type CommandTask = TaskBase & {
-	type: 'command';
-	run: string[];
-};
-
-export type ProjectTask = TaskBase & {
-	type: 'project';
-	dir: string;
-	scripts: string[];
-	run: string[];
-};
-
-export type PageTask = TaskBase & {
-	type: 'page';
-	dir: string;
-	build: string | null;
-	serve: string;
-	entry: string;
-};
-
-export type Task = CommandTask | ProjectTask | PageTask;
 
 export type SmokeConfig = {
 	nodeVersions: string[];
 	timeoutMs: number;
 	packages: PackageSpec[];
-	setup: string[];
 	tasks: Task[];
 };
 
@@ -62,49 +46,54 @@ const nodeListSchema = z.union([
 	nodeValueSchema,
 	z.array(nodeValueSchema).min(1),
 ]);
-const runSchema = z.union([
+
+const relativePathSchema = z
+	.string()
+	.min(1)
+	.refine(
+		(value) =>
+			!value.startsWith('/') &&
+			value
+				.split('/')
+				.every((segment) => segment.length > 0 && segment !== '..'),
+		{ message: 'must be a relative path without ".." segments' },
+	);
+const artifactPathSchema = relativePathSchema.refine(
+	(value) => value !== '.',
+	{ message: 'must not be "."' },
+);
+const stepListSchema = z.union([
 	z.string().min(1),
 	z.array(z.string().min(1)).min(1),
 ]);
 
 const packageSchema = z.union([
-	z.string().min(1),
-	z.object({
-		file: z.string().min(1),
+	relativePathSchema,
+	z.strictObject({
+		file: relativePathSchema,
 		install: z.enum(['local', 'global']).optional(),
 	}),
 ]);
 
-const baseTaskShape = {
-	name: z.string().min(1),
-	node: nodeListSchema.optional(),
-	timeoutMs: z.number().int().positive().optional(),
-};
+const taskSchema = z
+	.strictObject({
+		name: z.string().min(1),
+		dir: relativePathSchema.optional(),
+		packages: z.array(packageSchema).optional(),
+		scripts: stepListSchema.optional(),
+		run: stepListSchema.optional(),
+		artifacts: z.array(artifactPathSchema).optional(),
+		node: nodeListSchema.optional(),
+		timeoutMs: z.number().int().positive().optional(),
+	})
+	.refine((task) => task.scripts !== undefined || task.run !== undefined, {
+		message: 'a task must define at least one of "scripts" or "run"',
+	});
 
-const taskSchema = z.discriminatedUnion('type', [
-	z.object({ ...baseTaskShape, type: z.literal('command'), run: runSchema }),
-	z.object({
-		...baseTaskShape,
-		type: z.literal('project'),
-		dir: z.string().min(1),
-		scripts: z.array(z.string().min(1)).optional(),
-		run: runSchema.optional(),
-	}),
-	z.object({
-		...baseTaskShape,
-		type: z.literal('page'),
-		dir: z.string().min(1),
-		build: z.string().min(1).optional(),
-		serve: z.string().min(1).optional(),
-		entry: z.string().min(1).optional(),
-	}),
-]);
-
-const configSchema = z.object({
+const configSchema = z.strictObject({
 	node: nodeListSchema.optional(),
 	timeoutMs: z.number().int().positive().optional(),
 	packages: z.array(packageSchema).optional(),
-	setup: z.array(z.string().min(1)).optional(),
 	tasks: z.array(taskSchema).min(1),
 });
 
@@ -117,8 +106,17 @@ const normalizeNodeVersions = (
 		.map((item) => String(item).trim())
 		.filter((item) => item.length > 0);
 
-const normalizeRun = (value: string | string[] | undefined): string[] =>
+const normalizeList = (value: string | string[] | undefined): string[] =>
 	value === undefined ? [] : Array.isArray(value) ? value : [value];
+
+const normalizePackages = (
+	entries: Array<string | { file: string; install?: PackageInstallMode }>,
+): PackageSpec[] =>
+	entries.map((entry) =>
+		typeof entry === 'string'
+			? { file: entry, install: 'local' as const }
+			: { file: entry.file, install: entry.install ?? 'local' },
+	);
 
 export function loadConfig(source: string): SmokeConfig {
 	let document: unknown;
@@ -147,12 +145,7 @@ export function loadConfig(source: string): SmokeConfig {
 			? [DEFAULT_NODE_VERSION]
 			: normalizeNodeVersions(raw.node);
 	const globalTimeoutMs = raw.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-
-	const packages: PackageSpec[] = (raw.packages ?? []).map((entry) =>
-		typeof entry === 'string'
-			? { file: entry, install: 'local' as const }
-			: { file: entry.file, install: entry.install ?? 'local' },
-	);
+	const packages = normalizePackages(raw.packages ?? []);
 
 	const seen = new Set<string>();
 	const tasks: Task[] = raw.tasks.map((task) => {
@@ -161,47 +154,25 @@ export function loadConfig(source: string): SmokeConfig {
 		}
 		seen.add(task.name);
 
-		const base = {
+		return {
 			name: task.name,
+			dir: task.dir ?? null,
+			packages: normalizePackages(task.packages ?? []),
+			scripts: normalizeList(task.scripts),
+			run: normalizeList(task.run),
+			artifacts: task.artifacts ?? [],
 			nodeVersions:
 				task.node === undefined
 					? globalNodeVersions
 					: normalizeNodeVersions(task.node),
 			timeoutMs: task.timeoutMs ?? globalTimeoutMs,
 		};
-
-		switch (task.type) {
-			case 'command':
-				return { ...base, type: 'command', run: normalizeRun(task.run) };
-			case 'project':
-				return {
-					...base,
-					type: 'project',
-					dir: task.dir,
-					scripts: task.scripts ?? [],
-					run: normalizeRun(task.run),
-				};
-			case 'page':
-				return {
-					...base,
-					type: 'page',
-					dir: task.dir,
-					build: task.build ?? null,
-					serve: task.serve ?? '.',
-					entry: task.entry ?? 'index.html',
-				};
-			default: {
-				const exhaustive: never = task;
-				throw new ConfigError(`Unknown task type: ${JSON.stringify(exhaustive)}`);
-			}
-		}
 	});
 
 	return {
 		nodeVersions: globalNodeVersions,
 		timeoutMs: globalTimeoutMs,
 		packages,
-		setup: raw.setup ?? [],
 		tasks,
 	};
 }

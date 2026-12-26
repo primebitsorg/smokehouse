@@ -1,5 +1,4 @@
-import type { ResolvedArtifact } from './artifacts.js';
-import type { PageDriver } from './browser.js';
+import type { ResolvedPackage } from './artifacts.js';
 import type { CommandRunner } from './command.js';
 import type { Task } from './config.js';
 import type { WorkspaceFs } from './fs.js';
@@ -16,7 +15,6 @@ export type RunnerDeps = {
 	fs: WorkspaceFs;
 	runner: CommandRunner;
 	nodevm: NodeVersionManager;
-	pages: PageDriver;
 	paths: RunnerPaths;
 	baseEnv: Record<string, string | undefined>;
 	log: Logger;
@@ -31,5 +29,5 @@ export type RunContext = {
 	runDir: string;
 	env: Record<string, string | undefined>;
 	log: Logger;
-	artifacts: ResolvedArtifact[];
+	packages: ResolvedPackage[];
 };

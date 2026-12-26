@@ -1,18 +1,24 @@
 import path from 'node:path';
 
-import { resolveArtifacts, type ResolvedArtifact } from './artifacts.js';
+import {
+	mergeStubs,
+	resolvePackages,
+	type ResolvedPackage,
+} from './artifacts.js';
 import type { SmokeConfig, Task } from './config.js';
 import { expandRuns } from './config.js';
 import type { RunContext, RunnerDeps } from './context.js';
 import { prefixLogger } from './log.js';
 import {
-	executeCommandTask,
-	executePageTask,
-	executeProjectTask,
-} from './tasks.js';
-import {
+	cleanupWorkspace,
+	collectArtifacts,
+	copyExample,
 	createRunEnv,
-	prepareWorkspace,
+	injectStubManifest,
+	installDependencies,
+	installGlobalPackages,
+	runCommands,
+	runScripts,
 	slugify,
 } from './workspace.js';
 
@@ -47,13 +53,24 @@ export async function runSmoke(
 		await deps.nodevm.ensure(version);
 	}
 
-	const artifacts = await resolveArtifacts(
+	const globalPackages = await resolvePackages(
 		deps.runner,
 		deps.fs,
 		deps.paths.srcDir,
 		config.packages,
 		deps.baseEnv,
 	);
+	const taskPackages = new Map<Task, ResolvedPackage[]>();
+	for (const task of config.tasks) {
+		const taskOverrides = await resolvePackages(
+			deps.runner,
+			deps.fs,
+			deps.paths.srcDir,
+			task.packages,
+			deps.baseEnv,
+		);
+		taskPackages.set(task, mergeStubs(globalPackages, taskOverrides));
+	}
 	await deps.fs.mkdirp(deps.paths.outDir);
 
 	const outcomes: RunOutcome[] = [];
@@ -63,7 +80,12 @@ export async function runSmoke(
 		deps.log.line(`\n==> ${label}`);
 		let error: string | null = null;
 		try {
-			await executeRun(config, run.task, run.nodeVersion, artifacts, deps);
+			await executeRun(
+				run.task,
+				run.nodeVersion,
+				taskPackages.get(run.task) ?? [],
+				deps,
+			);
 		} catch (caught) {
 			error = caught instanceof Error ? caught.message : String(caught);
 		}
@@ -85,10 +107,9 @@ export async function runSmoke(
 }
 
 async function executeRun(
-	config: SmokeConfig,
 	task: Task,
 	nodeVersion: string,
-	artifacts: ResolvedArtifact[],
+	packages: ResolvedPackage[],
 	deps: RunnerDeps,
 ): Promise<void> {
 	const runDir = path.posix.join(
@@ -105,25 +126,31 @@ async function executeRun(
 		runDir,
 		env: createRunEnv(deps, runDir),
 		log: prefixLogger(deps.log, `[${task.name} @ node ${nodeVersion}]`),
-		artifacts,
+		packages,
 	};
 
+	let failure: unknown = null;
 	try {
-		await prepareWorkspace(config, ctx);
-		switch (task.type) {
-			case 'command':
-				await executeCommandTask(ctx, task);
-				break;
-			case 'project':
-				await executeProjectTask(ctx, task);
-				break;
-			case 'page':
-				await executePageTask(ctx, task);
-				break;
-		}
-	} finally {
-		if (!deps.keepRuns) {
-			await deps.fs.rmrf(runDir).catch(() => undefined);
-		}
+		await copyExample(ctx);
+		await injectStubManifest(ctx, packages);
+		await installGlobalPackages(ctx, packages);
+		await installDependencies(ctx);
+		await runScripts(ctx);
+		await runCommands(ctx);
+	} catch (caught) {
+		failure = caught;
+	}
+
+	await collectArtifacts(ctx);
+	try {
+		await cleanupWorkspace(ctx);
+	} catch (caught) {
+		ctx.log.line(
+			`cleanup failed: ${caught instanceof Error ? caught.message : String(caught)}`,
+		);
+	}
+
+	if (failure !== null) {
+		throw failure;
 	}
 }
