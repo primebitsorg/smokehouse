@@ -159,8 +159,9 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
   - `SMOKE_SRC` (read-only source mount), `SMOKE_WORK` (workspace path), `SMOKE_OUT` (output dir).
 - Every command runs through `fnm exec --using=<resolved version> -- <cmd> ...` with `FNM_DIR`
   and `FNM_LOGLEVEL=error`.
-- Commands run in their own process group; stdout/stderr stream into the run log with a
-  `[<task> @ node v<version> (<codename>)]` prefix.
+- Commands run in their own process group; stdout/stderr stream into the run log unadorned
+  between the `==> <task> @ node v<version> (<codename>)` header and the matching
+  `PASS`/`FAIL` line.
 - No globals are injected into examples: no `smoke.done()`, no page objects, no browser
   contract. Browser tests are the example's own tooling (e.g. Playwright in its
   `devDependencies`, using the browsers baked into the image at `PLAYWRIGHT_BROWSERS_PATH`).
@@ -195,7 +196,7 @@ a summary (`N passed, M failed (of T)`).
 | `workspace.ts` | Run env construction, stub injection into `package.json`, `npm install`/script/command runners, artifact collection, cleanup |
 | `runner.ts`    | Orchestration: ensure Nodes, resolve stubs, iterate runs, collect outcomes, format summary                                   |
 | `cli.ts`       | Argument/env parsing, wiring real dependencies (`RunnerDeps`)                                                                |
-| `log.ts`       | `Logger` + `prefixLogger`                                                                                                    |
+| `log.ts`       | `Logger`                                                                                                                     |
 
 All external effects are injected through `RunnerDeps`: `WorkspaceFs`, `CommandRunner`,
 `NodeVersionManager`, `NodeReleaseIndex`, `Logger`, `now`, `paths`, `baseEnv`, `keepRuns`. Real

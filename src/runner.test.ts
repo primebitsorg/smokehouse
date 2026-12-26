@@ -411,11 +411,10 @@ tasks:
 			outcomes.map((outcome) => `${outcome.nodeVersion} ${outcome.nodeCodename}`),
 		).toEqual(['26.4.1 Lithium', '24.12.0 Krypton', '22.20.0 Jod']);
 		expect(
-			lines.some((line) =>
-				line.includes('==> lts @ node v26.4.1 (Lithium)'),
-			),
+			lines.some((line) => line.includes('==> lts @ node v26.4.1 (Lithium)')),
 		).toBe(true);
 		expect(lines).toContain('PASS lts @ node v22.20.0 (Jod) (1.0s)');
+		expect(lines.some((line) => line.includes('[lts @ node'))).toBe(false);
 	});
 
 	it('resolves latest to one version and dedupes overlapping specs', async () => {

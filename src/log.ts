@@ -8,14 +8,3 @@ export function createLogger(write: (text: string) => void): Logger {
 	};
 }
 
-export function prefixLogger(logger: Logger, prefix: string): Logger {
-	return {
-		line: (text) => {
-			for (const line of text.split(/\r?\n/)) {
-				if (line.trim().length > 0) {
-					logger.line(`${prefix} ${line}`);
-				}
-			}
-		},
-	};
-}

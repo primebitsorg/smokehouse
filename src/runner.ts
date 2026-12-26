@@ -7,7 +7,6 @@ import {
 } from './artifacts.js';
 import type { SmokeConfig, Task } from './config.js';
 import type { RunContext, RunnerDeps } from './context.js';
-import { prefixLogger } from './log.js';
 import {
 	resolveNodeVersions,
 	type NodeRelease,
@@ -188,10 +187,7 @@ async function executeRun(
 		nodeVersion,
 		runDir,
 		env: createRunEnv(deps, runDir),
-		log: prefixLogger(
-			deps.log,
-			`[${task.name} @ node ${formatNodeLabel(node.version, node.codename)}]`,
-		),
+		log: deps.log,
 		packages,
 	};
 
