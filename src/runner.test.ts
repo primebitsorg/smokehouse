@@ -22,6 +22,7 @@ const createHarness = (
 		respond?: (call: RecordedExec) => CommandResult | undefined;
 		respondRun?: (call: RecordedRun) => CommandResult | undefined;
 		keepRuns?: boolean;
+		signal?: AbortSignal;
 	} = {},
 ) => {
 	const memfs = createMemfsFs(files);
@@ -58,6 +59,7 @@ const createHarness = (
 			return tick;
 		},
 		keepRuns: options.keepRuns ?? true,
+		signal: options.signal,
 	};
 	return { deps, memfs, nodevm, commandRunner, lines };
 };
@@ -370,6 +372,56 @@ tasks:
 			outcomes.map((outcome) => `${outcome.taskName}@${outcome.nodeVersion}`),
 		).toEqual(['many@20', 'many@22', 'pinned@20']);
 		expect(nodevm.ensured).toEqual(['20', '22']);
+	});
+});
+
+describe('runSmoke — cancellation', () => {
+	it('does not start any runs when aborted before start', async () => {
+		const controller = new AbortController();
+		const { deps, nodevm } = createHarness({}, { signal: controller.signal });
+		controller.abort();
+		const config = loadConfig(`tasks:
+  - name: skipped
+    run: echo hi
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes).toEqual([]);
+		expect(nodevm.ensured).toEqual([]);
+	});
+
+	it('cancels the active run, skips the rest and cleans up', async () => {
+		const controller = new AbortController();
+		const { deps, memfs, nodevm } = createHarness(
+			{},
+			{
+				signal: controller.signal,
+				keepRuns: false,
+				respond: (call) => {
+					if (call.command === 'bash') {
+						controller.abort();
+						return { exitCode: 130, stdout: '', stderr: 'Cancelled' };
+					}
+					return { exitCode: 0, stdout: '', stderr: '' };
+				},
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: first
+    run: echo first
+  - name: second
+    run: echo second
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes).toHaveLength(1);
+		expect(outcomes[0]?.ok).toBe(false);
+		expect(outcomes[0]?.error).toBe('cancelled');
+		expect(nodevm.execs).toHaveLength(1);
+		expect(nodevm.execs[0]?.options.signal).toBe(controller.signal);
+		expect(memfs.exists('/runs/first@node22')).toBe(false);
 	});
 });
 

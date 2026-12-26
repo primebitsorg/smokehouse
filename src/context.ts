@@ -20,6 +20,7 @@ export type RunnerDeps = {
 	log: Logger;
 	now: () => number;
 	keepRuns: boolean;
+	signal?: AbortSignal;
 };
 
 export type RunContext = {

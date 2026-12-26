@@ -1,10 +1,13 @@
 import { spawn } from 'node:child_process';
 
+export const CANCELLED_EXIT_CODE = 130;
+
 export type CommandOptions = {
 	cwd: string;
 	env: Record<string, string | undefined>;
 	timeoutMs?: number;
 	onOutput?: (chunk: string) => void;
+	signal?: AbortSignal;
 };
 
 export type CommandResult = {
@@ -41,6 +44,15 @@ export class SpawnCommandRunner implements CommandRunner {
 		options: CommandOptions,
 	): Promise<CommandResult> {
 		return new Promise((resolve) => {
+			if (options.signal?.aborted) {
+				resolve({
+					exitCode: CANCELLED_EXIT_CODE,
+					stdout: '',
+					stderr: 'Cancelled',
+				});
+				return;
+			}
+
 			const child = spawn(command, args, {
 				cwd: options.cwd,
 				env: options.env as NodeJS.ProcessEnv,
@@ -51,15 +63,39 @@ export class SpawnCommandRunner implements CommandRunner {
 			let stdout = '';
 			let stderr = '';
 			let settled = false;
+			let terminating = false;
 			let timedOut = false;
+			let cancelled = false;
 			let timer: NodeJS.Timeout | undefined;
 			let killTimer: NodeJS.Timeout | undefined;
+
+			const terminate = (): void => {
+				if (terminating) {
+					return;
+				}
+				terminating = true;
+				killGroup(child.pid, 'SIGTERM');
+				killTimer = setTimeout(() => {
+					killGroup(child.pid, 'SIGKILL');
+				}, KILL_GRACE_MS);
+			};
+
+			const onAbort = (): void => {
+				if (settled) {
+					return;
+				}
+				cancelled = true;
+				stderr += '\nCancelled';
+				terminate();
+			};
+			options.signal?.addEventListener('abort', onAbort, { once: true });
 
 			const finish = (exitCode: number): void => {
 				if (settled) {
 					return;
 				}
 				settled = true;
+				options.signal?.removeEventListener('abort', onAbort);
 				if (timer !== undefined) {
 					clearTimeout(timer);
 				}
@@ -73,10 +109,7 @@ export class SpawnCommandRunner implements CommandRunner {
 				timer = setTimeout(() => {
 					timedOut = true;
 					stderr += `\nTimed out after ${options.timeoutMs}ms`;
-					killGroup(child.pid, 'SIGTERM');
-					killTimer = setTimeout(() => {
-						killGroup(child.pid, 'SIGKILL');
-					}, KILL_GRACE_MS);
+					terminate();
 				}, options.timeoutMs);
 			}
 
@@ -98,13 +131,21 @@ export class SpawnCommandRunner implements CommandRunner {
 			});
 
 			child.on('exit', () => {
-				if (!timedOut) {
+				if (!terminating) {
 					// Reap any descendants left in the command's process group.
 					killGroup(child.pid, 'SIGKILL');
 				}
 			});
 
-			child.on('close', (code) => finish(timedOut ? 124 : (code ?? 1)));
+			child.on('close', (code) =>
+				finish(
+					cancelled
+						? CANCELLED_EXIT_CODE
+						: timedOut
+							? 124
+							: (code ?? 1),
+				),
+			);
 		});
 	}
 }

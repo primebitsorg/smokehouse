@@ -2,6 +2,7 @@ name: smokehouse
 
 services:
   smoke:
+    init: true
     build:
       context: .
       dockerfile: src/Dockerfile

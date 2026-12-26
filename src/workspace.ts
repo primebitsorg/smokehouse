@@ -1,6 +1,7 @@
 import path from 'node:path';
 
 import type { ResolvedPackage } from './artifacts.js';
+import { CANCELLED_EXIT_CODE } from './command.js';
 import type { RunContext, RunnerDeps } from './context.js';
 import { copyDir } from './fs.js';
 import type { Logger } from './log.js';
@@ -44,7 +45,11 @@ export async function runNpm(
 		env,
 		timeoutMs: ctx.task.timeoutMs,
 		onOutput: outputLogger(ctx.log),
+		signal: ctx.deps.signal,
 	});
+	if (result.exitCode === CANCELLED_EXIT_CODE) {
+		throw new Error('cancelled');
+	}
 	if (result.exitCode !== 0) {
 		throw new Error(`${failureLabel} (exit code ${result.exitCode})`);
 	}
@@ -56,12 +61,21 @@ export async function runShell(
 	cwd: string,
 	env: Record<string, string | undefined> = ctx.env,
 ): Promise<void> {
-	const result = await ctx.deps.nodevm.exec(ctx.nodeVersion, 'bash', ['-c', script], {
-		cwd,
-		env,
-		timeoutMs: ctx.task.timeoutMs,
-		onOutput: outputLogger(ctx.log),
-	});
+	const result = await ctx.deps.nodevm.exec(
+		ctx.nodeVersion,
+		'bash',
+		['-c', script],
+		{
+			cwd,
+			env,
+			timeoutMs: ctx.task.timeoutMs,
+			onOutput: outputLogger(ctx.log),
+			signal: ctx.deps.signal,
+		},
+	);
+	if (result.exitCode === CANCELLED_EXIT_CODE) {
+		throw new Error('cancelled');
+	}
 	if (result.exitCode !== 0) {
 		throw new Error(
 			`Command failed (exit code ${result.exitCode}): ${script}`,
@@ -185,8 +199,12 @@ export async function runScripts(ctx: RunContext): Promise<void> {
 				env: ctx.env,
 				timeoutMs: ctx.task.timeoutMs,
 				onOutput: outputLogger(ctx.log),
+				signal: ctx.deps.signal,
 			},
 		);
+		if (result.exitCode === CANCELLED_EXIT_CODE) {
+			throw new Error('cancelled');
+		}
 		if (result.exitCode !== 0) {
 			throw new Error(
 				`npm run ${script} failed (exit code ${result.exitCode})`,

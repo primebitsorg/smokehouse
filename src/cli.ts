@@ -91,39 +91,66 @@ export async function main(
 		return 0;
 	}
 
-	const config = loadConfig(await readFile(options.configPath, 'utf8'));
-	if (options.taskFilter !== null) {
-		const tasks = config.tasks.filter((task) => task.name === options.taskFilter);
-		if (tasks.length === 0) {
-			throw new Error(`No task named ${options.taskFilter}`);
+	const controller = new AbortController();
+	let signalExitCode: number | null = null;
+	const handleSignal = (exitCode: number): void => {
+		if (signalExitCode === null) {
+			signalExitCode = exitCode;
 		}
-		config.tasks = tasks;
-	}
+		controller.abort();
+	};
+	const onSigint = (): void => handleSignal(130);
+	const onSigterm = (): void => handleSignal(143);
+	process.on('SIGINT', onSigint);
+	process.on('SIGTERM', onSigterm);
 
-	const runner = new SpawnCommandRunner();
-	const outcomes = await runSmoke(config, {
-		fs: createNodeFs(),
-		runner,
-		nodevm: new FnmNodeVersionManager(
+	try {
+		const config = loadConfig(await readFile(options.configPath, 'utf8'));
+		if (options.taskFilter !== null) {
+			const tasks = config.tasks.filter(
+				(task) => task.name === options.taskFilter,
+			);
+			if (tasks.length === 0) {
+				throw new Error(`No task named ${options.taskFilter}`);
+			}
+			config.tasks = tasks;
+		}
+
+		const runner = new SpawnCommandRunner();
+		const outcomes = await runSmoke(config, {
+			fs: createNodeFs(),
 			runner,
-			env.FNM_DIR ?? '/opt/fnm',
-			env,
-		),
-		paths: {
-			srcDir: options.srcDir,
-			outDir: options.outDir,
-			runsDir: options.runsDir,
-		},
-		baseEnv: env,
-		log: createLogger((line) => {
-			console.log(line);
-		}),
-		now: () => Date.now(),
-		keepRuns: options.keepRuns,
-	});
+			nodevm: new FnmNodeVersionManager(
+				runner,
+				env.FNM_DIR ?? '/opt/fnm',
+				env,
+			),
+			paths: {
+				srcDir: options.srcDir,
+				outDir: options.outDir,
+				runsDir: options.runsDir,
+			},
+			baseEnv: env,
+			log: createLogger((line) => {
+				console.log(line);
+			}),
+			now: () => Date.now(),
+			keepRuns: options.keepRuns,
+			signal: controller.signal,
+		});
 
-	console.log(`\n${formatSummary(outcomes)}`);
-	return outcomes.every((outcome) => outcome.ok) ? 0 : 1;
+		if (signalExitCode !== null) {
+			console.log('\nCancelled');
+		}
+		console.log(`\n${formatSummary(outcomes)}`);
+		if (signalExitCode !== null) {
+			return signalExitCode;
+		}
+		return outcomes.every((outcome) => outcome.ok) ? 0 : 1;
+	} finally {
+		process.off('SIGINT', onSigint);
+		process.off('SIGTERM', onSigterm);
+	}
 }
 
 const entryArg = process.argv[1];

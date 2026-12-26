@@ -48,9 +48,25 @@ export async function runSmoke(
 	config: SmokeConfig,
 	deps: RunnerDeps,
 ): Promise<RunOutcome[]> {
+	if (deps.signal?.aborted) {
+		return [];
+	}
 	const runs = expandRuns(config);
 	for (const version of [...new Set(runs.map((run) => run.nodeVersion))]) {
-		await deps.nodevm.ensure(version);
+		if (deps.signal?.aborted) {
+			return [];
+		}
+		try {
+			await deps.nodevm.ensure(version, { signal: deps.signal });
+		} catch (caught) {
+			if (deps.signal?.aborted) {
+				return [];
+			}
+			throw caught;
+		}
+	}
+	if (deps.signal?.aborted) {
+		return [];
 	}
 
 	const globalPackages = await resolvePackages(
@@ -75,6 +91,9 @@ export async function runSmoke(
 
 	const outcomes: RunOutcome[] = [];
 	for (const run of runs) {
+		if (deps.signal?.aborted) {
+			break;
+		}
 		const label = `${run.task.name} @ node ${run.nodeVersion}`;
 		const started = deps.now();
 		deps.log.line(`\n==> ${label}`);

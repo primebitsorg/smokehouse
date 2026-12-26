@@ -4,8 +4,12 @@ import type {
 	CommandRunner,
 } from './command.js';
 
+export type EnsureOptions = {
+	signal?: AbortSignal;
+};
+
 export interface NodeVersionManager {
-	ensure(version: string): Promise<void>;
+	ensure(version: string, options?: EnsureOptions): Promise<void>;
 	exec(
 		version: string,
 		command: string,
@@ -21,10 +25,11 @@ export class FnmNodeVersionManager implements NodeVersionManager {
 		private readonly baseEnv: Record<string, string | undefined>,
 	) {}
 
-	public async ensure(version: string): Promise<void> {
+	public async ensure(version: string, options?: EnsureOptions): Promise<void> {
 		const result = await this.runner.run('fnm', ['install', version], {
 			cwd: '/',
 			env: this.fnmEnv({}),
+			signal: options?.signal,
 		});
 		if (result.exitCode !== 0) {
 			throw new Error(`fnm install ${version} failed: ${result.stderr.trim()}`);

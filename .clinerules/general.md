@@ -58,7 +58,10 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   the run; other runs continue.
 - Per-run env: PATH prefixed `<workspace>/node_modules/.bin` and `<workspace>/global/bin`; plus
   `SMOKE_SRC`, `SMOKE_WORK`, `SMOKE_OUT`. Commands run in their own process group; timeout =
-  SIGTERM group, grace, SIGKILL; leftover children reaped on exit.
+  SIGTERM group, grace, SIGKILL; leftover children reaped on exit. `AbortSignal` flows from
+  `cli.ts` (SIGINT=130/SIGTERM=143 handlers) through `RunnerDeps.signal` into command options:
+  the active group is terminated, remaining runs are skipped, the workspace is cleaned up and
+  the CLI exits 130/143 (`compose.yml` sets `init: true`).
 - CLI: `--config`, `--src`, `--out`, `--runs`, `--keep`, `--task <name>`, `--help`; env
   `SMOKE_SRC`, `SMOKE_OUT`, `SMOKE_RUNS`, `FNM_DIR`. Exit 0 only if every run passed; one failed
   run never stops the remaining runs.
