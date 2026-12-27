@@ -57,8 +57,14 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   (peers innermost; `runs = nodes × pm × Π(peer choices)`), pins are injected into the workspace
   manifest `dependencies` + per-manager override fields alongside local stubs, labels/dirs
   append `· name@version` / `-<peerSlug>` when peers are present; no match fails fast before
-  installs; `timeoutMs` default 120000; `node` default `22`. No task types, no `setup`, no
-  page/browser contract (`ARCHITECTURE.md` is the normative spec).
+  installs; `matrix:` maps identifier names to scalars or non-empty scalar lists (strings;
+  duplicates rejected), per-task replace/clear; `${{ matrix.<name> }}` is rendered by mustache
+  (custom delimiters `${{`/`}}`, raw output, only `matrix.*` tags, `$${{` escape) in
+  `scripts`/`run` only and validated at load; expansion is outermost
+  (`task → matrix → node → pm → peers`; `runs = Π(matrix) × nodes × pm × Π(peers)`), labels
+  insert `[name=value, …]` after the task name, dirs/artifacts append `-<matrixSlug>` after
+  peers, env adds `SMOKE_MATRIX_<name>`; `timeoutMs` default 120000; `node` default `22`.
+  No task types, no `setup`, no page/browser contract (`ARCHITECTURE.md` is the normative spec).
 - Stub packages (`packages:` global + per-task): identity (`name`, `version`) is read from the
   tarball's `package/package.json` via `tar -xOzf`; task entries override global by package
   name. Local (default): the workspace `package.json` gets
@@ -67,16 +73,18 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   `install: global` = `npm install -g` into `<workspace>/global` (`npm_config_prefix`); bins on
   PATH, package not importable.
 - Paths: `/src` is the read-only mount (`$SMOKE_SRC`); `/out` is writable (`$SMOKE_OUT`);
-  workspace is `/tmp/smokehouse/<slug(task)>@node<version>`, fresh per run (`--keep` retains
-  it); example `dir` contents are copied into the workspace root.
+  workspace is `/tmp/smokehouse/<slug(task)>@node<version>-<pm label>[-<peerSlug>][-<matrixSlug>]`,
+  fresh per run (`--keep` retains it); example `dir` contents are copied into the workspace
+  root.
 - Run lifecycle: fresh workspace → copy example → inject stubs (local manifest + global
   installs) → `npm install` if a `package.json` exists → `scripts` (`npm run <name>`) → `run`
   (`bash -c` lines) → collect `artifacts` into `/out/<slug>@node<version>/<path>` (on success
   and failure; missing skipped; copy errors warn) → cleanup workspace. First failing step fails
   the run; other runs continue.
 - Per-run env: PATH prefixed `<workspace>/node_modules/.bin` and `<workspace>/global/bin`; plus
-  `SMOKE_SRC`, `SMOKE_WORK`, `SMOKE_OUT`. Commands run in their own process group; timeout =
-  SIGTERM group, grace, SIGKILL; leftover children reaped on exit. `AbortSignal` flows from
+  `SMOKE_SRC`, `SMOKE_WORK`, `SMOKE_OUT`, `SMOKE_MATRIX_<name>`. Commands run in their own
+  process group; timeout = SIGTERM group, grace, SIGKILL; leftover children reaped on exit.
+  `AbortSignal` flows from
   `cli.ts` (SIGINT=130/SIGTERM=143 handlers) through `RunnerDeps.signal` into command options:
   the active group is terminated, remaining runs are skipped, the workspace is cleaned up and
   the CLI exits 130/143 (`compose.yml` sets `init: true`).
@@ -93,7 +101,9 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 - Modules: `config.ts` (schema+normalize), `nodeversions.ts` (Node release index + node spec
   resolution), `packagemanagers.ts` (pnpm/Yarn registry index + per-Node version resolution +
   binary paths), `peers.ts` (peer package registry versions + range resolution/combinations +
-  labels/slugs), `artifacts.ts` (tgz identity, resolve/merge stub packages), `nodevm.ts` (fnm),
+  labels/slugs), `matrix.ts` (custom matrix combinations + mustache template
+  validation/render + labels/slugs/env), `artifacts.ts` (tgz identity, resolve/merge stub
+  packages), `nodevm.ts` (fnm),
   `fs.ts` (fs adapter + `copyDir`), `workspace.ts` (example copy, stub/peer pin injection per
   manager, install/script/command helpers, artifact collection, cleanup), `log.ts`, `runner.ts`
   (matrix + run lifecycle), `cli.ts` (args + real wiring). `tasks.ts`, `browser.ts`, `http.ts`

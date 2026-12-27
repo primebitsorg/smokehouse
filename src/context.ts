@@ -3,6 +3,7 @@ import type { CommandRunner } from './command.js';
 import type { Task } from './config.js';
 import type { WorkspaceFs } from './fs.js';
 import type { Logger } from './log.js';
+import type { MatrixValue } from './matrix.js';
 import type {
 	PackageManagerVersionIndex,
 	ResolvedPackageManager,
@@ -36,6 +37,9 @@ export type RunnerDeps = {
 export type RunContext = {
 	deps: RunnerDeps;
 	task: Task;
+	matrix: MatrixValue[];
+	scripts: string[];
+	run: string[];
 	nodeVersion: string;
 	packageManager: ResolvedPackageManager;
 	peers: ResolvedPeer[];

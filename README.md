@@ -94,6 +94,11 @@ kind in a realistic setup.
   Cartesian product of peer ranges; ranges resolve to exact versions from the registry and are
   pinned in the workspace manifest (`dependencies` + per-manager overrides), with the chosen
   `name@version` values shown in run labels and exported as `SMOKE_PEERS`.
+- **Custom matrix dimensions.** `matrix: { bundler: [vite, esbuild] }` expands the task over
+  the Cartesian product of your own dimensions alongside Node and package managers;
+  `${{ matrix.bundler }}` interpolates values into `run:` and `scripts:` (rendered with
+  [mustache](https://github.com/janl/mustache.js)) and `SMOKE_MATRIX_bundler` exposes them as
+  environment variables.
 - **Three task kinds with explicit contracts** — `command` (any shell line), `project` (a
   fixture with its own `package.json`), `page` (a fixture whose HTML page is built, served and
   opened in headless Chromium).
@@ -282,6 +287,7 @@ Field reference:
 | ------------------- | ---------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `pm`                | top level / task | `[npm]`      | Package manager targets (npm/pnpm/Yarn 4): shorthands or `{ name, version?, label?, args?, ignoreScripts?, onIncompatible? }`. Resolved per Node against `engines.node`; overlaps/`skip` handled per target. Task value replaces the global list. |
 | `peers`             | top level / task | `{}`         | Peer dependency matrix: `packageName -> semverRange | semverRange[]`. Ranges resolve to exact versions; combinations are the Cartesian product (peers innermost in the matrix), pinned in the workspace manifest and exported via `SMOKE_PEERS`. Task value replaces the global map (`{}` clears). |
+| `matrix`            | top level / task | `{}`         | Custom matrix dimensions: `name -> scalar | scalar[]` (scalars normalized to strings, duplicates rejected). Expands as the outermost run dimension; `${{ matrix.<name> }}` (rendered with [mustache](https://github.com/janl/mustache.js)) is expanded in `run` and `scripts`, values are exported as `SMOKE_MATRIX_<name>`. Task value replaces the global map (`{}` clears). |
 | `node`              | top level / task | `22`         | Version specs: numeric, `latest`, or `lts` (all active LTS lines). Resolved to concrete versions; overlaps are deduped. Task value replaces the global list. |
 | `timeoutMs`         | top level / task | `120000`     | Per-run timeout cap passed to commands and to the page wait.                                                                                                 |
 | `packages[]`        | top level        | `[]`         | Tarballs to install; string shorthand = `{ file, install: 'local' }`.                                                                                        |
@@ -402,7 +408,7 @@ costs a download only once.
 `examples/` contains the demo manifest `smoke.yml` running against the published `anylang`
 package, `nanoid` (browser/react/peer examples) and a `peers:` matrix task, plus `self.yml`
 (tool/version self-tests via `make self-test`) and `matrix.yml` (complex Node × package-manager
-matrix via `make matrix`). `make deps` downloads the tarballs into `examples/artifacts/`
+matrix plus a custom-matrix task via `make matrix`). `make deps` downloads the tarballs into `examples/artifacts/`
 (gitignored), `make test` runs the unit tests, and `make e2e` builds the image and runs the
 compose stack over `smoke.yml`. (`anylang` is a temporary stand-in for `transly`, whose 2.0.0
 ESM entry is broken; see the header of `examples/smoke.yml`.)

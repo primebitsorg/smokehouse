@@ -7,6 +7,11 @@ import { CANCELLED_EXIT_CODE } from './command.js';
 import type { RunContext, RunnerDeps } from './context.js';
 import { copyDir } from './fs.js';
 import type { Logger } from './log.js';
+import {
+	matrixEnv,
+	matrixPathSuffix,
+	type MatrixValue,
+} from './matrix.js';
 import type { ResolvedPackageManager } from './packagemanagers.js';
 import {
 	formatPeersLabel,
@@ -22,6 +27,7 @@ export type RunEnvOptions = {
 	nodeCodename: string | null;
 	packageManager: ResolvedPackageManager;
 	peers: ResolvedPeer[];
+	matrix: MatrixValue[];
 };
 
 export function createRunEnv(
@@ -63,6 +69,7 @@ export function createRunEnv(
 		SMOKE_PM_VERSION: options.packageManager.version,
 		SMOKE_PM_BIN: options.packageManager.bin,
 		SMOKE_PEERS: formatPeersLabel(options.peers),
+		...matrixEnv(options.matrix),
 	};
 }
 
@@ -335,7 +342,7 @@ export async function installDependencies(ctx: RunContext): Promise<void> {
 }
 
 export async function runScripts(ctx: RunContext): Promise<void> {
-	for (const script of ctx.task.scripts) {
+	for (const script of ctx.scripts) {
 		ctx.log.line(`$ ${ctx.packageManager.name} run ${script}`);
 		const result = await ctx.deps.nodevm.exec(
 			ctx.nodeVersion,
@@ -361,7 +368,7 @@ export async function runScripts(ctx: RunContext): Promise<void> {
 }
 
 export async function runCommands(ctx: RunContext): Promise<void> {
-	for (const command of ctx.task.run) {
+	for (const command of ctx.run) {
 		ctx.log.line(`$ ${command}`);
 		await runShell(ctx, command, ctx.runDir);
 	}
@@ -384,7 +391,7 @@ const copyEntry = async (
 export async function collectArtifacts(ctx: RunContext): Promise<void> {
 	const targetRoot = path.posix.join(
 		ctx.deps.paths.outDir,
-		`${slugify(ctx.task.name)}@node${ctx.nodeVersion}-${ctx.packageManager.label}${peerPathSuffix(ctx.peers)}`,
+		`${slugify(ctx.task.name)}@node${ctx.nodeVersion}-${ctx.packageManager.label}${peerPathSuffix(ctx.peers)}${matrixPathSuffix(ctx.matrix)}`,
 	);
 	for (const relative of ctx.task.artifacts) {
 		const source = path.posix.join(ctx.runDir, relative);

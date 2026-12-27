@@ -35,10 +35,10 @@ Consequences of that thesis:
 | **Stub package**     | A tarball (unreleased version) that replaces a dependency of the example           |
 | **Example**          | A standalone project directory under `/src` (`tasks[].dir`)                        |
 | **Task**             | One entry of `tasks[]`: optional example + stubs + commands + artifacts            |
-| **Run**              | One `(task, node version)` execution                                               |
-| **Workspace**        | The throwaway directory a run executes in (`<runsDir>/<slug(task)>@node<resolved version>-<pm label>`) |
+| **Run**              | One `(task, matrix combination, node version, pm target, peer combination)` execution |
+| **Workspace**        | The throwaway directory a run executes in (`<runsDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]`) |
 | **Output artifacts** | Files the example writes (test results, reports, coverage), copied to `/out`       |
-| **Matrix**           | All runs expanded from tasks × Node versions, in declaration order                 |
+| **Matrix**           | All runs expanded from tasks × matrix × Node versions × pm targets × peer combinations, in declaration order |
 
 ## Manifest (`smoke.yml`)
 
@@ -59,6 +59,10 @@ peers: # optional peer dependency matrix
   react: ['^18', '^19']
   react-dom: ['^18', '^19']
 
+matrix: # optional custom matrix dimensions, default {}
+  bundler: [vite, esbuild, webpack]
+  db: [sqlite, postgres]
+
 tasks: # non-empty; declaration order is run order
   - name: fullstack # unique non-empty name
     dir: smoke/fullstack # optional example project, path relative to /src
@@ -69,6 +73,8 @@ tasks: # non-empty; declaration order is run order
       - node-check --strict
     artifacts: [test-results, playwright-report] # optional: paths relative to the run root
     node: 24 # optional per-task Node matrix override
+    matrix: # optional per-task custom matrix override (replaces global; {} clears)
+      bundler: [vite]
     timeoutMs: 60000 # optional per-task timeout override
 ```
 
@@ -85,6 +91,11 @@ tasks: # non-empty; declaration order is run order
 - `peers` is a mapping `packageName -> semverRange | semverRange[]` (non-empty); package names
   are valid npm names, ranges are validated with `semver.validRange`; per-task `peers`
   replaces the global map and `{}` clears it.
+- `matrix` maps identifier-like names (`[A-Za-z_][A-Za-z0-9_]*`) to scalar values
+  (`string | number | boolean`, normalized to trimmed strings) or non-empty lists; duplicate
+  values in one list are rejected; per-task `matrix` replaces the global map and `{}` clears
+  it; `${{ matrix.<name> }}` placeholders in `scripts`/`run` must reference an effective
+  matrix name and are validated at load.
 - Paths (`dir`, `artifacts`, `packages[].file`) are relative POSIX paths without `..` and
   without leading `/`; `artifacts` entries cannot be `.`.
 - `timeoutMs` is a positive integer; `install` is `'local' | 'global'`.
@@ -151,6 +162,47 @@ peers:
   slug is sanitized `name-version` pairs joined by `_` (e.g. `react-18.3.1_react-dom-18.3.1`);
   `SMOKE_PEERS` carries the space-separated `name@version` list.
 
+### Custom matrix dimensions (`matrix`)
+
+Top-level `matrix:` (default `{}`) is overridden per task like `node:`/`pm:`/`peers:`:
+
+```yaml
+matrix:
+  bundler: [vite, esbuild, webpack]
+  db: [sqlite, postgres]
+
+tasks:
+  - name: bundle
+    run:
+      - 'npx ${{ matrix.bundler }} build smoke/bundle.config.ts'
+      - 'DATABASE_URL=file:${{ matrix.db }}.db node check.mjs'
+
+  - name: pinned
+    matrix:
+      bundler: vite # scalar shorthand; replaces the global map
+    run:
+      - 'npx ${{ matrix.bundler }} build'
+```
+
+- Placeholders `${{ matrix.<name> }}` (whitespace tolerant) are expanded in `run:` lines and
+  `scripts:` entries (npm script names) only; `dir`, `artifacts` and `packages` paths are not
+  templated. Rendering uses [mustache](https://github.com/janl/mustache.js) with custom
+  delimiters `${{` / `}}` and HTML escaping disabled, so substituted values are raw. Only
+  `matrix.<name>` variable tags are allowed; sections, partials, comments, unescaped tags,
+  unknown variables and malformed templates are config errors. A literal `${{` is written
+  `$${{`.
+- Combinations are the Cartesian product of the entries in declaration order. The matrix is
+  the outermost run dimension (`task → matrix → node → pm → peers`, peers innermost):
+  `runs = Π(matrix choices) × nodes × pm targets × Π(peer choices)`. Incompatible `pm` targets
+  are still reported once per `(task, node, pm target)` with no matrix tag (`SKIP` outcomes
+  carry `matrix: []`).
+- Run labels insert the combination after the task name:
+  `bundle[bundler=vite, db=sqlite] @ node v22.20.0 (Jod) · npm@10.9.2`. Workspace/artifact
+  dirs append `-<matrixSlug>` after the peer suffix, where the slug is sanitized
+  `name-value` pairs joined by `_` (e.g. `bundle@node22.20.0-npm-bundler-vite_db-sqlite`);
+  `SMOKE_MATRIX_<name>` exports each value to the run and `RunOutcome.matrix` records the
+  combination.
+
 ### Node version resolution
 
 Node specs are resolved to concrete versions before any run, using the official Node.js
@@ -181,7 +233,8 @@ Duplicate names inside one list are an error.
 
 ## Run lifecycle
 
-1. Parse & validate the manifest; load the Node release index and resolve each task's node
+1. Parse & validate the manifest; resolve each task's custom matrix combinations and render
+   its `scripts`/`run` templates; load the Node release index and resolve each task's node
    specs into concrete versions (see *Node version resolution*), deduplicated per task in
    declaration order.
 2. Resolve package manager targets per `(task × node)` (see *Package manager targets*);
@@ -191,10 +244,10 @@ Duplicate names inside one list are an error.
 4. Ensure every resolved Node version once, deduplicated across tasks, before any run
    (`fnm install <version>`), then provision each required pnpm/Yarn version once into the
    PM prefix directory.
-3. Resolve the global stub packages: read identity (`tar -xOzf <tgz> package/package.json` →
+5. Resolve the global stub packages: read identity (`tar -xOzf <tgz> package/package.json` →
    `name`, `version`), fail on missing/invalid tarballs.
-4. For each run, in matrix order:
-   1. **Fresh workspace** — `<runsDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>]` is `rm -rf`'d and
+6. For each run, in matrix order:
+   1. **Fresh workspace** — `<runsDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]` is `rm -rf`'d and
       created.
    2. **Copy example** — if `task.dir` is set, its contents are copied into the workspace root.
    3. **Resolve stubs** — merge global + task stubs.
@@ -215,14 +268,14 @@ Duplicate names inside one list are an error.
       Ordering is deterministic: **all `scripts` first, then all `run` lines**. Execution stops
       at the first non-zero exit of any step.
    8. **Collect artifacts** — for each `artifacts` entry that exists, copy it to
-      `<outDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>]/<entry>` (structure preserved). Missing
+      `<outDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]/<entry>` (structure preserved). Missing
       paths are skipped with a log line; copy errors are warnings and never change the run
       result.
       Collection happens on success **and** failure, **before** cleanup.
    9. **Teardown & cleanup** — kill the run's process group, then delete the workspace unless
       `--keep`.
 
-5. Print the summary in matrix order; exit `0` only if every run passed.
+7. Print the summary in matrix order; exit `0` only if every run passed.
 
 A failed run never stops the remaining runs. `timeoutMs` caps each spawned command
 (`npm install`, each script, each `run` line); on timeout the whole process group is
@@ -238,7 +291,8 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
   - `SMOKE_SRC` (read-only source mount), `SMOKE_WORK` (workspace path), `SMOKE_OUT` (output dir),
     `SMOKE_NODE_VERSION` (concrete), `SMOKE_PM` (name), `SMOKE_PM_VERSION` (concrete),
     `SMOKE_PM_BIN` (manager binary path or `npm`), `SMOKE_PEERS` (space-separated
-    `name@version` list);
+    `name@version` list), `SMOKE_MATRIX_<name>` (one var per declared custom matrix
+    dimension);
   - Yarn runs force `YARN_NODE_LINKER=node-modules`, global cache, non-immutable installs and
     (with `ignoreScripts`) `YARN_ENABLE_SCRIPTS=false`; pnpm runs set `XDG_DATA_HOME` under the
     cache volume.
@@ -276,6 +330,7 @@ a summary (`N passed, M failed (of T)`).
 | `nodeversions.ts` | Fetch Node release index/schedule; resolve `lts`/`latest`/numeric specs to concrete versions with dedupe                   |
 | `packagemanagers.ts` | Fetch pnpm/Yarn registry metadata; resolve PM versions per Node against `engines.node`; binary paths                      |
 | `peers.ts`     | Fetch peer package versions; resolve ranges into peer combinations; labels/slugs                                             |
+| `matrix.ts`    | Resolve custom matrix combinations; validate/render `${{ matrix.<name> }}` templates via mustache; matrix labels/slugs/env |
 | `artifacts.ts` | Read stub identity from tarballs; resolve/merge stub sets                                                                    |
 | `nodevm.ts`    | fnm wrapper: `ensure(version)` (deduped installs), `exec(version, cmd, args, opts)`                                          |
 | `command.ts`   | `SpawnCommandRunner`: process-group spawn, timeout kill, output streaming                                                    |

@@ -2,6 +2,8 @@ import semver from 'semver';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 
+import { matrixTemplateError } from './matrix.js';
+
 export type PackageInstallMode = 'local' | 'global';
 
 export type PackageSpec = {
@@ -26,12 +28,18 @@ export type PeerSpec = {
 	ranges: string[];
 };
 
+export type MatrixSpec = {
+	name: string;
+	values: string[];
+};
+
 export type Task = {
 	name: string;
 	dir: string | null;
 	packages: PackageSpec[];
 	packageManagers: PackageManagerSpec[];
 	peers: PeerSpec[];
+	matrix: MatrixSpec[];
 	scripts: string[];
 	run: string[];
 	artifacts: string[];
@@ -45,6 +53,7 @@ export type SmokeConfig = {
 	packages: PackageSpec[];
 	packageManagers: PackageManagerSpec[];
 	peers: PeerSpec[];
+	matrix: MatrixSpec[];
 	tasks: Task[];
 };
 
@@ -159,6 +168,19 @@ const peersSchema = z.record(
 	z.union([peerRangeSchema, z.array(peerRangeSchema).min(1)]),
 );
 
+const matrixNameSchema = z
+	.string()
+	.regex(/^[A-Za-z_][A-Za-z0-9_]*$/, {
+		message: 'must be a matrix identifier ([A-Za-z_][A-Za-z0-9_]*)',
+	});
+const matrixScalarSchema = z
+	.union([z.string().trim().min(1), z.number(), z.boolean()])
+	.transform((value) => String(value));
+const matrixSchema = z.record(
+	matrixNameSchema,
+	z.union([matrixScalarSchema, z.array(matrixScalarSchema).min(1)]),
+);
+
 const taskSchema = z
 	.strictObject({
 		name: z.string().min(1),
@@ -166,6 +188,7 @@ const taskSchema = z
 		packages: z.array(packageSchema).optional(),
 		pm: packageManagerListSchema.optional(),
 		peers: peersSchema.optional(),
+		matrix: matrixSchema.optional(),
 		scripts: stepListSchema.optional(),
 		run: stepListSchema.optional(),
 		artifacts: z.array(artifactPathSchema).optional(),
@@ -182,6 +205,7 @@ const configSchema = z.strictObject({
 	packages: z.array(packageSchema).optional(),
 	pm: packageManagerListSchema.optional(),
 	peers: peersSchema.optional(),
+	matrix: matrixSchema.optional(),
 	tasks: z.array(taskSchema).min(1),
 });
 
@@ -269,6 +293,21 @@ const normalizePeers = (
 		ranges: Array.isArray(value) ? value : [value],
 	}));
 
+const normalizeMatrix = (
+	entries: Record<string, string | string[]>,
+): MatrixSpec[] =>
+	Object.entries(entries).map(([name, value]) => {
+		const values = Array.isArray(value) ? value : [value];
+		const seen = new Set<string>();
+		for (const entry of values) {
+			if (seen.has(entry)) {
+				throw new ConfigError(`Duplicate value in matrix.${name}: ${entry}`);
+			}
+			seen.add(entry);
+		}
+		return { name, values };
+	});
+
 export function loadConfig(source: string): SmokeConfig {
 	let document: unknown;
 	try {
@@ -304,6 +343,7 @@ export function loadConfig(source: string): SmokeConfig {
 					Array.isArray(raw.pm) ? raw.pm : [raw.pm],
 				);
 	const peers = raw.peers === undefined ? [] : normalizePeers(raw.peers);
+	const matrix = raw.matrix === undefined ? [] : normalizeMatrix(raw.matrix);
 
 	const seen = new Set<string>();
 	const tasks: Task[] = raw.tasks.map((task) => {
@@ -311,6 +351,18 @@ export function loadConfig(source: string): SmokeConfig {
 			throw new ConfigError(`Duplicate task name: ${task.name}`);
 		}
 		seen.add(task.name);
+
+		const taskMatrix =
+			task.matrix === undefined ? matrix : normalizeMatrix(task.matrix);
+		const scripts = normalizeList(task.scripts);
+		const run = normalizeList(task.run);
+		const matrixNames = new Set(taskMatrix.map((spec) => spec.name));
+		for (const template of [...scripts, ...run]) {
+			const error = matrixTemplateError(template, matrixNames);
+			if (error !== null) {
+				throw new ConfigError(`task "${task.name}": ${error}`);
+			}
+		}
 
 		return {
 			name: task.name,
@@ -323,8 +375,9 @@ export function loadConfig(source: string): SmokeConfig {
 							Array.isArray(task.pm) ? task.pm : [task.pm],
 						),
 			peers: task.peers === undefined ? peers : normalizePeers(task.peers),
-			scripts: normalizeList(task.scripts),
-			run: normalizeList(task.run),
+			matrix: taskMatrix,
+			scripts,
+			run,
 			artifacts: task.artifacts ?? [],
 			nodeVersions:
 				task.node === undefined
@@ -340,6 +393,7 @@ export function loadConfig(source: string): SmokeConfig {
 		packages,
 		packageManagers,
 		peers,
+		matrix,
 		tasks,
 	};
 }

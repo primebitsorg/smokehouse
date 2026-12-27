@@ -1,4 +1,4 @@
-# Complex matrix: Node LTS lines × package manager variants.
+# Complex matrix: Node LTS lines × package manager variants × custom dimensions.
 # Cheap runs (no external dependency installs) verifying matrix expansion,
 # labels, env, skip policy and script execution through each manager.
 # Run with `make matrix`.
@@ -27,3 +27,14 @@ tasks:
       - pnpm
       - yarn
     scripts: [check]
+
+  # Custom matrix dimension: expands into one run per flavor, with the value
+  # available as `${{ matrix.flavor }}` and `SMOKE_MATRIX_flavor`.
+  - name: custom
+    node: 22
+    pm: [npm]
+    matrix:
+      flavor: [alpha, beta]
+    run:
+      - 'test "$SMOKE_MATRIX_flavor" = "${{ matrix.flavor }}"'
+      - 'echo "flavor=${{ matrix.flavor }}"'

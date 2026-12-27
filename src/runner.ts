@@ -9,6 +9,13 @@ import { CANCELLED_EXIT_CODE } from './command.js';
 import type { PackageManagerSpec, SmokeConfig, Task } from './config.js';
 import type { RunContext, RunnerDeps } from './context.js';
 import {
+	formatMatrixTag,
+	matrixPathSuffix,
+	resolveMatrixCombinations,
+	renderMatrixTemplate,
+	type MatrixValue,
+} from './matrix.js';
+import {
 	resolveNodeVersions,
 	type NodeRelease,
 	type ResolvedNodeVersion,
@@ -50,6 +57,7 @@ export type RunOutcome = {
 	packageManagerName: string;
 	packageManagerVersion: string;
 	peers: ResolvedPeer[];
+	matrix: MatrixValue[];
 	ok: boolean;
 	skipped: boolean;
 	skipReason: string | null;
@@ -73,6 +81,7 @@ export const formatPackageManagerLabel = (
 
 const formatRunLabel = (
 	taskName: string,
+	matrix: MatrixValue[],
 	nodeVersion: string,
 	nodeCodename: string | null,
 	packageManager: {
@@ -82,7 +91,7 @@ const formatRunLabel = (
 	},
 	peers: ResolvedPeer[],
 ): string => {
-	const base = `${taskName} @ node ${formatNodeLabel(nodeVersion, nodeCodename)} · ${formatPackageManagerLabel(
+	const base = `${taskName}${formatMatrixTag(matrix)} @ node ${formatNodeLabel(nodeVersion, nodeCodename)} · ${formatPackageManagerLabel(
 		packageManager.packageManagerName,
 		packageManager.packageManager,
 		packageManager.packageManagerVersion,
@@ -99,6 +108,7 @@ export function formatSummary(outcomes: RunOutcome[]): string {
 	const lines = failed.map(
 		(outcome) => `  FAIL ${formatRunLabel(
 			outcome.taskName,
+			outcome.matrix,
 			outcome.nodeVersion,
 			outcome.nodeCodename,
 			outcome,
@@ -205,6 +215,9 @@ export async function runSmoke(
 		| {
 				kind: 'run';
 				task: Task;
+				matrix: MatrixValue[];
+				scripts: string[];
+				run: string[];
 				node: ResolvedNodeVersion;
 				packageManager: ResolvedPackageManager;
 				peers: ResolvedPeer[];
@@ -223,42 +236,69 @@ export async function runSmoke(
 			resolvePeerCombinations(task.peers, peerVersionsByPackage),
 		);
 	}
-	const planned: PlannedEntry[] = [];
+	const taskMatrixCombinations = new Map<Task, MatrixValue[][]>();
 	for (const task of config.tasks) {
+		taskMatrixCombinations.set(
+			task,
+			resolveMatrixCombinations(task.matrix),
+		);
+	}
+	const planned: PlannedEntry[] = [];
+	const skippedTargets = new Set<string>();
+	for (const task of config.tasks) {
+		const matrixCombinations = taskMatrixCombinations.get(task) ?? [[]];
 		const peerCombinations = taskPeerCombinations.get(task) ?? [[]];
-		for (const node of taskNodeVersions.get(task) ?? []) {
-			const release = releaseByVersion.get(node.version);
-			if (release === undefined) {
-				throw new Error(`Node.js release metadata missing for ${node.version}`);
-			}
-			for (const target of task.packageManagers) {
-				const resolution = resolvePackageManagerVersion(
-					target,
-					release,
-					target.name === 'npm' ? [] : (managerReleases.get(target.name) ?? []),
-				);
-				if (resolution.kind === 'skipped') {
-					planned.push({
-						kind: 'skip',
-						task,
-						node,
-						target,
-						reason: resolution.reason,
-					});
-				} else {
-					const packageManager = createResolvedPackageManager(
-						target,
-						resolution.version,
-						deps.paths.pmDir,
+		for (const matrix of matrixCombinations) {
+			const scripts = task.scripts.map((script) =>
+				renderMatrixTemplate(script, matrix),
+			);
+			const run = task.run.map((line) => renderMatrixTemplate(line, matrix));
+			for (const node of taskNodeVersions.get(task) ?? []) {
+				const release = releaseByVersion.get(node.version);
+				if (release === undefined) {
+					throw new Error(
+						`Node.js release metadata missing for ${node.version}`,
 					);
-					for (const peers of peerCombinations) {
+				}
+				for (const target of task.packageManagers) {
+					const resolution = resolvePackageManagerVersion(
+						target,
+						release,
+						target.name === 'npm'
+							? []
+							: (managerReleases.get(target.name) ?? []),
+					);
+					if (resolution.kind === 'skipped') {
+						const skipKey = `${task.name}@${node.version}@${target.label}`;
+						if (skippedTargets.has(skipKey)) {
+							continue;
+						}
+						skippedTargets.add(skipKey);
 						planned.push({
-							kind: 'run',
+							kind: 'skip',
 							task,
 							node,
-							packageManager,
-							peers,
+							target,
+							reason: resolution.reason,
 						});
+					} else {
+						const packageManager = createResolvedPackageManager(
+							target,
+							resolution.version,
+							deps.paths.pmDir,
+						);
+						for (const peers of peerCombinations) {
+							planned.push({
+								kind: 'run',
+								task,
+								matrix,
+								scripts,
+								run,
+								node,
+								packageManager,
+								peers,
+							});
+						}
 					}
 				}
 			}
@@ -399,6 +439,7 @@ export async function runSmoke(
 				packageManagerName: entry.target.name,
 				packageManagerVersion: entry.target.version ?? 'latest',
 				peers: [],
+				matrix: [],
 				ok: true,
 				skipped: true,
 				skipReason: entry.reason,
@@ -407,6 +448,7 @@ export async function runSmoke(
 			};
 			const skipLabel = formatRunLabel(
 				skippedOutcome.taskName,
+				[],
 				skippedOutcome.nodeVersion,
 				skippedOutcome.nodeCodename,
 				skippedOutcome,
@@ -419,6 +461,7 @@ export async function runSmoke(
 		const packageManager = entry.packageManager;
 		const label = formatRunLabel(
 			entry.task.name,
+			entry.matrix,
 			entry.node.version,
 			entry.node.codename,
 			{
@@ -434,6 +477,9 @@ export async function runSmoke(
 		try {
 			await executeRun(
 				entry.task,
+				entry.matrix,
+				entry.scripts,
+				entry.run,
 				entry.node,
 				packageManager,
 				entry.peers,
@@ -452,6 +498,7 @@ export async function runSmoke(
 			packageManagerName: packageManager.name,
 			packageManagerVersion: packageManager.version,
 			peers: entry.peers,
+			matrix: entry.matrix,
 			ok: error === null,
 			skipped: false,
 			skipReason: null,
@@ -469,6 +516,9 @@ export async function runSmoke(
 
 async function executeRun(
 	task: Task,
+	matrix: MatrixValue[],
+	scripts: string[],
+	run: string[],
 	node: ResolvedNodeVersion,
 	packageManager: ResolvedPackageManager,
 	peers: ResolvedPeer[],
@@ -478,7 +528,7 @@ async function executeRun(
 	const nodeVersion = node.version;
 	const runDir = path.posix.join(
 		deps.paths.runsDir,
-		`${slugify(task.name)}@node${nodeVersion}-${packageManager.label}${peerPathSuffix(peers)}`,
+		`${slugify(task.name)}@node${nodeVersion}-${packageManager.label}${peerPathSuffix(peers)}${matrixPathSuffix(matrix)}`,
 	);
 	await deps.fs.rmrf(runDir);
 	await deps.fs.mkdirp(runDir);
@@ -486,6 +536,9 @@ async function executeRun(
 	const ctx: RunContext = {
 		deps,
 		task,
+		matrix,
+		scripts,
+		run,
 		nodeVersion,
 		packageManager,
 		peers,
@@ -495,6 +548,7 @@ async function executeRun(
 			nodeCodename: node.codename,
 			packageManager,
 			peers,
+			matrix,
 		}),
 		log: deps.log,
 		packages,
