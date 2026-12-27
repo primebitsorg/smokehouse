@@ -1,9 +1,10 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 import type { ContainerRuntimeName } from './containerruntime.js';
+import { isEntrypointPath } from './entrypoint.js';
 import { SESSION_LABEL } from './session.js';
 
 export type ReaperHandle = {
@@ -211,9 +212,6 @@ const runAsReaper = (): void => {
 };
 
 const entryArg = process.argv[1];
-if (
-	typeof entryArg === 'string' &&
-	import.meta.url === pathToFileURL(entryArg).href
-) {
+if (isEntrypointPath(entryArg, import.meta.url)) {
 	runAsReaper();
 }

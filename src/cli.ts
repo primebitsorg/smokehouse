@@ -2,11 +2,11 @@
 import { readFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 import { createBackendFactory } from './backendfactory.js';
 import { SpawnCommandRunner } from './command.js';
 import { loadConfig } from './config.js';
+import { isEntrypointPath } from './entrypoint.js';
 import { createNodeFs } from './fs.js';
 import { createLogger } from './log.js';
 import {
@@ -188,11 +188,8 @@ export async function main(
 }
 
 const entryArg = process.argv[1];
-const isEntrypoint =
-	typeof entryArg === 'string' &&
-	import.meta.url === pathToFileURL(entryArg).href;
 
-if (isEntrypoint) {
+if (isEntrypointPath(entryArg, import.meta.url)) {
 	main(process.argv.slice(2))
 		.then((code) => {
 			process.exitCode = code;
