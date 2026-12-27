@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { createBackendFactory } from './backendfactory.js';
 import { SpawnCommandRunner } from './command.js';
 import { loadConfig } from './config.js';
 import { createNodeFs } from './fs.js';
@@ -139,6 +141,8 @@ export async function main(
 				fetchPackageManagerJson,
 			),
 			peerVersions: new HttpPeerVersionIndex(fetchPackageManagerJson),
+			backends: createBackendFactory(),
+			availableParallelism: () => availableParallelism(),
 			paths: {
 				srcDir: options.srcDir,
 				outDir: options.outDir,

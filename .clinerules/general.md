@@ -19,7 +19,6 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   only — never `.ts` sources; build happens in a multi-stage Docker build.
 - `tsconfig.json` lives at the package root (typecheck, `noEmit`); `tsconfig.build.json`
   extends it and emits `dist/`. `vitest.config.ts` is package-local.
-- npm only for now; pnpm is in `ROADMAP.md`.
 - Caching uses compose **named** volumes: `smoke-fnm → /opt/fnm` (FNM_DIR, Node runtimes),
   `smoke-npm → /root/.npm` (npm `_cacache`), `smoke-cache → /root/.cache` (XDG cache).
   Per-run workspaces are never cached — removed after each run.
@@ -28,7 +27,8 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 
 - Node version manager: **fnm**; `FNM_DIR=/opt/fnm`; every command is spawned as
   `fnm exec --using=<resolved version> -- <cmd>`; `fnm install <version>` once per unique
-  resolved version, deduped, before runs start. `FNM_LOGLEVEL=error`.
+  resolved version, deduped, in the backend `prepare` before that group's runs.
+  `FNM_LOGLEVEL=error`.
 - Every spawned process gets the full ambient env (the `env` passed into `main`,
   `deps.baseEnv`) plus its own overrides — never a partial env such as `env: {}`: a child env
   without `PATH` cannot resolve `/usr/local/bin/fnm` (`spawn fnm ENOENT`). Hence
@@ -71,24 +71,43 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   normalized transcript to `smokehouse.log` in run dir + `/out/<runSlug>` (no truncation,
   independent of `--keep`); `timeoutMs` default 120000; `node` default `22`. No task types,
   no `setup`, no page/browser contract (`ARCHITECTURE.md` is the normative spec).
-- Stub packages (`packages:` global + per-task): identity (`name`, `version`) is read from the
-  tarball's `package/package.json` via `tar -xOzf`; task entries override global by package
-  name. Local (default): the workspace `package.json` gets
-  `dependencies[<name>] = overrides[<name>] = "file:<tarball>"` (manifest generated if the
-  example has none); one `npm install --no-audit --no-fund` runs when a `package.json` exists.
-  `install: global` = `npm install -g` into `<workspace>/global` (`npm_config_prefix`); bins on
-  PATH, package not importable.
-- Paths: `/src` is the read-only mount (`$SMOKE_SRC`); `/out` is writable (`$SMOKE_OUT`);
-  workspace is `/tmp/smokehouse/<slug(task)>@node<version>-<pm label>[-<peerSlug>][-<matrixSlug>]`,
-  fresh per run (`--keep` retains it); example `dir` contents are copied into the workspace
-  root.
-- Run lifecycle: fresh workspace → copy example → inject stubs (local manifest + global
-  installs) → `npm install` if a `package.json` exists → `scripts` (`npm run <name>`) → `run`
-  (`bash -c` lines) → collect `artifacts` into `/out/<slug>@node<version>/<path>` (on success
-  and failure; missing skipped; copy errors warn) → cleanup workspace. First failing step fails
-  the run; other runs continue.
-- Per-run env: PATH prefixed `<workspace>/node_modules/.bin` and `<workspace>/global/bin`; plus
-  `SMOKE_SRC`, `SMOKE_WORK`, `SMOKE_OUT`, `SMOKE_MATRIX_<name>`. Commands run in their own
+- Stub packages (`packages:` global + per-task): `packages[].file` is an abstract source path;
+  identity (`name`, `version`) is read from the tarball's `package/package.json` via
+  `tar -xOzf`; task entries override global by package name. Each run materializes stubs into
+  `<runDir>/stubs/<name>/<version>.tgz` and injects `file:` refs to the backend's execution
+  path (never the `--src` path). Local (default): the run `package.json` gets
+  `dependencies[<name>] = <manager override>[<name>] = "file:<exec stub>"` (manifest generated
+  if the example has none); one `npm install --no-audit --no-fund` runs when a `package.json`
+  exists. `install: global` = `npm install -g` into `<runDir>/global`; `npm_config_prefix`
+  points there for every run command, bins on PATH, package not importable.
+- Paths: `/src` is the read-only mount (`$SMOKE_SRC`); `/out` is writable (`$SMOKE_OUT`); each
+  run gets a fresh temp directory
+  `/tmp/smokehouse/<slug(task)>@node<version>-<pm label>[-<peerSlug>][-<matrixSlug>]` with
+  `workdir/` (copy of `task.dir`), `stubs/`, `global/` and `logs/` (`--keep` retains it).
+- Run lifecycle: fresh run temp dir → copy example into `workdir/` → materialize stubs →
+  inject stubs (local manifest + global installs) → `npm install` if a `package.json` exists →
+  `scripts` (`npm run <name>`) → `run` (`bash -c` lines) → collect `artifacts` from `workdir/`
+  into `/out/<slug>/<path>` (on success and failure; missing skipped; copy errors warn) →
+  cleanup run temp dir. First failing step fails the run; other runs continue.
+- Execution backends (`src/backend.ts`, `src/policy.ts`, `src/hostbackend.ts`,
+  `src/backendfactory.ts`): manifest `backends:` (host | container), `policy: { backend?,
+  overrides? }`, task `backend`/`overrides`; built-in default `host` (reserved name, serial
+  only); overrides shallow-replace top-level keys; same-name selection keeps inherited
+  overrides, switching backend resets them; every scope validated (host rejects container
+  options/concurrency > 1; podman rejects bridge, docker rejects pasta; cache/mount paths
+  distinct absolute container paths). Container defaults: `runtime: podman`, concurrency 1
+  (or `auto` = `availableParallelism`), environment default `DEFAULT_CONTAINER_IMAGE`
+  (`ghcr.io/primebitsorg/smokehouse:latest`, in `src/config.ts`), cache enabled with default
+  container paths (`cache: false` disables), mounts []. Only host backend execution is wired
+  today (container backend definitions validate at load; factory reports a config error).
+- Scheduling: runs grouped by effective backend config; one backend instance per group;
+  `prepare` once per group; worker pool bounded by that config's concurrency; outcomes stored
+  at planned index (declaration-order summary); failures isolated; abort broadcasts to all
+  backends, dispose always runs; provenance recorded in `RunOutcome.provenance` and logged
+  only when explicit backend config is used.
+- Per-run env: PATH prefixed `<exec workdir>/node_modules/.bin` and `<exec global dir>/bin`;
+  `npm_config_prefix=<exec global dir>`; plus
+  `SMOKE_SRC`, `SMOKE_WORK` (exec workdir), `SMOKE_OUT`, `SMOKE_MATRIX_<name>`. Commands run in their own
   process group; timeout = SIGTERM group, grace, SIGKILL; leftover children reaped on exit.
   `AbortSignal` flows from
   `cli.ts` (SIGINT=130/SIGTERM=143 handlers) through `RunnerDeps.signal` into command options:
@@ -101,26 +120,33 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 ## Architecture / testability
 
 - All external effects are injected through interfaces (`RunnerDeps`):
-  `WorkspaceFs` (fs), `CommandRunner` (spawn), `NodeVersionManager`, `Logger`, `now`, `paths`,
-  `baseEnv`, `keepRuns`. Real implementations: `createNodeFs` (`src/fs.ts`),
-  `SpawnCommandRunner` (`src/command.ts`), `FnmNodeVersionManager` (`src/nodevm.ts`).
-- Modules: `config.ts` (schema+normalize), `nodeversions.ts` (Node release index + node spec
-  resolution), `packagemanagers.ts` (pnpm/Yarn registry index + per-Node version resolution +
-  binary paths), `peers.ts` (peer package registry versions + range resolution/combinations +
-  labels/slugs), `template.ts` (shared mustache template validation/render + `$${{` escape),
-  `matrix.ts` (custom matrix combinations + labels/slugs/env), `assertions.ts` (`expect`
-  evaluator + output normalization + full transcript), `artifacts.ts` (tgz identity,
-  resolve/merge stub packages), `nodevm.ts` (fnm),
-  `fs.ts` (fs adapter + `copyDir`), `workspace.ts` (example copy, stub/peer pin injection per
-  manager, install/script/command helpers, artifact collection, cleanup), `log.ts`, `runner.ts`
-  (matrix + run lifecycle), `cli.ts` (args + real wiring). `tasks.ts`, `browser.ts`, `http.ts`
-  are removed.
+  `WorkspaceFs` (fs), `CommandRunner` (spawn), `NodeVersionManager`, `BackendFactory`,
+  `availableParallelism`, `Logger`, `now`, `paths`, `baseEnv`, `keepRuns`. Real
+  implementations: `createNodeFs` (`src/fs.ts`), `SpawnCommandRunner` (`src/command.ts`),
+  `FnmNodeVersionManager` (`src/nodevm.ts`).
+- Modules: `errors.ts` (`ConfigError`), `config.ts` (schema+normalize incl.
+  backends/policy/overrides), `policy.ts` (effective backend, override merge, validation,
+  config key), `backend.ts` (backend contract/types), `backendfactory.ts` (backend
+  construction), `hostbackend.ts` (host prepare+execute), `runlifecycle.ts` (run temp
+  layout + context/env + lifecycle orchestration), `nodeversions.ts` (Node release index +
+  node spec resolution), `packagemanagers.ts` (pnpm/Yarn registry index + per-Node version
+  resolution + binary paths), `peers.ts` (peer package registry versions + range
+  resolution/combinations + labels/slugs), `template.ts` (shared mustache template
+  validation/render + `$${{` escape), `matrix.ts` (custom matrix combinations +
+  labels/slugs/env), `assertions.ts` (`expect` evaluator + output normalization + full
+  transcript), `artifacts.ts` (tgz identity, resolve/merge stub packages), `nodevm.ts` (fnm),
+  `fs.ts` (fs adapter + `copyDir`), `workspace.ts` (example copy, stub materialization/pin
+  injection per manager, install/script/command helpers, failure log, artifact collection,
+  cleanup), `log.ts`, `runner.ts` (matrix + backend scheduling + summary), `cli.ts` (args +
+  real wiring). `tasks.ts`, `browser.ts`, `http.ts` are removed.
 - Unit tests live beside sources as `src/*.test.ts` (vitest; shared fakes in
   `src/__tests__/fakes.ts`). Rules:
   - **Never touch the real filesystem** in unit tests — use `memfs` via `createMemfsFs`;
-  - **Never spawn real commands** — fake `CommandRunner` / `NodeVersionManager` recording calls
-    and returning scripted `{ exitCode, stdout, stderr }`;
-  - e2e is only the compose stack (`make e2e`).
+  - **Never spawn real commands** — fake `CommandRunner` / `NodeVersionManager` / backends
+    recording calls and returning scripted `{ exitCode, stdout, stderr }`; no real Podman/
+    Docker or network in unit tests;
+  - e2e is only the compose stack (`make e2e`); the container backend probe (when wired)
+    runs on a host with rootless Podman, not inside the smokehouse image.
 - `examples/` uses the published `anylang@5.0.3`, `nanoid@6.0.2` (page fixture) and
   `prettier@3.10.3` (CLI example, `install: global`) tarballs; `make deps` downloads them into
   `examples/artifacts/` which is gitignored.

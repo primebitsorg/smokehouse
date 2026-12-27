@@ -1,5 +1,6 @@
 import type { ResolvedPackage } from './artifacts.js';
 import type { Transcript } from './assertions.js';
+import type { BackendFactory } from './backend.js';
 import type { CommandRunner } from './command.js';
 import type { Task } from './config.js';
 import type { WorkspaceFs } from './fs.js';
@@ -20,30 +21,53 @@ export type RunnerPaths = {
 	pmDir: string;
 };
 
-export type RunnerDeps = {
+export type RunDeps = {
 	fs: WorkspaceFs;
-	runner: CommandRunner;
 	nodevm: NodeVersionManager;
-	nodeReleases: NodeReleaseIndex;
-	packageManagerVersions: PackageManagerVersionIndex;
-	peerVersions: PeerVersionIndex;
 	paths: RunnerPaths;
 	baseEnv: Record<string, string | undefined>;
 	log: Logger;
-	now: () => number;
 	keepRuns: boolean;
 	signal?: AbortSignal;
 };
 
+export type RunnerDeps = RunDeps & {
+	runner: CommandRunner;
+	nodeReleases: NodeReleaseIndex;
+	packageManagerVersions: PackageManagerVersionIndex;
+	peerVersions: PeerVersionIndex;
+	backends: BackendFactory;
+	availableParallelism: () => number;
+	now: () => number;
+};
+
+export type RunExecPaths = {
+	workDir: string;
+	stubsDir: string;
+	globalDir: string;
+	outDir: string;
+	srcDir: string;
+};
+
+export type RunPaths = {
+	runDir: string;
+	workDir: string;
+	stubsDir: string;
+	logsDir: string;
+	artifactRoot: string;
+	exec: RunExecPaths;
+};
+
 export type RunContext = {
-	deps: RunnerDeps;
+	deps: RunDeps;
 	task: Task;
 	matrix: MatrixValue[];
 	transcript: Transcript;
 	nodeVersion: string;
+	nodeCodename: string | null;
 	packageManager: ResolvedPackageManager;
 	peers: ResolvedPeer[];
-	runDir: string;
+	paths: RunPaths;
 	env: Record<string, string | undefined>;
 	log: Logger;
 	packages: ResolvedPackage[];
