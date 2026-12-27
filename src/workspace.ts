@@ -3,7 +3,9 @@ import path from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 
 import type { ResolvedPackage } from './artifacts.js';
-import { CANCELLED_EXIT_CODE } from './command.js';
+import { normalizeOutput } from './assertions.js';
+import { CANCELLED_EXIT_CODE, type CommandResult } from './command.js';
+import type { StepSpec } from './config.js';
 import type { RunContext, RunnerDeps } from './context.js';
 import { copyDir } from './fs.js';
 import type { Logger } from './log.js';
@@ -73,11 +75,21 @@ export function createRunEnv(
 	};
 }
 
-const outputLogger =
-	(log: Logger) =>
-	(chunk: string): void => {
-		log.line(chunk);
+const outputCapture = (
+	log: Logger,
+): { onOutput: (chunk: string) => void; text(): string } => {
+	const chunks: string[] = [];
+	return {
+		onOutput: (chunk) => {
+			chunks.push(chunk);
+			log.line(chunk);
+		},
+		text: () => chunks.join(''),
 	};
+};
+
+const capturedOutput = (captured: string, result: CommandResult): string =>
+	captured.length > 0 ? captured : `${result.stdout}${result.stderr}`;
 
 export async function runNpm(
 	ctx: RunContext,
@@ -85,20 +97,24 @@ export async function runNpm(
 	cwd: string,
 	env: Record<string, string | undefined>,
 	failureLabel: string,
-): Promise<void> {
+): Promise<string> {
+	const capture = outputCapture(ctx.log);
 	const result = await ctx.deps.nodevm.exec(ctx.nodeVersion, 'npm', args, {
 		cwd,
 		env,
 		timeoutMs: ctx.task.timeoutMs,
-		onOutput: outputLogger(ctx.log),
+		onOutput: capture.onOutput,
 		signal: ctx.deps.signal,
 	});
+	const output = capturedOutput(capture.text(), result);
+	ctx.transcript.append(output);
 	if (result.exitCode === CANCELLED_EXIT_CODE) {
 		throw new Error('cancelled');
 	}
 	if (result.exitCode !== 0) {
 		throw new Error(`${failureLabel} (exit code ${result.exitCode})`);
 	}
+	return output;
 }
 
 export async function runTool(
@@ -106,20 +122,24 @@ export async function runTool(
 	command: string,
 	args: string[],
 	failureLabel: string,
-): Promise<void> {
+): Promise<string> {
+	const capture = outputCapture(ctx.log);
 	const result = await ctx.deps.nodevm.exec(ctx.nodeVersion, command, args, {
 		cwd: ctx.runDir,
 		env: ctx.env,
 		timeoutMs: ctx.task.timeoutMs,
-		onOutput: outputLogger(ctx.log),
+		onOutput: capture.onOutput,
 		signal: ctx.deps.signal,
 	});
+	const output = capturedOutput(capture.text(), result);
+	ctx.transcript.append(output);
 	if (result.exitCode === CANCELLED_EXIT_CODE) {
 		throw new Error('cancelled');
 	}
 	if (result.exitCode !== 0) {
 		throw new Error(`${failureLabel} (exit code ${result.exitCode})`);
 	}
+	return output;
 }
 
 export async function runShell(
@@ -127,7 +147,8 @@ export async function runShell(
 	script: string,
 	cwd: string,
 	env: Record<string, string | undefined> = ctx.env,
-): Promise<void> {
+): Promise<string> {
+	const capture = outputCapture(ctx.log);
 	const result = await ctx.deps.nodevm.exec(
 		ctx.nodeVersion,
 		'bash',
@@ -136,10 +157,12 @@ export async function runShell(
 			cwd,
 			env,
 			timeoutMs: ctx.task.timeoutMs,
-			onOutput: outputLogger(ctx.log),
+			onOutput: capture.onOutput,
 			signal: ctx.deps.signal,
 		},
 	);
+	const output = capturedOutput(capture.text(), result);
+	ctx.transcript.append(output);
 	if (result.exitCode === CANCELLED_EXIT_CODE) {
 		throw new Error('cancelled');
 	}
@@ -148,6 +171,7 @@ export async function runShell(
 			`Command failed (exit code ${result.exitCode}): ${script}`,
 		);
 	}
+	return output;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -341,37 +365,39 @@ export async function installDependencies(ctx: RunContext): Promise<void> {
 	await runTool(ctx, pm.bin, args, 'Dependency install failed');
 }
 
-export async function runScripts(ctx: RunContext): Promise<void> {
-	for (const script of ctx.scripts) {
-		ctx.log.line(`$ ${ctx.packageManager.name} run ${script}`);
+export async function runStep(
+	ctx: RunContext,
+	step: StepSpec,
+): Promise<string> {
+	if (step.kind === 'script') {
+		ctx.log.line(`$ ${ctx.packageManager.name} run ${step.value}`);
+		const capture = outputCapture(ctx.log);
 		const result = await ctx.deps.nodevm.exec(
 			ctx.nodeVersion,
 			ctx.packageManager.bin,
-			['run', script],
+			['run', step.value],
 			{
 				cwd: ctx.runDir,
 				env: ctx.env,
 				timeoutMs: ctx.task.timeoutMs,
-				onOutput: outputLogger(ctx.log),
+				onOutput: capture.onOutput,
 				signal: ctx.deps.signal,
 			},
 		);
+		const output = capturedOutput(capture.text(), result);
+		ctx.transcript.append(output);
 		if (result.exitCode === CANCELLED_EXIT_CODE) {
 			throw new Error('cancelled');
 		}
 		if (result.exitCode !== 0) {
 			throw new Error(
-				`${ctx.packageManager.name} run ${script} failed (exit code ${result.exitCode})`,
+				`${ctx.packageManager.name} run ${step.value} failed (exit code ${result.exitCode})`,
 			);
 		}
+		return output;
 	}
-}
-
-export async function runCommands(ctx: RunContext): Promise<void> {
-	for (const command of ctx.run) {
-		ctx.log.line(`$ ${command}`);
-		await runShell(ctx, command, ctx.runDir);
-	}
+	ctx.log.line(`$ ${step.value}`);
+	return runShell(ctx, step.value, ctx.runDir);
 }
 
 const copyEntry = async (
@@ -388,11 +414,30 @@ const copyEntry = async (
 	await ctx.deps.fs.writeBytes(to, await ctx.deps.fs.readBytes(from));
 };
 
-export async function collectArtifacts(ctx: RunContext): Promise<void> {
-	const targetRoot = path.posix.join(
+export const runArtifactRoot = (ctx: RunContext): string =>
+	path.posix.join(
 		ctx.deps.paths.outDir,
 		`${slugify(ctx.task.name)}@node${ctx.nodeVersion}-${ctx.packageManager.label}${peerPathSuffix(ctx.peers)}${matrixPathSuffix(ctx.matrix)}`,
 	);
+
+export async function saveFailureLog(ctx: RunContext): Promise<void> {
+	const text = normalizeOutput(ctx.transcript.text());
+	const runLogPath = path.posix.join(ctx.runDir, 'smokehouse.log');
+	const outLogPath = path.posix.join(runArtifactRoot(ctx), 'smokehouse.log');
+	try {
+		await ctx.deps.fs.writeText(runLogPath, text);
+		await ctx.deps.fs.mkdirp(path.posix.dirname(outLogPath));
+		await ctx.deps.fs.writeText(outLogPath, text);
+		ctx.log.line(`transcript: saved to ${outLogPath}`);
+	} catch (error) {
+		ctx.log.line(
+			`transcript: failed to save: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+}
+
+export async function collectArtifacts(ctx: RunContext): Promise<void> {
+	const targetRoot = runArtifactRoot(ctx);
 	for (const relative of ctx.task.artifacts) {
 		const source = path.posix.join(ctx.runDir, relative);
 		try {

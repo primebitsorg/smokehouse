@@ -63,8 +63,14 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   `scripts`/`run` only and validated at load; expansion is outermost
   (`task → matrix → node → pm → peers`; `runs = Π(matrix) × nodes × pm × Π(peers)`), labels
   insert `[name=value, …]` after the task name, dirs/artifacts append `-<matrixSlug>` after
-  peers, env adds `SMOKE_MATRIX_<name>`; `timeoutMs` default 120000; `node` default `22`.
-  No task types, no `setup`, no page/browser contract (`ARCHITECTURE.md` is the normative spec).
+  peers, env adds `SMOKE_MATRIX_<name>`; task/step `expect` (one-key `all`/`anyOf`/`not`,
+  `contains`/`notContains`, `matches`/`notMatches` + flags `i m s u v`) asserts captured
+  stdout+stderr (arrival order, ANSI/CRLF normalized); matcher strings use mustache
+  `${{ env.NAME }}` templates from known per-run vars; step expect runs after each successful
+  step, task expect after all steps (install output excluded); failed runs save the full
+  normalized transcript to `smokehouse.log` in run dir + `/out/<runSlug>` (no truncation,
+  independent of `--keep`); `timeoutMs` default 120000; `node` default `22`. No task types,
+  no `setup`, no page/browser contract (`ARCHITECTURE.md` is the normative spec).
 - Stub packages (`packages:` global + per-task): identity (`name`, `version`) is read from the
   tarball's `package/package.json` via `tar -xOzf`; task entries override global by package
   name. Local (default): the workspace `package.json` gets
@@ -101,9 +107,10 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 - Modules: `config.ts` (schema+normalize), `nodeversions.ts` (Node release index + node spec
   resolution), `packagemanagers.ts` (pnpm/Yarn registry index + per-Node version resolution +
   binary paths), `peers.ts` (peer package registry versions + range resolution/combinations +
-  labels/slugs), `matrix.ts` (custom matrix combinations + mustache template
-  validation/render + labels/slugs/env), `artifacts.ts` (tgz identity, resolve/merge stub
-  packages), `nodevm.ts` (fnm),
+  labels/slugs), `template.ts` (shared mustache template validation/render + `$${{` escape),
+  `matrix.ts` (custom matrix combinations + labels/slugs/env), `assertions.ts` (`expect`
+  evaluator + output normalization + full transcript), `artifacts.ts` (tgz identity,
+  resolve/merge stub packages), `nodevm.ts` (fnm),
   `fs.ts` (fs adapter + `copyDir`), `workspace.ts` (example copy, stub/peer pin injection per
   manager, install/script/command helpers, artifact collection, cleanup), `log.ts`, `runner.ts`
   (matrix + run lifecycle), `cli.ts` (args + real wiring). `tasks.ts`, `browser.ts`, `http.ts`

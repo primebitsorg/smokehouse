@@ -3,6 +3,11 @@ import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 
 import { matrixTemplateError } from './matrix.js';
+import {
+	envTemplateError,
+	envTemplateHasVariables,
+	renderEnvTemplate,
+} from './template.js';
 
 export type PackageInstallMode = 'local' | 'global';
 
@@ -33,6 +38,28 @@ export type MatrixSpec = {
 	values: string[];
 };
 
+export type RegexSpec =
+	| string
+	| {
+			pattern: string;
+			flags?: string;
+	  };
+
+export type ExpectExpr =
+	| { all: ExpectExpr[] }
+	| { anyOf: ExpectExpr[] }
+	| { not: ExpectExpr }
+	| { contains: string }
+	| { notContains: string }
+	| { matches: RegexSpec }
+	| { notMatches: RegexSpec };
+
+export type StepSpec = {
+	kind: 'script' | 'command';
+	value: string;
+	expect: ExpectExpr | null;
+};
+
 export type Task = {
 	name: string;
 	dir: string | null;
@@ -40,8 +67,9 @@ export type Task = {
 	packageManagers: PackageManagerSpec[];
 	peers: PeerSpec[];
 	matrix: MatrixSpec[];
-	scripts: string[];
-	run: string[];
+	expect: ExpectExpr | null;
+	scripts: StepSpec[];
+	run: StepSpec[];
 	artifacts: string[];
 	nodeVersions: string[];
 	timeoutMs: number;
@@ -98,9 +126,27 @@ const artifactPathSchema = relativePathSchema.refine(
 	(value) => value !== '.',
 	{ message: 'must not be "."' },
 );
-const stepListSchema = z.union([
+const scriptStepSchema = z.union([
 	z.string().min(1),
-	z.array(z.string().min(1)).min(1),
+	z.strictObject({
+		script: z.string().min(1),
+		expect: z.unknown().optional(),
+	}),
+]);
+const scriptStepListSchema = z.union([
+	scriptStepSchema,
+	z.array(scriptStepSchema).min(1),
+]);
+const commandStepSchema = z.union([
+	z.string().min(1),
+	z.strictObject({
+		command: z.string().min(1),
+		expect: z.unknown().optional(),
+	}),
+]);
+const commandStepListSchema = z.union([
+	commandStepSchema,
+	z.array(commandStepSchema).min(1),
 ]);
 
 const packageSchema = z.union([
@@ -189,8 +235,9 @@ const taskSchema = z
 		pm: packageManagerListSchema.optional(),
 		peers: peersSchema.optional(),
 		matrix: matrixSchema.optional(),
-		scripts: stepListSchema.optional(),
-		run: stepListSchema.optional(),
+		expect: z.unknown().optional(),
+		scripts: scriptStepListSchema.optional(),
+		run: commandStepListSchema.optional(),
 		artifacts: z.array(artifactPathSchema).optional(),
 		node: nodeListSchema.optional(),
 		timeoutMs: z.number().int().positive().optional(),
@@ -219,8 +266,248 @@ const normalizeNodeVersions = (
 		return /^(lts|latest)$/i.test(text) ? text.toLowerCase() : text;
 	});
 
-const normalizeList = (value: string | string[] | undefined): string[] =>
-	value === undefined ? [] : Array.isArray(value) ? value : [value];
+const STATIC_SMOKE_ENV_NAMES = [
+	'SMOKE_SRC',
+	'SMOKE_WORK',
+	'SMOKE_OUT',
+	'SMOKE_NODE_VERSION',
+	'SMOKE_PM',
+	'SMOKE_PM_VERSION',
+	'SMOKE_PM_BIN',
+	'SMOKE_PEERS',
+];
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const expectError = (
+	taskName: string,
+	path: string,
+	message: string,
+): ConfigError => new ConfigError(`task "${taskName}": ${path}: ${message}`);
+
+const requireEnvTemplate = (
+	template: string,
+	path: string,
+	taskName: string,
+	envNames: ReadonlySet<string>,
+): void => {
+	const error = envTemplateError(template, envNames);
+	if (error !== null) {
+		throw expectError(taskName, path, error);
+	}
+};
+
+const allowedRegexFlags = new Set(['i', 'm', 's', 'u', 'v']);
+
+const normalizeRegexSpec = (
+	value: unknown,
+	path: string,
+	taskName: string,
+	envNames: ReadonlySet<string>,
+): RegexSpec => {
+	let pattern: string;
+	let flags: string | undefined;
+	let stringForm = false;
+	if (typeof value === 'string') {
+		pattern = value;
+		stringForm = true;
+	} else if (isPlainRecord(value)) {
+		for (const key of Object.keys(value)) {
+			if (key !== 'pattern' && key !== 'flags') {
+				throw expectError(taskName, path, `unknown regex option "${key}"`);
+			}
+		}
+		if (typeof value.pattern !== 'string') {
+			throw expectError(taskName, `${path}.pattern`, 'must be a string');
+		}
+		if (value.flags !== undefined && typeof value.flags !== 'string') {
+			throw expectError(taskName, `${path}.flags`, 'must be a string');
+		}
+		pattern = value.pattern;
+		flags = value.flags;
+	} else {
+		throw expectError(
+			taskName,
+			path,
+			'must be a regex string or { pattern, flags? }',
+		);
+	}
+	if (flags !== undefined) {
+		const seen = new Set<string>();
+		for (const flag of flags) {
+			if (!allowedRegexFlags.has(flag)) {
+				throw expectError(
+					taskName,
+					`${path}.flags`,
+					`unsupported regex flag "${flag}" (allowed: i, m, s, u, v)`,
+				);
+			}
+			if (seen.has(flag)) {
+				throw expectError(
+					taskName,
+					`${path}.flags`,
+					`duplicate regex flag "${flag}"`,
+				);
+			}
+			seen.add(flag);
+		}
+		try {
+			new RegExp('', flags);
+		} catch (error) {
+			throw expectError(
+				taskName,
+				`${path}.flags`,
+				`invalid regex flags: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+	}
+	const patternPath = stringForm ? path : `${path}.pattern`;
+	requireEnvTemplate(pattern, patternPath, taskName, envNames);
+	if (!envTemplateHasVariables(pattern)) {
+		const staticPattern = renderEnvTemplate(pattern, {});
+		try {
+			new RegExp(staticPattern, flags ?? '');
+		} catch (error) {
+			throw expectError(
+				taskName,
+				patternPath,
+				`invalid regex: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+	}
+	return stringForm
+		? pattern
+		: { pattern, ...(flags === undefined ? {} : { flags }) };
+};
+
+const normalizeExpect = (
+	value: unknown,
+	path: string,
+	taskName: string,
+	envNames: ReadonlySet<string>,
+): ExpectExpr => {
+	if (!isPlainRecord(value)) {
+		throw expectError(taskName, path, 'must be an object with exactly one key');
+	}
+	const keys = Object.keys(value);
+	if (keys.length !== 1) {
+		throw expectError(
+			taskName,
+			path,
+			keys.length === 0
+				? 'must not be empty; expected one expectation key'
+				: `must contain exactly one key (got: ${keys.join(', ')})`,
+		);
+	}
+	const key = keys[0] as string;
+	const node = value[key];
+	switch (key) {
+		case 'all':
+		case 'anyOf': {
+			if (!Array.isArray(node) || node.length === 0) {
+				throw expectError(
+					taskName,
+					`${path}.${key}`,
+					'must be a non-empty list of expectations',
+				);
+			}
+			const children = node.map((child, index) =>
+				normalizeExpect(child, `${path}.${key}[${index}]`, taskName, envNames),
+			);
+			return key === 'all' ? { all: children } : { anyOf: children };
+		}
+		case 'not':
+			return {
+				not: normalizeExpect(node, `${path}.not`, taskName, envNames),
+			};
+		case 'contains':
+		case 'notContains': {
+			if (typeof node !== 'string') {
+				throw expectError(taskName, `${path}.${key}`, 'must be a string');
+			}
+			requireEnvTemplate(node, `${path}.${key}`, taskName, envNames);
+			return key === 'contains' ? { contains: node } : { notContains: node };
+		}
+		case 'matches':
+		case 'notMatches': {
+			const spec = normalizeRegexSpec(
+				node,
+				`${path}.${key}`,
+				taskName,
+				envNames,
+			);
+			return key === 'matches' ? { matches: spec } : { notMatches: spec };
+		}
+		default:
+			throw expectError(
+				taskName,
+				path,
+				`unknown expectation key "${key}" (allowed: all, anyOf, not, contains, notContains, matches, notMatches)`,
+			);
+	}
+};
+
+type RawScriptStep = string | { script: string; expect?: unknown };
+type RawCommandStep = string | { command: string; expect?: unknown };
+
+const normalizeScripts = (
+	value: RawScriptStep | RawScriptStep[] | undefined,
+	taskName: string,
+	matrixNames: ReadonlySet<string>,
+	envNames: ReadonlySet<string>,
+): StepSpec[] => {
+	const entries =
+		value === undefined ? [] : Array.isArray(value) ? value : [value];
+	return entries.map((entry, index): StepSpec => {
+		const path = `scripts[${index}]`;
+		if (typeof entry === 'string') {
+			const matrixError = matrixTemplateError(entry, matrixNames);
+			if (matrixError !== null) {
+				throw expectError(taskName, path, matrixError);
+			}
+			return { kind: 'script', value: entry, expect: null };
+		}
+		const matrixError = matrixTemplateError(entry.script, matrixNames);
+		if (matrixError !== null) {
+			throw expectError(taskName, path, matrixError);
+		}
+		const expect =
+			entry.expect === undefined
+				? null
+				: normalizeExpect(entry.expect, `${path}.expect`, taskName, envNames);
+		return { kind: 'script', value: entry.script, expect };
+	});
+};
+
+const normalizeCommands = (
+	value: RawCommandStep | RawCommandStep[] | undefined,
+	taskName: string,
+	matrixNames: ReadonlySet<string>,
+	envNames: ReadonlySet<string>,
+): StepSpec[] => {
+	const entries =
+		value === undefined ? [] : Array.isArray(value) ? value : [value];
+	return entries.map((entry, index): StepSpec => {
+		const path = `run[${index}]`;
+		if (typeof entry === 'string') {
+			const matrixError = matrixTemplateError(entry, matrixNames);
+			if (matrixError !== null) {
+				throw expectError(taskName, path, matrixError);
+			}
+			return { kind: 'command', value: entry, expect: null };
+		}
+		const matrixError = matrixTemplateError(entry.command, matrixNames);
+		if (matrixError !== null) {
+			throw expectError(taskName, path, matrixError);
+		}
+		const expect =
+			entry.expect === undefined
+				? null
+				: normalizeExpect(entry.expect, `${path}.expect`, taskName, envNames);
+		return { kind: 'command', value: entry.command, expect };
+	});
+};
 
 const normalizePackages = (
 	entries: Array<string | { file: string; install?: PackageInstallMode }>,
@@ -354,15 +641,27 @@ export function loadConfig(source: string): SmokeConfig {
 
 		const taskMatrix =
 			task.matrix === undefined ? matrix : normalizeMatrix(task.matrix);
-		const scripts = normalizeList(task.scripts);
-		const run = normalizeList(task.run);
 		const matrixNames = new Set(taskMatrix.map((spec) => spec.name));
-		for (const template of [...scripts, ...run]) {
-			const error = matrixTemplateError(template, matrixNames);
-			if (error !== null) {
-				throw new ConfigError(`task "${task.name}": ${error}`);
-			}
-		}
+		const envNames = new Set([
+			...STATIC_SMOKE_ENV_NAMES,
+			...taskMatrix.map((spec) => `SMOKE_MATRIX_${spec.name}`),
+		]);
+		const scripts = normalizeScripts(
+			task.scripts as RawScriptStep | RawScriptStep[] | undefined,
+			task.name,
+			matrixNames,
+			envNames,
+		);
+		const run = normalizeCommands(
+			task.run as RawCommandStep | RawCommandStep[] | undefined,
+			task.name,
+			matrixNames,
+			envNames,
+		);
+		const expect =
+			task.expect === undefined
+				? null
+				: normalizeExpect(task.expect, 'expect', task.name, envNames);
 
 		return {
 			name: task.name,
@@ -376,6 +675,7 @@ export function loadConfig(source: string): SmokeConfig {
 						),
 			peers: task.peers === undefined ? peers : normalizePeers(task.peers),
 			matrix: taskMatrix,
+			expect,
 			scripts,
 			run,
 			artifacts: task.artifacts ?? [],

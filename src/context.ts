@@ -1,4 +1,5 @@
 import type { ResolvedPackage } from './artifacts.js';
+import type { Transcript } from './assertions.js';
 import type { CommandRunner } from './command.js';
 import type { Task } from './config.js';
 import type { WorkspaceFs } from './fs.js';
@@ -38,8 +39,7 @@ export type RunContext = {
 	deps: RunnerDeps;
 	task: Task;
 	matrix: MatrixValue[];
-	scripts: string[];
-	run: string[];
+	transcript: Transcript;
 	nodeVersion: string;
 	packageManager: ResolvedPackageManager;
 	peers: ResolvedPeer[];

@@ -68,8 +68,11 @@ tasks: # non-empty; declaration order is run order
     dir: smoke/fullstack # optional example project, path relative to /src
     packages: # optional per-task stubs; override global entries by package name
       - artifacts/anylang-5.0.4-beta.tgz
-    scripts: [build, test] # optional: `npm run <name>` steps, in order
-    run: # optional: shell lines (`bash -c`), in order
+    expect: # optional task-level output assertion (evaluated after all steps)
+      all:
+        - contains: 'v${{ env.SMOKE_NODE_VERSION }}'
+    scripts: [build, test] # optional: `npm run <name>` steps; `{ script, expect? }` objects allowed
+    run: # optional: shell lines (`bash -c`), in order; `{ command, expect? }` objects allowed
       - node-check --strict
     artifacts: [test-results, playwright-report] # optional: paths relative to the run root
     node: 24 # optional per-task Node matrix override
@@ -96,6 +99,13 @@ tasks: # non-empty; declaration order is run order
   values in one list are rejected; per-task `matrix` replaces the global map and `{}` clears
   it; `${{ matrix.<name> }}` placeholders in `scripts`/`run` must reference an effective
   matrix name and are validated at load.
+- `expect` (task-level and per-step on `{ script, expect? }` / `{ command, expect? }` objects)
+  is a one-key expression tree: `all`/`anyOf` (non-empty lists), `not`, `contains`,
+  `notContains`, `matches`/`notMatches` (regex string or strict `{ pattern, flags? }`). Allowed
+  flags are `i`, `m`, `s`, `u`, `v` (duplicates and `g`/`y`/`d` are rejected); flags and
+  static regex patterns compile at load, patterns with templates compile after per-run env
+  expansion. Matcher strings support `${{ env.<NAME> }}` templates (see below); unknown env
+  variables are config errors.
 - Paths (`dir`, `artifacts`, `packages[].file`) are relative POSIX paths without `..` and
   without leading `/`; `artifacts` entries cannot be `.`.
 - `timeoutMs` is a positive integer; `install` is `'local' | 'global'`.
@@ -203,6 +213,60 @@ tasks:
   `SMOKE_MATRIX_<name>` exports each value to the run and `RunOutcome.matrix` records the
   combination.
 
+### Output assertions (`expect`)
+
+`expect` is available at task level (combined output of declared `scripts` then `run` steps)
+and per step via step objects; plain string steps remain valid:
+
+```yaml
+tasks:
+  - name: tools
+    expect:
+      all:
+        - contains: 'v${{ env.SMOKE_NODE_VERSION }}'
+        - anyOf:
+            - contains: '${{ env.SMOKE_PM_VERSION }}'
+            - matches:
+                pattern: '^node v'
+                flags: i
+    run:
+      - command: node --version
+        expect:
+          matches:
+            pattern: '^v${{ env.SMOKE_NODE_VERSION }}$'
+            flags: m
+      - '"$SMOKE_PM_BIN" --version'
+```
+
+- Expression grammar: one node = strict object with **exactly one key**; groups nest
+  arbitrarily: `all: [<expr>, ...]`, `anyOf: [<expr>, ...]`, `not: <expr>`; leaves:
+  `contains`, `notContains` (literal substrings) and `matches`, `notMatches` (regex string or
+  `{ pattern, flags? }`).
+- Matcher strings reuse the shared [mustache](https://github.com/janl/mustache.js) template
+  engine with custom delimiters `${{` / `}}`, raw output and `$${{` escaping. Only
+  `${{ env.<NAME> }}` tags are allowed; known names are the per-run vars (`SMOKE_SRC`,
+  `SMOKE_WORK`, `SMOKE_OUT`, `SMOKE_NODE_VERSION`, `SMOKE_PM`, `SMOKE_PM_VERSION`,
+  `SMOKE_PM_BIN`, `SMOKE_PEERS` and `SMOKE_MATRIX_<name>` for the task's matrix). A literal
+  `${{` is written `$${{`.
+- Matching text is the command output (`stdout` + `stderr`) captured in arrival order,
+  normalized by stripping ANSI escape sequences and converting `\r\n` to `\n`. Step `expect`
+  sees only that step's normalized output; task `expect` sees the normalized concatenation of
+  all declared steps (`scripts` then `run`); install output is not part of task `expect`.
+- Evaluation order: a step must exit `0` first — non-zero/timeout/cancel fails the run without
+  evaluating its `expect`. After each successful step its `expect` is evaluated immediately;
+  failure fails the run and skips remaining steps. Only after every step succeeds is task
+  `expect` evaluated. Assertion failures are ordinary run failures.
+- Failure messages identify the failing matcher path and constraint, e.g.
+  `Assertion failed at expect.all[0].contains: output does not contain "v22.20.0"`; paths are
+  rooted at `expect`, `scripts[i].expect` or `run[i].expect`.
+- **Transcript preservation:** on any failed run the complete normalized transcript of every
+  command executed in the run (global install, dependency install, declared scripts/run) is
+  written without truncation to `<runDir>/smokehouse.log` and
+  `<outDir>/<slug>@node<version>-<pm label>[-<peer slug>][-<matrix slug>]/smokehouse.log`
+  before cleanup, independent of `--keep`; a `transcript: saved to <path>` line is logged.
+  Successful runs and `SKIP` outcomes do not write the file; write errors warn and never mask
+  the run error.
+
 ### Node version resolution
 
 Node specs are resolved to concrete versions before any run, using the official Node.js
@@ -263,17 +327,25 @@ Duplicate names inside one list are an error.
    5. **Install** — if the workspace has a `package.json`, run
       `npm install --no-audit --no-fund` (with the task's Node). Plain `install` is used so
       stub overrides apply even if the example ships a lockfile in the copy.
-   6. **Scripts** — for each `scripts` entry, `npm run <name>` in the workspace root.
-   7. **Commands** — for each `run` entry, `bash -c <line>` in the workspace root.
-      Ordering is deterministic: **all `scripts` first, then all `run` lines**. Execution stops
-      at the first non-zero exit of any step.
-   8. **Collect artifacts** — for each `artifacts` entry that exists, copy it to
-      `<outDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]/<entry>` (structure preserved). Missing
-      paths are skipped with a log line; copy errors are warnings and never change the run
-      result.
-      Collection happens on success **and** failure, **before** cleanup.
-   9. **Teardown & cleanup** — kill the run's process group, then delete the workspace unless
-      `--keep`.
+   6. **Scripts** — for each `scripts` entry, `npm run <name>` in the workspace root. A
+      successful step's `expect` is evaluated immediately against that step's normalized
+      output; failure fails the run and skips remaining steps.
+   7. **Commands** — for each `run` entry, `bash -c <line>` in the workspace root, with the
+      same inline step `expect` evaluation. Ordering is deterministic: **all `scripts` first,
+      then all `run` lines**. Execution stops at the first failing step.
+   8. **Task expectation** — after every declared step succeeded, evaluate task `expect` (if
+      any) against the combined normalized output of the declared steps.
+   9. **Preserve failure log** — on failure, write the complete normalized transcript to
+      `<runDir>/smokehouse.log` and
+      `<outDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]/smokehouse.log`
+      before cleanup, regardless of `--keep`, and log the saved path.
+   10. **Collect artifacts** — for each `artifacts` entry that exists, copy it to
+       `<outDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]/<entry>` (structure preserved). Missing
+       paths are skipped with a log line; copy errors are warnings and never change the run
+       result.
+       Collection happens on success **and** failure, **before** cleanup.
+   11. **Teardown & cleanup** — kill the run's process group, then delete the workspace unless
+       `--keep`.
 
 7. Print the summary in matrix order; exit `0` only if every run passed.
 
@@ -293,6 +365,7 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
     `SMOKE_PM_BIN` (manager binary path or `npm`), `SMOKE_PEERS` (space-separated
     `name@version` list), `SMOKE_MATRIX_<name>` (one var per declared custom matrix
     dimension);
+  - assertion templates (`${{ env.<NAME> }}`) resolve only from these per-run names;
   - Yarn runs force `YARN_NODE_LINKER=node-modules`, global cache, non-immutable installs and
     (with `ignoreScripts`) `YARN_ENABLE_SCRIPTS=false`; pnpm runs set `XDG_DATA_HOME` under the
     cache volume.
@@ -330,7 +403,9 @@ a summary (`N passed, M failed (of T)`).
 | `nodeversions.ts` | Fetch Node release index/schedule; resolve `lts`/`latest`/numeric specs to concrete versions with dedupe                   |
 | `packagemanagers.ts` | Fetch pnpm/Yarn registry metadata; resolve PM versions per Node against `engines.node`; binary paths                      |
 | `peers.ts`     | Fetch peer package versions; resolve ranges into peer combinations; labels/slugs                                             |
-| `matrix.ts`    | Resolve custom matrix combinations; validate/render `${{ matrix.<name> }}` templates via mustache; matrix labels/slugs/env |
+| `template.ts`  | Shared mustache template engine: token validation, `${{ env.* }}`/`${{ matrix.* }}` rendering, `$${{` escaping              |
+| `matrix.ts`    | Resolve custom matrix combinations; matrix template wrappers; matrix labels/slugs/env                                         |
+| `assertions.ts`| Evaluate `expect` expression trees; normalize output (ANSI/CRLF); full transcript accumulation                                |
 | `artifacts.ts` | Read stub identity from tarballs; resolve/merge stub sets                                                                    |
 | `nodevm.ts`    | fnm wrapper: `ensure(version)` (deduped installs), `exec(version, cmd, args, opts)`                                          |
 | `command.ts`   | `SpawnCommandRunner`: process-group spawn, timeout kill, output streaming                                                    |

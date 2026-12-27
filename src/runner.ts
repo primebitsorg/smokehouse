@@ -5,8 +5,19 @@ import {
 	resolvePackages,
 	type ResolvedPackage,
 } from './artifacts.js';
+import {
+	createTranscript,
+	evaluateExpect,
+	formatAssertionFailure,
+	normalizeOutput,
+} from './assertions.js';
 import { CANCELLED_EXIT_CODE } from './command.js';
-import type { PackageManagerSpec, SmokeConfig, Task } from './config.js';
+import type {
+	PackageManagerSpec,
+	SmokeConfig,
+	StepSpec,
+	Task,
+} from './config.js';
 import type { RunContext, RunnerDeps } from './context.js';
 import {
 	formatMatrixTag,
@@ -44,8 +55,8 @@ import {
 	injectStubManifest,
 	installDependencies,
 	installGlobalPackages,
-	runCommands,
-	runScripts,
+	runStep,
+	saveFailureLog,
 	slugify,
 } from './workspace.js';
 
@@ -216,8 +227,8 @@ export async function runSmoke(
 				kind: 'run';
 				task: Task;
 				matrix: MatrixValue[];
-				scripts: string[];
-				run: string[];
+				scripts: StepSpec[];
+				run: StepSpec[];
 				node: ResolvedNodeVersion;
 				packageManager: ResolvedPackageManager;
 				peers: ResolvedPeer[];
@@ -249,10 +260,14 @@ export async function runSmoke(
 		const matrixCombinations = taskMatrixCombinations.get(task) ?? [[]];
 		const peerCombinations = taskPeerCombinations.get(task) ?? [[]];
 		for (const matrix of matrixCombinations) {
-			const scripts = task.scripts.map((script) =>
-				renderMatrixTemplate(script, matrix),
-			);
-			const run = task.run.map((line) => renderMatrixTemplate(line, matrix));
+			const scripts = task.scripts.map((step) => ({
+				...step,
+				value: renderMatrixTemplate(step.value, matrix),
+			}));
+			const run = task.run.map((step) => ({
+				...step,
+				value: renderMatrixTemplate(step.value, matrix),
+			}));
 			for (const node of taskNodeVersions.get(task) ?? []) {
 				const release = releaseByVersion.get(node.version);
 				if (release === undefined) {
@@ -517,8 +532,8 @@ export async function runSmoke(
 async function executeRun(
 	task: Task,
 	matrix: MatrixValue[],
-	scripts: string[],
-	run: string[],
+	scripts: StepSpec[],
+	run: StepSpec[],
 	node: ResolvedNodeVersion,
 	packageManager: ResolvedPackageManager,
 	peers: ResolvedPeer[],
@@ -537,8 +552,7 @@ async function executeRun(
 		deps,
 		task,
 		matrix,
-		scripts,
-		run,
+		transcript: createTranscript(),
 		nodeVersion,
 		packageManager,
 		peers,
@@ -560,10 +574,54 @@ async function executeRun(
 		await injectStubManifest(ctx, packages);
 		await installGlobalPackages(ctx, packages);
 		await installDependencies(ctx);
-		await runScripts(ctx);
-		await runCommands(ctx);
+		const taskOutputs: string[] = [];
+		for (const [index, step] of scripts.entries()) {
+			const output = await runStep(ctx, step);
+			taskOutputs.push(output);
+			if (step.expect !== null) {
+				const assertion = evaluateExpect(
+					step.expect,
+					normalizeOutput(output),
+					ctx.env,
+					`scripts[${index}].expect`,
+				);
+				if (assertion !== null) {
+					throw new Error(formatAssertionFailure(assertion));
+				}
+			}
+		}
+		for (const [index, step] of run.entries()) {
+			const output = await runStep(ctx, step);
+			taskOutputs.push(output);
+			if (step.expect !== null) {
+				const assertion = evaluateExpect(
+					step.expect,
+					normalizeOutput(output),
+					ctx.env,
+					`run[${index}].expect`,
+				);
+				if (assertion !== null) {
+					throw new Error(formatAssertionFailure(assertion));
+				}
+			}
+		}
+		if (task.expect !== null) {
+			const assertion = evaluateExpect(
+				task.expect,
+				normalizeOutput(taskOutputs.join('')),
+				ctx.env,
+				'expect',
+			);
+			if (assertion !== null) {
+				throw new Error(formatAssertionFailure(assertion));
+			}
+		}
 	} catch (caught) {
 		failure = caught;
+	}
+
+	if (failure !== null) {
+		await saveFailureLog(ctx);
 	}
 
 	await collectArtifacts(ctx);

@@ -99,6 +99,11 @@ kind in a realistic setup.
   `${{ matrix.bundler }}` interpolates values into `run:` and `scripts:` (rendered with
   [mustache](https://github.com/janl/mustache.js)) and `SMOKE_MATRIX_bundler` exposes them as
   environment variables.
+- **Output assertions.** Task and per-step `expect:` expressions (`all`, `anyOf`, `not`,
+  `contains`, `notContains`, `matches`, `notMatches` with regex flags) assert against captured
+  stdout/stderr without shell `grep` plumbing. Matcher strings support
+  `${{ env.SMOKE_NODE_VERSION }}`-style templates; failed runs preserve the complete normalized
+  output in `/out/<run>/smokehouse.log`.
 - **Three task kinds with explicit contracts** — `command` (any shell line), `project` (a
   fixture with its own `package.json`), `page` (a fixture whose HTML page is built, served and
   opened in headless Chromium).
@@ -288,6 +293,9 @@ Field reference:
 | `pm`                | top level / task | `[npm]`      | Package manager targets (npm/pnpm/Yarn 4): shorthands or `{ name, version?, label?, args?, ignoreScripts?, onIncompatible? }`. Resolved per Node against `engines.node`; overlaps/`skip` handled per target. Task value replaces the global list. |
 | `peers`             | top level / task | `{}`         | Peer dependency matrix: `packageName -> semverRange | semverRange[]`. Ranges resolve to exact versions; combinations are the Cartesian product (peers innermost in the matrix), pinned in the workspace manifest and exported via `SMOKE_PEERS`. Task value replaces the global map (`{}` clears). |
 | `matrix`            | top level / task | `{}`         | Custom matrix dimensions: `name -> scalar | scalar[]` (scalars normalized to strings, duplicates rejected). Expands as the outermost run dimension; `${{ matrix.<name> }}` (rendered with [mustache](https://github.com/janl/mustache.js)) is expanded in `run` and `scripts`, values are exported as `SMOKE_MATRIX_<name>`. Task value replaces the global map (`{}` clears). |
+| `expect`            | task / step      | none         | Output assertion expression: one-key nodes `all`, `anyOf`, `not`, `contains`, `notContains`, `matches`/`notMatches` (string or `{ pattern, flags? }`, flags `i m s u v`). Task `expect` matches combined `scripts` + `run` output; step `expect` matches that step. Strings support `${{ env.SMOKE_NODE_VERSION }}` templates (`$${{` escapes literal `${{`); failed runs save full output to `smokehouse.log`. |
+| `scripts[]`         | task             | `[]`         | npm scripts (`npm run <name>`), strings or `{ script, expect? }` objects in order. |
+| `run[]`             | task             | `[]`         | Shell lines (`bash -c`), strings or `{ command, expect? }` objects in order. |
 | `node`              | top level / task | `22`         | Version specs: numeric, `latest`, or `lts` (all active LTS lines). Resolved to concrete versions; overlaps are deduped. Task value replaces the global list. |
 | `timeoutMs`         | top level / task | `120000`     | Per-run timeout cap passed to commands and to the page wait.                                                                                                 |
 | `packages[]`        | top level        | `[]`         | Tarballs to install; string shorthand = `{ file, install: 'local' }`.                                                                                        |
@@ -408,7 +416,8 @@ costs a download only once.
 `examples/` contains the demo manifest `smoke.yml` running against the published `anylang`
 package, `nanoid` (browser/react/peer examples) and a `peers:` matrix task, plus `self.yml`
 (tool/version self-tests via `make self-test`) and `matrix.yml` (complex Node × package-manager
-matrix plus a custom-matrix task via `make matrix`). `make deps` downloads the tarballs into `examples/artifacts/`
+matrix plus a custom-matrix task via `make matrix`), and `expect.yml` (output assertions
+demo via `make expect`). `make deps` downloads the tarballs into `examples/artifacts/`
 (gitignored), `make test` runs the unit tests, and `make e2e` builds the image and runs the
 compose stack over `smoke.yml`. (`anylang` is a temporary stand-in for `transly`, whose 2.0.0
 ESM entry is broken; see the header of `examples/smoke.yml`.)

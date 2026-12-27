@@ -1,0 +1,30 @@
+# Output assertions demo: task and per-step `expect` with `${{ env.* }}` templates.
+# Cheap runs (no external dependency installs). Run with `make expect`.
+node: 22
+
+tasks:
+  - name: output
+    expect:
+      all:
+        - contains: hello
+        - anyOf:
+            - contains: universe
+            - matches:
+                pattern: 'hello.*world'
+                flags: s
+        - not:
+            contains: forbidden
+    run:
+      - command: echo hello
+        expect:
+          matches:
+            pattern: '^hello$'
+            flags: m
+      - command: printf 'world\r\n'
+        expect:
+          notContains: absent
+      - command: "printf '\\033[31mred\\033[0m\\r\\n'"
+        expect:
+          matches:
+            pattern: '^red$'
+            flags: m

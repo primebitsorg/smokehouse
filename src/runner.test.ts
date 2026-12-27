@@ -1833,6 +1833,278 @@ tasks:
 	});
 });
 
+describe('runSmoke — output assertions', () => {
+	it('evaluates step expect against captured stdout and stderr in arrival order', async () => {
+		const { deps } = createHarness(
+			{},
+			{
+				output: (call) =>
+					call.command === 'bash'
+						? [
+								{ stream: 'stdout', text: 'v' },
+								{ stream: 'stdout', text: '22.20.0\n' },
+								{ stream: 'stderr', text: 'warn: ok\n' },
+							]
+						: [],
+			},
+		);
+		const config = loadConfig(`node: 22
+tasks:
+  - name: asserted
+    expect:
+      all:
+        - contains: 'v\${{ env.SMOKE_NODE_VERSION }}'
+        - contains: 'warn: ok'
+    run:
+      - command: echo version
+        expect:
+          matches:
+            pattern: '^v\${{ env.SMOKE_NODE_VERSION }}$'
+            flags: m
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.ok).toBe(true);
+		expect(outcomes[0]?.error).toBeNull();
+	});
+
+	it('fails at the first failing step expectation and skips later steps', async () => {
+		const { deps, nodevm, memfs, lines } = createHarness(
+			{},
+			{
+				output: (call) =>
+					call.command === 'bash'
+						? [
+								{
+									stream: 'stdout',
+									text: `output of ${call.args[1] ?? ''}\n`,
+								},
+							]
+						: [],
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: failing-step
+    run:
+      - command: echo first
+        expect:
+          contains: missing
+      - command: echo second
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.ok).toBe(false);
+		expect(outcomes[0]?.error).toBe(
+			'Assertion failed at run[0].expect.contains: output does not contain "missing"',
+		);
+		expect(nodevm.execs.map((exec) => exec.args.join(' '))).toEqual([
+			'-c echo first',
+		]);
+		const logPath =
+			'/out/failing-step@node22.20.0-npm/smokehouse.log';
+		expect(memfs.readText(logPath)).toBe('output of echo first\n');
+		expect(memfs.readText('/runs/failing-step@node22.20.0-npm/smokehouse.log')).toBe(
+			'output of echo first\n',
+		);
+		expect(lines).toContain(`transcript: saved to ${logPath}`);
+	});
+
+	it('does not evaluate expect when a step exits non-zero and saves the failure log', async () => {
+		const { deps, memfs } = createHarness(
+			{},
+			{
+				output: (call) =>
+					call.command === 'bash'
+						? [{ stream: 'stderr', text: 'boom\n' }]
+						: [],
+				respond: (call) =>
+					call.command === 'bash'
+						? { exitCode: 1, stdout: '', stderr: 'boom\n' }
+						: { exitCode: 0, stdout: '', stderr: '' },
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: exit-fail
+    run:
+      - command: echo boom
+        expect:
+          contains: never
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.error).toBe(
+			'Command failed (exit code 1): echo boom',
+		);
+		expect(
+			memfs.readText('/out/exit-fail@node22.20.0-npm/smokehouse.log'),
+		).toBe('boom\n');
+	});
+
+	it('evaluates task expect against combined scripts and run output', async () => {
+		const { deps } = createHarness(
+			{
+				'/src/smoke/app/package.json': JSON.stringify({
+					name: 'app',
+					scripts: { check: 'echo check' },
+				}),
+			},
+			{
+				output: (call) => {
+					if (call.command === 'npm' && call.args[0] === 'install') {
+						return [{ stream: 'stdout', text: 'installed\n' }];
+					}
+					if (call.command === 'npm' && call.args[0] === 'run') {
+						return [{ stream: 'stdout', text: 'from-script\n' }];
+					}
+					if (call.command === 'bash') {
+						return [{ stream: 'stderr', text: 'from-command\n' }];
+					}
+					return [];
+				},
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: combined
+    dir: smoke/app
+    expect:
+      all:
+        - contains: 'from-script'
+        - contains: 'from-command'
+        - notContains: 'installed'
+    scripts: [check]
+    run:
+      - command: echo run
+        expect:
+          contains: from-command
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.ok).toBe(true);
+	});
+
+	it('fails task expect with combined diagnostics and saves the matrix log/artifacts', async () => {
+		const { deps, memfs } = createHarness(
+			{ '/src/smoke/app/report.txt': 'ok' },
+			{
+				output: (call) =>
+					call.command === 'bash'
+						? [{ stream: 'stdout', text: 'alpha\n' }]
+						: [],
+			},
+		);
+		const config = loadConfig(`matrix:
+  flavor: [alpha]
+tasks:
+  - name: combined
+    dir: smoke/app
+    expect:
+      anyOf:
+        - contains: nope
+        - matches: missing
+    run:
+      - command: echo alpha
+    artifacts: [report.txt]
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.ok).toBe(false);
+		expect(outcomes[0]?.error).toBe(
+			'Assertion failed at expect.anyOf: no alternative matched (anyOf[0]: output does not contain "nope"; anyOf[1]: output does not match /missing/)',
+		);
+		expect(
+			memfs.readText(
+				'/out/combined@node22.20.0-npm-flavor-alpha/smokehouse.log',
+			),
+		).toBe('alpha\n');
+		expect(
+			memfs.readText(
+				'/out/combined@node22.20.0-npm-flavor-alpha/report.txt',
+			),
+		).toBe('ok');
+	});
+
+	it('does not write smokehouse.log on successful runs', async () => {
+		const { deps, memfs } = createHarness(
+			{},
+			{
+				output: () => [{ stream: 'stdout', text: 'ok\n' }],
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: ok
+    run:
+      - command: echo ok
+        expect:
+          contains: ok
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.ok).toBe(true);
+		expect(memfs.exists('/out/ok@node22.20.0-npm/smokehouse.log')).toBe(
+			false,
+		);
+	});
+
+	it('preserves complete failed-run output in smokehouse.log', async () => {
+		const big = `${'a'.repeat(1_100_000)}END\n`;
+		const { deps, memfs } = createHarness(
+			{},
+			{
+				output: (call) =>
+					call.command === 'bash'
+						? [{ stream: 'stdout', text: big }]
+						: [],
+				respond: (call) =>
+					call.command === 'bash'
+						? { exitCode: 1, stdout: '', stderr: '' }
+						: { exitCode: 0, stdout: '', stderr: '' },
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: huge
+    run: echo huge
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.ok).toBe(false);
+		const log = memfs.readText('/out/huge@node22.20.0-npm/smokehouse.log');
+		expect(log).toBe(big);
+	});
+
+	it('fails the run when an expanded regex is invalid', async () => {
+		const { deps, memfs } = createHarness(
+			{},
+			{
+				output: () => [{ stream: 'stdout', text: 'x\n' }],
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: bad
+    run:
+      - command: echo x
+        expect:
+          matches: '[\${{ env.SMOKE_NODE_VERSION }}'
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.ok).toBe(false);
+		expect(outcomes[0]?.error).toContain(
+			'Assertion failed at run[0].expect.matches: invalid regex',
+		);
+		expect(memfs.exists('/out/bad@node22.20.0-npm/smokehouse.log')).toBe(
+			true,
+		);
+	});
+});
+
 describe('formatSummary', () => {
 	it('lists failures and counts passes', () => {
 		const summary = formatSummary([

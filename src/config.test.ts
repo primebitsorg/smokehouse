@@ -32,8 +32,9 @@ describe('loadConfig', () => {
 				packageManagers: [DEFAULT_PACKAGE_MANAGER],
 				peers: [],
 				matrix: [],
+				expect: null,
 				scripts: [],
-				run: ['echo hi'],
+				run: [{ kind: 'command', value: 'echo hi', expect: null }],
 				artifacts: [],
 				nodeVersions: ['22'],
 				timeoutMs: 120_000,
@@ -48,8 +49,12 @@ describe('loadConfig', () => {
     run: echo one
 `);
 
-		expect(config.tasks[0]?.scripts).toEqual(['build']);
-		expect(config.tasks[0]?.run).toEqual(['echo one']);
+		expect(config.tasks[0]?.scripts).toEqual([
+			{ kind: 'script', value: 'build', expect: null },
+		]);
+		expect(config.tasks[0]?.run).toEqual([
+			{ kind: 'command', value: 'echo one', expect: null },
+		]);
 	});
 
 	it('rejects empty script/run lists and non-string steps', () => {
@@ -96,8 +101,14 @@ describe('loadConfig', () => {
       - echo two
 `);
 
-		expect(config.tasks[0]?.scripts).toEqual(['build', 'test']);
-		expect(config.tasks[0]?.run).toEqual(['echo one', 'echo two']);
+		expect(config.tasks[0]?.scripts).toEqual([
+			{ kind: 'script', value: 'build', expect: null },
+			{ kind: 'script', value: 'test', expect: null },
+		]);
+		expect(config.tasks[0]?.run).toEqual([
+			{ kind: 'command', value: 'echo one', expect: null },
+			{ kind: 'command', value: 'echo two', expect: null },
+		]);
 	});
 
 	it('normalizes packages, node numbers and per-task overrides', () => {
@@ -137,8 +148,12 @@ tasks:
 			packageManagers: [DEFAULT_PACKAGE_MANAGER],
 			peers: [],
 			matrix: [],
+			expect: null,
 			scripts: [],
-			run: ['echo one', 'echo two'],
+			run: [
+				{ kind: 'command', value: 'echo one', expect: null },
+				{ kind: 'command', value: 'echo two', expect: null },
+			],
 			artifacts: [],
 			nodeVersions: ['18'],
 			timeoutMs: 1000,
@@ -150,8 +165,12 @@ tasks:
 			packageManagers: [DEFAULT_PACKAGE_MANAGER],
 			peers: [],
 			matrix: [],
-			scripts: ['build', 'test'],
-			run: ['echo after'],
+			expect: null,
+			scripts: [
+				{ kind: 'script', value: 'build', expect: null },
+				{ kind: 'script', value: 'test', expect: null },
+			],
+			run: [{ kind: 'command', value: 'echo after', expect: null }],
 			artifacts: ['test-results', 'reports/coverage'],
 			nodeVersions: ['20', '22'],
 			timeoutMs: 5000,
@@ -522,10 +541,12 @@ tasks:
       - 'echo \${{ matrix.flavor }}'
       - 'echo \$\${{ literal }}'
 `);
-		expect(config.tasks[0]?.scripts).toEqual(['check-${{ matrix.flavor }}']);
+		expect(config.tasks[0]?.scripts).toEqual([
+			{ kind: 'script', value: 'check-${{ matrix.flavor }}', expect: null },
+		]);
 		expect(config.tasks[0]?.run).toEqual([
-			'echo ${{ matrix.flavor }}',
-			'echo $${{ literal }}',
+			{ kind: 'command', value: 'echo ${{ matrix.flavor }}', expect: null },
+			{ kind: 'command', value: 'echo $${{ literal }}', expect: null },
 		]);
 
 		const invalidSources: Array<[string, string]> = [
@@ -589,6 +610,179 @@ tasks:
 `);
 
 		expect(config.tasks[0]?.dir).toBe('${{ matrix.dir }}');
+	});
+
+	it('normalizes expect expressions on tasks and steps', () => {
+		const config = loadConfig(`tasks:
+  - name: asserted
+    expect:
+      all:
+        - contains: 'v\${{ env.SMOKE_NODE_VERSION }}'
+        - anyOf:
+            - matches:
+                pattern: '^hello'
+                flags: im
+            - not:
+                notContains: forbidden
+    scripts:
+      - script: check
+        expect:
+          contains: ok
+    run:
+      - command: node --version
+        expect:
+          matches: '^v22'
+      - echo plain
+`);
+
+		expect(config.tasks[0]?.expect).toEqual({
+			all: [
+				{ contains: 'v${{ env.SMOKE_NODE_VERSION }}' },
+				{
+					anyOf: [
+						{ matches: { pattern: '^hello', flags: 'im' } },
+						{ not: { notContains: 'forbidden' } },
+					],
+				},
+			],
+		});
+		expect(config.tasks[0]?.scripts).toEqual([
+			{ kind: 'script', value: 'check', expect: { contains: 'ok' } },
+		]);
+		expect(config.tasks[0]?.run).toEqual([
+			{
+				kind: 'command',
+				value: 'node --version',
+				expect: { matches: '^v22' },
+			},
+			{ kind: 'command', value: 'echo plain', expect: null },
+		]);
+	});
+
+	it('rejects malformed expect expressions', () => {
+		const invalidSources: Array<[string, string]> = [
+			[
+				`tasks:
+  - name: empty
+    expect: {}
+    run: echo hi
+`,
+				'must not be empty',
+			],
+			[
+				`tasks:
+  - name: multi
+    expect: { contains: a, notContains: b }
+    run: echo hi
+`,
+				'must contain exactly one key',
+			],
+			[
+				`tasks:
+  - name: unknown
+    expect: { equals: a }
+    run: echo hi
+`,
+				'unknown expectation key',
+			],
+			[
+				`tasks:
+  - name: empty-all
+    expect: { all: [] }
+    run: echo hi
+`,
+				'non-empty list',
+			],
+			[
+				`tasks:
+  - name: bad-flags
+    expect:
+      matches: { pattern: a, flags: gg }
+    run: echo hi
+`,
+				'unsupported regex flag "g"',
+			],
+			[
+				`tasks:
+  - name: dup-flags
+    expect:
+      matches: { pattern: a, flags: ii }
+    run: echo hi
+`,
+				'duplicate regex flag "i"',
+			],
+			[
+				`tasks:
+  - name: bad-static-regex
+    expect: { matches: '[' }
+    run: echo hi
+`,
+				'invalid regex',
+			],
+			[
+				`tasks:
+  - name: bad-regex-option
+    expect:
+      matches: { pattern: a, flag: i }
+    run: echo hi
+`,
+				'unknown regex option',
+			],
+			[
+				`tasks:
+  - name: unknown-env
+    expect: { contains: '\${{ env.NOPE }}' }
+    run: echo hi
+`,
+				'unknown env variable "NOPE"',
+			],
+			[
+				`tasks:
+  - name: matrix-in-expect
+    matrix: { flavor: [a] }
+    expect: { contains: '\${{ matrix.flavor }}' }
+    run: echo hi
+`,
+				'must use the form',
+			],
+			[
+				`tasks:
+  - name: step-unknown-key
+    run:
+      - command: echo hi
+        expect: { contains: hi }
+        unexpected: true
+`,
+				'smoke.yml is invalid',
+			],
+			[
+				`tasks:
+  - name: step-expect-error
+    run:
+      - command: echo hi
+        expect: { contains: 123 }
+`,
+				'must be a string',
+			],
+		];
+		for (const [source, message] of invalidSources) {
+			expect(() => loadConfig(source)).toThrow(message);
+		}
+	});
+
+	it('accepts matrix env variables in expect templates', () => {
+		const config = loadConfig(`matrix:
+  flavor: [alpha]
+tasks:
+  - name: matched
+    expect:
+      contains: '\${{ env.SMOKE_MATRIX_flavor }}'
+    run: echo hi
+`);
+
+		expect(config.tasks[0]?.expect).toEqual({
+			contains: '${{ env.SMOKE_MATRIX_flavor }}',
+		});
 	});
 });
 

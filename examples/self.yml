@@ -12,6 +12,12 @@ pm:
 tasks:
   - name: tools
     run:
-      - node --version | grep -Fx "v$SMOKE_NODE_VERSION"
-      - '"$SMOKE_PM_BIN" --version | grep -Fx "$SMOKE_PM_VERSION"'
-      - command -v "$SMOKE_PM" >/dev/null
+      - command: node --version
+        expect:
+          contains: 'v${{ env.SMOKE_NODE_VERSION }}'
+      - command: '"$SMOKE_PM_BIN" --version'
+        expect:
+          contains: '${{ env.SMOKE_PM_VERSION }}'
+      - command: command -v "$SMOKE_PM"
+        expect:
+          contains: '${{ env.SMOKE_PM }}'
