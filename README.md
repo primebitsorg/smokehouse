@@ -90,6 +90,10 @@ kind in a realistic setup.
 - **Package manager matrix.** `pm: [npm, pnpm, yarn]` runs the same task through bundled npm,
   pnpm and Yarn 4, with optional versions/ranges resolved per Node (`engines.node`), install
   `args` and `ignoreScripts`; `install: global` stubs always use npm.
+- **Peer dependency matrix.** `peers: { react: ['^18', '^19'] }` expands the task over the
+  Cartesian product of peer ranges; ranges resolve to exact versions from the registry and are
+  pinned in the workspace manifest (`dependencies` + per-manager overrides), with the chosen
+  `name@version` values shown in run labels and exported as `SMOKE_PEERS`.
 - **Three task kinds with explicit contracts** — `command` (any shell line), `project` (a
   fixture with its own `package.json`), `page` (a fixture whose HTML page is built, served and
   opened in headless Chromium).
@@ -277,6 +281,7 @@ Field reference:
 | Field               | Location         | Default      | Meaning                                                                                                                                                      |
 | ------------------- | ---------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `pm`                | top level / task | `[npm]`      | Package manager targets (npm/pnpm/Yarn 4): shorthands or `{ name, version?, label?, args?, ignoreScripts?, onIncompatible? }`. Resolved per Node against `engines.node`; overlaps/`skip` handled per target. Task value replaces the global list. |
+| `peers`             | top level / task | `{}`         | Peer dependency matrix: `packageName -> semverRange | semverRange[]`. Ranges resolve to exact versions; combinations are the Cartesian product (peers innermost in the matrix), pinned in the workspace manifest and exported via `SMOKE_PEERS`. Task value replaces the global map (`{}` clears). |
 | `node`              | top level / task | `22`         | Version specs: numeric, `latest`, or `lts` (all active LTS lines). Resolved to concrete versions; overlaps are deduped. Task value replaces the global list. |
 | `timeoutMs`         | top level / task | `120000`     | Per-run timeout cap passed to commands and to the page wait.                                                                                                 |
 | `packages[]`        | top level        | `[]`         | Tarballs to install; string shorthand = `{ file, install: 'local' }`.                                                                                        |
@@ -395,12 +400,12 @@ costs a download only once.
 ## Examples
 
 `examples/` contains the demo manifest `smoke.yml` running against the published `anylang`
-package (and `nanoid` for the browser page), plus `self.yml` (tool/version self-tests via
-`make self-test`) and `matrix.yml` (complex Node × package-manager matrix via `make matrix`).
-`make deps` downloads the tarballs into `examples/artifacts/` (gitignored), `make test` runs
-the unit tests, and `make e2e` builds the image and runs the compose stack over `smoke.yml`.
-(`anylang` is a temporary stand-in for `transly`, whose 2.0.0 ESM entry is broken; see the
-header of `examples/smoke.yml`.)
+package, `nanoid` (browser/react/peer examples) and a `peers:` matrix task, plus `self.yml`
+(tool/version self-tests via `make self-test`) and `matrix.yml` (complex Node × package-manager
+matrix via `make matrix`). `make deps` downloads the tarballs into `examples/artifacts/`
+(gitignored), `make test` runs the unit tests, and `make e2e` builds the image and runs the
+compose stack over `smoke.yml`. (`anylang` is a temporary stand-in for `transly`, whose 2.0.0
+ESM entry is broken; see the header of `examples/smoke.yml`.)
 
 ## Releasing
 

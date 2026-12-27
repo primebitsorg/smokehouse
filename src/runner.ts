@@ -24,6 +24,12 @@ import {
 	type ResolvedPackageManager,
 } from './packagemanagers.js';
 import {
+	formatPeersLabel,
+	peerPathSuffix,
+	resolvePeerCombinations,
+	type ResolvedPeer,
+} from './peers.js';
+import {
 	cleanupWorkspace,
 	collectArtifacts,
 	copyExample,
@@ -43,6 +49,7 @@ export type RunOutcome = {
 	packageManager: string;
 	packageManagerName: string;
 	packageManagerVersion: string;
+	peers: ResolvedPeer[];
 	ok: boolean;
 	skipped: boolean;
 	skipReason: string | null;
@@ -73,12 +80,15 @@ const formatRunLabel = (
 		packageManager: string;
 		packageManagerVersion: string;
 	},
-): string =>
-	`${taskName} @ node ${formatNodeLabel(nodeVersion, nodeCodename)} · ${formatPackageManagerLabel(
+	peers: ResolvedPeer[],
+): string => {
+	const base = `${taskName} @ node ${formatNodeLabel(nodeVersion, nodeCodename)} · ${formatPackageManagerLabel(
 		packageManager.packageManagerName,
 		packageManager.packageManager,
 		packageManager.packageManagerVersion,
 	)}`;
+	return peers.length === 0 ? base : `${base} · ${formatPeersLabel(peers)}`;
+};
 
 export function formatSummary(outcomes: RunOutcome[]): string {
 	const passed = outcomes.filter(
@@ -92,6 +102,7 @@ export function formatSummary(outcomes: RunOutcome[]): string {
 			outcome.nodeVersion,
 			outcome.nodeCodename,
 			outcome,
+			outcome.peers,
 		)}: ${outcome.error ?? 'unknown error'}`,
 	);
 	const counts =
@@ -163,12 +174,40 @@ export async function runSmoke(
 		return [];
 	}
 
+	const peerNames = new Set<string>();
+	for (const task of config.tasks) {
+		for (const peer of task.peers) {
+			peerNames.add(peer.name);
+		}
+	}
+	const peerVersionsByPackage = new Map<string, string[]>();
+	for (const name of peerNames) {
+		if (deps.signal?.aborted) {
+			return [];
+		}
+		try {
+			peerVersionsByPackage.set(
+				name,
+				await deps.peerVersions.listVersions(name),
+			);
+		} catch (caught) {
+			if (deps.signal?.aborted) {
+				return [];
+			}
+			throw caught;
+		}
+	}
+	if (deps.signal?.aborted) {
+		return [];
+	}
+
 	type PlannedEntry =
 		| {
 				kind: 'run';
 				task: Task;
 				node: ResolvedNodeVersion;
 				packageManager: ResolvedPackageManager;
+				peers: ResolvedPeer[];
 		  }
 		| {
 				kind: 'skip';
@@ -177,8 +216,16 @@ export async function runSmoke(
 				target: PackageManagerSpec;
 				reason: string;
 		  };
+	const taskPeerCombinations = new Map<Task, ResolvedPeer[][]>();
+	for (const task of config.tasks) {
+		taskPeerCombinations.set(
+			task,
+			resolvePeerCombinations(task.peers, peerVersionsByPackage),
+		);
+	}
 	const planned: PlannedEntry[] = [];
 	for (const task of config.tasks) {
+		const peerCombinations = taskPeerCombinations.get(task) ?? [[]];
 		for (const node of taskNodeVersions.get(task) ?? []) {
 			const release = releaseByVersion.get(node.version);
 			if (release === undefined) {
@@ -199,16 +246,20 @@ export async function runSmoke(
 						reason: resolution.reason,
 					});
 				} else {
-					planned.push({
-						kind: 'run',
-						task,
-						node,
-						packageManager: createResolvedPackageManager(
-							target,
-							resolution.version,
-							deps.paths.pmDir,
-						),
-					});
+					const packageManager = createResolvedPackageManager(
+						target,
+						resolution.version,
+						deps.paths.pmDir,
+					);
+					for (const peers of peerCombinations) {
+						planned.push({
+							kind: 'run',
+							task,
+							node,
+							packageManager,
+							peers,
+						});
+					}
 				}
 			}
 		}
@@ -347,6 +398,7 @@ export async function runSmoke(
 				packageManager: entry.target.label,
 				packageManagerName: entry.target.name,
 				packageManagerVersion: entry.target.version ?? 'latest',
+				peers: [],
 				ok: true,
 				skipped: true,
 				skipReason: entry.reason,
@@ -358,6 +410,7 @@ export async function runSmoke(
 				skippedOutcome.nodeVersion,
 				skippedOutcome.nodeCodename,
 				skippedOutcome,
+				[],
 			);
 			deps.log.line(`SKIP ${skipLabel}: ${entry.reason}`);
 			outcomes.push(skippedOutcome);
@@ -373,6 +426,7 @@ export async function runSmoke(
 				packageManagerName: packageManager.name,
 				packageManagerVersion: packageManager.version,
 			},
+			entry.peers,
 		);
 		const started = deps.now();
 		deps.log.line(`\n==> ${label}`);
@@ -382,6 +436,7 @@ export async function runSmoke(
 				entry.task,
 				entry.node,
 				packageManager,
+				entry.peers,
 				taskPackages.get(entry.task) ?? [],
 				deps,
 			);
@@ -396,6 +451,7 @@ export async function runSmoke(
 			packageManager: packageManager.label,
 			packageManagerName: packageManager.name,
 			packageManagerVersion: packageManager.version,
+			peers: entry.peers,
 			ok: error === null,
 			skipped: false,
 			skipReason: null,
@@ -415,13 +471,14 @@ async function executeRun(
 	task: Task,
 	node: ResolvedNodeVersion,
 	packageManager: ResolvedPackageManager,
+	peers: ResolvedPeer[],
 	packages: ResolvedPackage[],
 	deps: RunnerDeps,
 ): Promise<void> {
 	const nodeVersion = node.version;
 	const runDir = path.posix.join(
 		deps.paths.runsDir,
-		`${slugify(task.name)}@node${nodeVersion}-${packageManager.label}`,
+		`${slugify(task.name)}@node${nodeVersion}-${packageManager.label}${peerPathSuffix(peers)}`,
 	);
 	await deps.fs.rmrf(runDir);
 	await deps.fs.mkdirp(runDir);
@@ -431,11 +488,13 @@ async function executeRun(
 		task,
 		nodeVersion,
 		packageManager,
+		peers,
 		runDir,
 		env: createRunEnv(deps, runDir, {
 			nodeVersion,
 			nodeCodename: node.codename,
 			packageManager,
+			peers,
 		}),
 		log: deps.log,
 		packages,

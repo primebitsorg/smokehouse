@@ -55,6 +55,10 @@ packages: # global stubs applied to every task
 
 pm: [npm, pnpm, yarn] # package manager targets, default [npm]
 
+peers: # optional peer dependency matrix
+  react: ['^18', '^19']
+  react-dom: ['^18', '^19']
+
 tasks: # non-empty; declaration order is run order
   - name: fullstack # unique non-empty name
     dir: smoke/fullstack # optional example project, path relative to /src
@@ -78,6 +82,9 @@ tasks: # non-empty; declaration order is run order
 - `pm` entries are `npm | pnpm | yarn` shorthands or objects `{ name, version?, label?,
   args?, ignoreScripts?, onIncompatible? }`; `version` is rejected for `npm` (npm follows the
   selected Node); labels are unique slugs; list is non-empty.
+- `peers` is a mapping `packageName -> semverRange | semverRange[]` (non-empty); package names
+  are valid npm names, ranges are validated with `semver.validRange`; per-task `peers`
+  replaces the global map and `{}` clears it.
 - Paths (`dir`, `artifacts`, `packages[].file`) are relative POSIX paths without `..` and
   without leading `/`; `artifacts` entries cannot be `.`.
 - `timeoutMs` is a positive integer; `install` is `'local' | 'global'`.
@@ -117,6 +124,33 @@ pm:
 - Run labels/paths include the target: `task @ node vX.Y.Z (Codename) · pnpm@12.31.0 [label]`,
   workspace `<slug>@node<version>-<label>`, artifacts `/out/<slug>@node<version>-<label>/`.
 
+### Peer dependency matrix (`peers`)
+
+Top-level `peers:` (default empty) is overridden per task like `node:`/`pm:`:
+
+```yaml
+peers:
+  react: ['^18', '^19']
+  react-dom: ['^18', '^19']
+```
+
+- Each range is resolved to the highest matching stable release from the npm registry metadata
+  for that package (`PeerVersionIndex`), once per invocation; no matching release fails fast
+  before any install: `No <pkg> release matches peer range "<range>"`.
+- Combinations are the Cartesian product of all entries in declaration order (duplicates that
+  resolve to the same versions are collapsed). The matrix is
+  `task → node → pm → peer combination` (peers innermost):
+  `runs = nodes × pm targets × Π(peer choices)`. Correlated pairs need separate tasks with
+  single-choice ranges.
+- Pins are injected into the copied workspace manifest before the normal manager install,
+  merged with local stub pins: `dependencies[<peer>] = <exact version>` and the selected
+  manager's override field (npm `overrides`, pnpm `pnpm.overrides` + `pnpm-workspace.yaml`,
+  Yarn `resolutions`) set to the same exact version. If no `package.json` exists and pins are
+  present, a minimal manifest is generated. `install: global` is unaffected by `peers`.
+- Run labels append `· name@version …`; workspace/artifact dirs get `-<peerSlug>` where the
+  slug is sanitized `name-version` pairs joined by `_` (e.g. `react-18.3.1_react-dom-18.3.1`);
+  `SMOKE_PEERS` carries the space-separated `name@version` list.
+
 ### Node version resolution
 
 Node specs are resolved to concrete versions before any run, using the official Node.js
@@ -152,13 +186,15 @@ Duplicate names inside one list are an error.
    declaration order.
 2. Resolve package manager targets per `(task × node)` (see *Package manager targets*);
    skipped targets become `SKIP` outcomes.
-3. Ensure every resolved Node version once, deduplicated across tasks, before any run
+3. Resolve peer ranges per task (see *Peer dependency matrix (`peers`)*) into concrete
+   combinations.
+4. Ensure every resolved Node version once, deduplicated across tasks, before any run
    (`fnm install <version>`), then provision each required pnpm/Yarn version once into the
    PM prefix directory.
 3. Resolve the global stub packages: read identity (`tar -xOzf <tgz> package/package.json` →
    `name`, `version`), fail on missing/invalid tarballs.
 4. For each run, in matrix order:
-   1. **Fresh workspace** — `<runsDir>/<slug(task)>@node<resolved version>-<pm label>` is `rm -rf`'d and
+   1. **Fresh workspace** — `<runsDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>]` is `rm -rf`'d and
       created.
    2. **Copy example** — if `task.dir` is set, its contents are copied into the workspace root.
    3. **Resolve stubs** — merge global + task stubs.
@@ -179,7 +215,7 @@ Duplicate names inside one list are an error.
       Ordering is deterministic: **all `scripts` first, then all `run` lines**. Execution stops
       at the first non-zero exit of any step.
    8. **Collect artifacts** — for each `artifacts` entry that exists, copy it to
-      `<outDir>/<slug(task)>@node<resolved version>-<pm label>/<entry>` (structure preserved). Missing
+      `<outDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>]/<entry>` (structure preserved). Missing
       paths are skipped with a log line; copy errors are warnings and never change the run
       result.
       Collection happens on success **and** failure, **before** cleanup.
@@ -201,7 +237,8 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
     selected manager's bin dir (pnpm/Yarn targets);
   - `SMOKE_SRC` (read-only source mount), `SMOKE_WORK` (workspace path), `SMOKE_OUT` (output dir),
     `SMOKE_NODE_VERSION` (concrete), `SMOKE_PM` (name), `SMOKE_PM_VERSION` (concrete),
-    `SMOKE_PM_BIN` (manager binary path or `npm`);
+    `SMOKE_PM_BIN` (manager binary path or `npm`), `SMOKE_PEERS` (space-separated
+    `name@version` list);
   - Yarn runs force `YARN_NODE_LINKER=node-modules`, global cache, non-immutable installs and
     (with `ignoreScripts`) `YARN_ENABLE_SCRIPTS=false`; pnpm runs set `XDG_DATA_HOME` under the
     cache volume.
@@ -238,6 +275,7 @@ a summary (`N passed, M failed (of T)`).
 | `config.ts`    | Parse YAML, validate/normalize with zod                                                                                      |
 | `nodeversions.ts` | Fetch Node release index/schedule; resolve `lts`/`latest`/numeric specs to concrete versions with dedupe                   |
 | `packagemanagers.ts` | Fetch pnpm/Yarn registry metadata; resolve PM versions per Node against `engines.node`; binary paths                      |
+| `peers.ts`     | Fetch peer package versions; resolve ranges into peer combinations; labels/slugs                                             |
 | `artifacts.ts` | Read stub identity from tarballs; resolve/merge stub sets                                                                    |
 | `nodevm.ts`    | fnm wrapper: `ensure(version)` (deduped installs), `exec(version, cmd, args, opts)`                                          |
 | `command.ts`   | `SpawnCommandRunner`: process-group spawn, timeout kill, output streaming                                                    |
@@ -248,10 +286,10 @@ a summary (`N passed, M failed (of T)`).
 | `log.ts`       | `Logger`                                                                                                                     |
 
 All external effects are injected through `RunnerDeps`: `WorkspaceFs`, `CommandRunner`,
-`NodeVersionManager`, `NodeReleaseIndex`, `PackageManagerVersionIndex`, `Logger`, `now`,
-`paths`, `baseEnv`, `keepRuns`. Real implementations are wired in `cli.ts`; unit tests use
-`memfs`, fake runners, fake release/Package-manager indexes and scripted results, never the
-real filesystem, network, real spawns, or a real browser.
+`NodeVersionManager`, `NodeReleaseIndex`, `PackageManagerVersionIndex`, `PeerVersionIndex`,
+`Logger`, `now`, `paths`, `baseEnv`, `keepRuns`. Real implementations are wired in `cli.ts`;
+unit tests use `memfs`, fake runners, fake release/package-manager/peer indexes and scripted
+results, never the real filesystem, network, real spawns, or a real browser.
 
 Removed with this model: the `command`/`project`/`page` task types and their per-type
 lifecycles, the page contract (`smoke.done()`/`smoke.fail()`, static server, `build`/`serve`/

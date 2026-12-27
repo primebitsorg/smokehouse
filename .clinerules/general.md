@@ -51,8 +51,14 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   `SKIP` or fail per `onIncompatible`; pnpm/Yarn versions are npm-installed into
   `/opt/smokehouse/pm/<name>/<version>` (cached volume); `install: global` stays npm; labels and
   run/artifact dirs include `-<label>`; per-run env adds `SMOKE_NODE_VERSION`, `SMOKE_PM`,
-  `SMOKE_PM_VERSION`, `SMOKE_PM_BIN`; `timeoutMs` default 120000; `node` default `22`. No task
-  types, no `setup`, no page/browser contract (`ARCHITECTURE.md` is the normative spec).
+  `SMOKE_PM_VERSION`, `SMOKE_PM_BIN`, `SMOKE_PEERS`. `peers:` maps package name to
+  `semverRange | semverRange[]`: ranges resolve to the highest matching release from registry
+  metadata (`src/peers.ts`, `RunnerDeps.peerVersions`), combinations are the Cartesian product
+  (peers innermost; `runs = nodes × pm × Π(peer choices)`), pins are injected into the workspace
+  manifest `dependencies` + per-manager override fields alongside local stubs, labels/dirs
+  append `· name@version` / `-<peerSlug>` when peers are present; no match fails fast before
+  installs; `timeoutMs` default 120000; `node` default `22`. No task types, no `setup`, no
+  page/browser contract (`ARCHITECTURE.md` is the normative spec).
 - Stub packages (`packages:` global + per-task): identity (`name`, `version`) is read from the
   tarball's `package/package.json` via `tar -xOzf`; task entries override global by package
   name. Local (default): the workspace `package.json` gets
@@ -86,11 +92,12 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   `SpawnCommandRunner` (`src/command.ts`), `FnmNodeVersionManager` (`src/nodevm.ts`).
 - Modules: `config.ts` (schema+normalize), `nodeversions.ts` (Node release index + node spec
   resolution), `packagemanagers.ts` (pnpm/Yarn registry index + per-Node version resolution +
-  binary paths), `artifacts.ts` (tgz identity, resolve/merge stub packages), `nodevm.ts` (fnm),
-  `fs.ts` (fs adapter + `copyDir`), `workspace.ts` (example copy, stub injection per manager,
-  install/script/command helpers, artifact collection, cleanup), `log.ts`, `runner.ts` (matrix
-  + run lifecycle), `cli.ts` (args + real wiring). `tasks.ts`, `browser.ts`, `http.ts` are
-  removed.
+  binary paths), `peers.ts` (peer package registry versions + range resolution/combinations +
+  labels/slugs), `artifacts.ts` (tgz identity, resolve/merge stub packages), `nodevm.ts` (fnm),
+  `fs.ts` (fs adapter + `copyDir`), `workspace.ts` (example copy, stub/peer pin injection per
+  manager, install/script/command helpers, artifact collection, cleanup), `log.ts`, `runner.ts`
+  (matrix + run lifecycle), `cli.ts` (args + real wiring). `tasks.ts`, `browser.ts`, `http.ts`
+  are removed.
 - Unit tests live beside sources as `src/*.test.ts` (vitest; shared fakes in
   `src/__tests__/fakes.ts`). Rules:
   - **Never touch the real filesystem** in unit tests — use `memfs` via `createMemfsFs`;

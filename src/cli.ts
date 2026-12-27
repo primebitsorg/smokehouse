@@ -15,6 +15,7 @@ import {
 	fetchJson as fetchPackageManagerJson,
 	HttpPackageManagerVersionIndex,
 } from './packagemanagers.js';
+import { HttpPeerVersionIndex } from './peers.js';
 import { FnmNodeVersionManager } from './nodevm.js';
 import { formatSummary, runSmoke } from './runner.js';
 
@@ -137,6 +138,7 @@ export async function main(
 			packageManagerVersions: new HttpPackageManagerVersionIndex(
 				fetchPackageManagerJson,
 			),
+			peerVersions: new HttpPeerVersionIndex(fetchPackageManagerJson),
 			paths: {
 				srcDir: options.srcDir,
 				outDir: options.outDir,

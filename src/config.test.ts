@@ -22,12 +22,14 @@ describe('loadConfig', () => {
 		expect(config.timeoutMs).toBe(120_000);
 		expect(config.packages).toEqual([]);
 		expect(config.packageManagers).toEqual([DEFAULT_PACKAGE_MANAGER]);
+		expect(config.peers).toEqual([]);
 		expect(config.tasks).toEqual([
 			{
 				name: 'smoke',
 				dir: null,
 				packages: [],
 				packageManagers: [DEFAULT_PACKAGE_MANAGER],
+				peers: [],
 				scripts: [],
 				run: ['echo hi'],
 				artifacts: [],
@@ -131,6 +133,7 @@ tasks:
 			dir: null,
 			packages: [],
 			packageManagers: [DEFAULT_PACKAGE_MANAGER],
+			peers: [],
 			scripts: [],
 			run: ['echo one', 'echo two'],
 			artifacts: [],
@@ -142,6 +145,7 @@ tasks:
 			dir: 'smoke/project',
 			packages: [{ file: 'artifacts/c-3.0.0.tgz', install: 'local' }],
 			packageManagers: [DEFAULT_PACKAGE_MANAGER],
+			peers: [],
 			scripts: ['build', 'test'],
 			run: ['echo after'],
 			artifacts: ['test-results', 'reports/coverage'],
@@ -302,6 +306,60 @@ tasks:
 				onIncompatible: 'error',
 			},
 		]);
+	});
+
+	it('normalizes peer ranges and per-task peer overrides', () => {
+		const config = loadConfig(`peers:
+  react: ['^18', '^19']
+  react-dom: '^18'
+tasks:
+  - name: inherited
+    run: echo one
+  - name: overridden
+    peers:
+      ms: '>=2 <3'
+    run: echo two
+  - name: cleared
+    peers: {}
+    run: echo three
+`);
+
+		expect(config.peers).toEqual([
+			{ name: 'react', ranges: ['^18', '^19'] },
+			{ name: 'react-dom', ranges: ['^18'] },
+		]);
+		expect(config.tasks[0]?.peers).toEqual(config.peers);
+		expect(config.tasks[1]?.peers).toEqual([
+			{ name: 'ms', ranges: ['>=2 <3'] },
+		]);
+		expect(config.tasks[2]?.peers).toEqual([]);
+	});
+
+	it('rejects invalid peer package names and ranges', () => {
+		expect(() =>
+			loadConfig(`peers:
+  react: latest
+tasks:
+  - name: a
+    run: echo hi
+`),
+		).toThrow(ConfigError);
+		expect(() =>
+			loadConfig(`peers:
+  react: []
+tasks:
+  - name: a
+    run: echo hi
+`),
+		).toThrow(ConfigError);
+		expect(() =>
+			loadConfig(`peers:
+  'not a name': '^1'
+tasks:
+  - name: a
+    run: echo hi
+`),
+		).toThrow(ConfigError);
 	});
 
 	it('rejects npm versions, duplicate labels and invalid pm entries', () => {

@@ -21,11 +21,17 @@ export type PackageManagerSpec = {
 	onIncompatible: PackageManagerOnIncompatible;
 };
 
+export type PeerSpec = {
+	name: string;
+	ranges: string[];
+};
+
 export type Task = {
 	name: string;
 	dir: string | null;
 	packages: PackageSpec[];
 	packageManagers: PackageManagerSpec[];
+	peers: PeerSpec[];
 	scripts: string[];
 	run: string[];
 	artifacts: string[];
@@ -38,6 +44,7 @@ export type SmokeConfig = {
 	timeoutMs: number;
 	packages: PackageSpec[];
 	packageManagers: PackageManagerSpec[];
+	peers: PeerSpec[];
 	tasks: Task[];
 };
 
@@ -134,12 +141,31 @@ const packageManagerListSchema = z.union([
 	z.array(packageManagerSchema).min(1),
 ]);
 
+const peerPackageNameSchema = z
+	.string()
+	.min(1)
+	.regex(/^(?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*$/, {
+		message: 'must be a valid npm package name',
+	});
+const peerRangeSchema = z
+	.string()
+	.trim()
+	.min(1)
+	.refine((value) => semver.validRange(value) !== null, {
+		message: 'must be a semver range (e.g. ^18, >=18 <20, 18.3.1)',
+	});
+const peersSchema = z.record(
+	peerPackageNameSchema,
+	z.union([peerRangeSchema, z.array(peerRangeSchema).min(1)]),
+);
+
 const taskSchema = z
 	.strictObject({
 		name: z.string().min(1),
 		dir: relativePathSchema.optional(),
 		packages: z.array(packageSchema).optional(),
 		pm: packageManagerListSchema.optional(),
+		peers: peersSchema.optional(),
 		scripts: stepListSchema.optional(),
 		run: stepListSchema.optional(),
 		artifacts: z.array(artifactPathSchema).optional(),
@@ -155,6 +181,7 @@ const configSchema = z.strictObject({
 	timeoutMs: z.number().int().positive().optional(),
 	packages: z.array(packageSchema).optional(),
 	pm: packageManagerListSchema.optional(),
+	peers: peersSchema.optional(),
 	tasks: z.array(taskSchema).min(1),
 });
 
@@ -234,6 +261,14 @@ const DEFAULT_PACKAGE_MANAGERS: PackageManagerSpec[] = [
 	},
 ];
 
+const normalizePeers = (
+	entries: Record<string, string | string[]>,
+): PeerSpec[] =>
+	Object.entries(entries).map(([name, value]) => ({
+		name,
+		ranges: Array.isArray(value) ? value : [value],
+	}));
+
 export function loadConfig(source: string): SmokeConfig {
 	let document: unknown;
 	try {
@@ -268,6 +303,7 @@ export function loadConfig(source: string): SmokeConfig {
 			: normalizePackageManagers(
 					Array.isArray(raw.pm) ? raw.pm : [raw.pm],
 				);
+	const peers = raw.peers === undefined ? [] : normalizePeers(raw.peers);
 
 	const seen = new Set<string>();
 	const tasks: Task[] = raw.tasks.map((task) => {
@@ -286,6 +322,7 @@ export function loadConfig(source: string): SmokeConfig {
 					: normalizePackageManagers(
 							Array.isArray(task.pm) ? task.pm : [task.pm],
 						),
+			peers: task.peers === undefined ? peers : normalizePeers(task.peers),
 			scripts: normalizeList(task.scripts),
 			run: normalizeList(task.run),
 			artifacts: task.artifacts ?? [],
@@ -302,6 +339,7 @@ export function loadConfig(source: string): SmokeConfig {
 		timeoutMs: globalTimeoutMs,
 		packages,
 		packageManagers,
+		peers,
 		tasks,
 	};
 }

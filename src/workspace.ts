@@ -8,6 +8,11 @@ import type { RunContext, RunnerDeps } from './context.js';
 import { copyDir } from './fs.js';
 import type { Logger } from './log.js';
 import type { ResolvedPackageManager } from './packagemanagers.js';
+import {
+	formatPeersLabel,
+	peerPathSuffix,
+	type ResolvedPeer,
+} from './peers.js';
 
 export const slugify = (value: string): string =>
 	value.replace(/[^a-zA-Z0-9._-]+/g, '-');
@@ -16,6 +21,7 @@ export type RunEnvOptions = {
 	nodeVersion: string;
 	nodeCodename: string | null;
 	packageManager: ResolvedPackageManager;
+	peers: ResolvedPeer[];
 };
 
 export function createRunEnv(
@@ -56,6 +62,7 @@ export function createRunEnv(
 		SMOKE_PM: options.packageManager.name,
 		SMOKE_PM_VERSION: options.packageManager.version,
 		SMOKE_PM_BIN: options.packageManager.bin,
+		SMOKE_PEERS: formatPeersLabel(options.peers),
 	};
 }
 
@@ -168,6 +175,13 @@ export async function injectStubManifest(
 	packages: ResolvedPackage[],
 ): Promise<void> {
 	const localPackages = packages.filter((pkg) => pkg.install === 'local');
+	const pins = new Map<string, string>();
+	for (const pkg of localPackages) {
+		pins.set(pkg.name, `file:${pkg.path}`);
+	}
+	for (const peer of ctx.peers) {
+		pins.set(peer.name, peer.version);
+	}
 	const manifestPath = path.posix.join(ctx.runDir, 'package.json');
 	const hasManifest = await ctx.deps.fs.exists(manifestPath);
 	let manifest: Record<string, unknown> = {
@@ -193,18 +207,15 @@ export async function injectStubManifest(
 		changed = true;
 	}
 
-	if (localPackages.length > 0) {
+	if (pins.size > 0) {
 		const dependencies = toRecord(manifest.dependencies);
-		const specs = new Map(
-			localPackages.map((pkg) => [pkg.name, `file:${pkg.path}`]),
-		);
-		for (const [name, spec] of specs) {
+		for (const [name, spec] of pins) {
 			dependencies[name] = spec;
 		}
 		manifest.dependencies = dependencies;
 		if (ctx.packageManager.name === 'npm') {
 			const overrides = toRecord(manifest.overrides);
-			for (const [name, spec] of specs) {
+			for (const [name, spec] of pins) {
 				overrides[name] = spec;
 			}
 			manifest.overrides = overrides;
@@ -213,14 +224,14 @@ export async function injectStubManifest(
 				? { ...manifest.pnpm }
 				: {};
 			const overrides = toRecord(pnpm.overrides);
-			for (const [name, spec] of specs) {
+			for (const [name, spec] of pins) {
 				overrides[name] = spec;
 			}
 			pnpm.overrides = overrides;
 			manifest.pnpm = pnpm;
 		} else {
 			const resolutions = toRecord(manifest.resolutions);
-			for (const [name, spec] of specs) {
+			for (const [name, spec] of pins) {
 				resolutions[name] = spec;
 			}
 			manifest.resolutions = resolutions;
@@ -235,21 +246,21 @@ export async function injectStubManifest(
 				`${JSON.stringify(manifest, null, '\t')}\n`,
 			);
 		}
-	} else if (localPackages.length > 0) {
+	} else if (pins.size > 0) {
 		await ctx.deps.fs.writeText(
 			manifestPath,
 			`${JSON.stringify(manifest, null, '\t')}\n`,
 		);
 	}
 
-	if (ctx.packageManager.name === 'pnpm' && localPackages.length > 0) {
-		await injectPnpmWorkspaceOverrides(ctx, localPackages);
+	if (ctx.packageManager.name === 'pnpm' && pins.size > 0) {
+		await injectPnpmWorkspaceOverrides(ctx, pins);
 	}
 }
 
 const injectPnpmWorkspaceOverrides = async (
 	ctx: RunContext,
-	localPackages: ResolvedPackage[],
+	pins: Map<string, string>,
 ): Promise<void> => {
 	const workspacePath = path.posix.join(ctx.runDir, 'pnpm-workspace.yaml');
 	let document: Record<string, unknown> = {};
@@ -272,8 +283,8 @@ const injectPnpmWorkspaceOverrides = async (
 	const overrides: Record<string, string> = isRecord(document.overrides)
 		? toRecord(document.overrides)
 		: {};
-	for (const pkg of localPackages) {
-		overrides[pkg.name] = `file:${pkg.path}`;
+	for (const [name, spec] of pins) {
+		overrides[name] = spec;
 	}
 	document.overrides = overrides;
 	await ctx.deps.fs.writeText(workspacePath, stringifyYaml(document));
@@ -373,7 +384,7 @@ const copyEntry = async (
 export async function collectArtifacts(ctx: RunContext): Promise<void> {
 	const targetRoot = path.posix.join(
 		ctx.deps.paths.outDir,
-		`${slugify(ctx.task.name)}@node${ctx.nodeVersion}-${ctx.packageManager.label}`,
+		`${slugify(ctx.task.name)}@node${ctx.nodeVersion}-${ctx.packageManager.label}${peerPathSuffix(ctx.peers)}`,
 	);
 	for (const relative of ctx.task.artifacts) {
 		const source = path.posix.join(ctx.runDir, relative);

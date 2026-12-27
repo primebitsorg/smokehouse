@@ -79,3 +79,14 @@ tasks:
     scripts: [typecheck, test, build, test:e2e]
     artifacts: [test-results, playwright-report]
     timeoutMs: 300000
+
+  # Peer dependency matrix: the fixture's `ms` peer is pinned to each declared
+  # range (^1, ^2) while the stubbed nanoid comes from the tarball; the script
+  # checks the installed ms version matches SMOKE_PEERS and nanoid works.
+  - name: peers
+    dir: smoke/peer
+    packages:
+      - artifacts/nanoid-6.0.2.tgz
+    peers:
+      ms: ["^1", "^2"]
+    scripts: [check]

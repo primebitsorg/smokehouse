@@ -7,6 +7,7 @@ import type {
 	PackageManagerVersionIndex,
 	ResolvedPackageManager,
 } from './packagemanagers.js';
+import type { PeerVersionIndex, ResolvedPeer } from './peers.js';
 import type { NodeReleaseIndex } from './nodeversions.js';
 import type { NodeVersionManager } from './nodevm.js';
 
@@ -23,6 +24,7 @@ export type RunnerDeps = {
 	nodevm: NodeVersionManager;
 	nodeReleases: NodeReleaseIndex;
 	packageManagerVersions: PackageManagerVersionIndex;
+	peerVersions: PeerVersionIndex;
 	paths: RunnerPaths;
 	baseEnv: Record<string, string | undefined>;
 	log: Logger;
@@ -36,6 +38,7 @@ export type RunContext = {
 	task: Task;
 	nodeVersion: string;
 	packageManager: ResolvedPackageManager;
+	peers: ResolvedPeer[];
 	runDir: string;
 	env: Record<string, string | undefined>;
 	log: Logger;

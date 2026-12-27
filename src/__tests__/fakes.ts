@@ -11,6 +11,7 @@ import type {
 	PackageManagerRelease,
 	PackageManagerVersionIndex,
 } from '../packagemanagers.js';
+import type { PeerVersionIndex } from '../peers.js';
 import type { NodeRelease, NodeReleaseIndex } from '../nodeversions.js';
 import type { NodeVersionManager } from '../nodevm.js';
 
@@ -27,6 +28,14 @@ export function createFakePackageManagerVersionIndex(
 ): PackageManagerVersionIndex {
 	return {
 		list: async (name) => releases[name] ?? [],
+	};
+}
+
+export function createFakePeerVersionIndex(
+	versions: Record<string, string[]>,
+): PeerVersionIndex {
+	return {
+		listVersions: async (packageName) => versions[packageName] ?? [],
 	};
 }
 
