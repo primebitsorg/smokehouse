@@ -16,7 +16,9 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 - Base image is `mcr.microsoft.com/playwright:v1.52.0-noble` (already pulled; update later),
   running Playwright `playwright@1.52.0` to match its Chromium.
 - TypeScript only. The runtime image contains compiled `dist/` + production `node_modules`
-  only — never `.ts` sources; build happens in a multi-stage Docker build.
+  only — never `.ts` sources; build happens in a multi-stage Docker build. The Docker build
+  packs the package (`npm pack`) and the runtime stage installs that tarball (`bin:
+  smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact.
 - `tsconfig.json` lives at the package root (typecheck, `noEmit`); `tsconfig.build.json`
   extends it and emits `dist/`. `vitest.config.ts` is package-local.
 - Caching uses compose **named** volumes: `smoke-fnm → /opt/fnm` (FNM_DIR, Node runtimes),
@@ -90,16 +92,27 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   into `/out/<slug>/<path>` (on success and failure; missing skipped; copy errors warn) →
   cleanup run temp dir. First failing step fails the run; other runs continue.
 - Execution backends (`src/backend.ts`, `src/policy.ts`, `src/hostbackend.ts`,
-  `src/backendfactory.ts`): manifest `backends:` (host | container), `policy: { backend?,
-  overrides? }`, task `backend`/`overrides`; built-in default `host` (reserved name, serial
-  only); overrides shallow-replace top-level keys; same-name selection keeps inherited
-  overrides, switching backend resets them; every scope validated (host rejects container
-  options/concurrency > 1; podman rejects bridge, docker rejects pasta; cache/mount paths
-  distinct absolute container paths). Container defaults: `runtime: podman`, concurrency 1
-  (or `auto` = `availableParallelism`), environment default `DEFAULT_CONTAINER_IMAGE`
-  (`ghcr.io/primebitsorg/smokehouse:latest`, in `src/config.ts`), cache enabled with default
-  container paths (`cache: false` disables), mounts []. Only host backend execution is wired
-  today (container backend definitions validate at load; factory reports a config error).
+  `src/containerbackend.ts`, `src/backendfactory.ts`): manifest `backends:` (host |
+  container), `policy: { backend?, overrides? }`, task `backend`/`overrides`; built-in
+  default `host` (reserved name, serial only); overrides shallow-replace top-level keys;
+  same-name selection keeps inherited overrides, switching backend resets them; every
+  scope validated (host rejects container options/concurrency > 1; podman rejects bridge,
+  docker rejects pasta; cache/mount paths distinct absolute container paths). Container
+  defaults: `runtime: podman` (rootless required; `docker`/`auto` via probe),
+  concurrency 1 (or `auto` = `availableParallelism`), environment default
+  `DEFAULT_CONTAINER_IMAGE` (`ghcr.io/primebitsorg/smokehouse:latest`, in
+  `src/config.ts`), cache enabled with default container paths (`cache: false`,
+  `--no-cache`, `--flush-cache`), mounts [].
+- Container backend execution is exec-driven (no CLI/agent mounted): host stages
+  `workdir/` + `stubs/` in the run temp dir and copies them into the container at
+  `/workdir` and `/stubs`; commands run via `podman/docker exec` with a container env
+  allowlist; only the per-run out dir is bind-mounted at `/out`, cache volumes at their
+  configured paths, plus user mounts; declared artifacts are copied out of the container;
+  the container is always removed (`stop`→`kill`→`rm -f`), `--keep` exports its workdir to
+  the host run temp dir first; session UUID/lock/journal + startup GC + parent-death
+  reaper cover cleanup; cache-enabled runs provision Node/pm once in a provisioning
+  container, cache-disabled runs provision inside each run container. Container paths:
+  `/workdir` (`SMOKE_WORK` and `SMOKE_SRC`), `/stubs`, `/global`, `/out` (`SMOKE_OUT`).
 - Scheduling: runs grouped by effective backend config; one backend instance per group;
   `prepare` once per group; worker pool bounded by that config's concurrency; outcomes stored
   at planned index (declaration-order summary); failures isolated; abort broadcasts to all
@@ -113,7 +126,8 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   `cli.ts` (SIGINT=130/SIGTERM=143 handlers) through `RunnerDeps.signal` into command options:
   the active group is terminated, remaining runs are skipped, the workspace is cleaned up and
   the CLI exits 130/143 (`compose.yml` sets `init: true`).
-- CLI: `--config`, `--src`, `--out`, `--runs`, `--keep`, `--task <name>`, `--help`; env
+- CLI: `--config`, `--src`, `--out`, `--runs`, `--keep`, `--task <name>`, `--no-cache`,
+  `--flush-cache`, `--help`; env
   `SMOKE_SRC`, `SMOKE_OUT`, `SMOKE_RUNS`, `FNM_DIR`. Exit 0 only if every run passed; one failed
   run never stops the remaining runs.
 
@@ -127,8 +141,11 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 - Modules: `errors.ts` (`ConfigError`), `config.ts` (schema+normalize incl.
   backends/policy/overrides), `policy.ts` (effective backend, override merge, validation,
   config key), `backend.ts` (backend contract/types), `backendfactory.ts` (backend
-  construction), `hostbackend.ts` (host prepare+execute), `runlifecycle.ts` (run temp
-  layout + context/env + lifecycle orchestration), `nodeversions.ts` (Node release index +
+  construction), `hostbackend.ts` (host prepare+execute), `containerruntime.ts`
+  (Podman/Docker CLI adapter, arg builders, probe), `containerbackend.ts` (container
+  prepare/provision/execute/artifacts/abort/keep), `session.ts` (session lock/journal/GC),
+  `reaper.ts` (parent-death cleanup process), `runlifecycle.ts` (run temp
+  layout + context/env + staged-files/step orchestration), `nodeversions.ts` (Node release index +
   node spec resolution), `packagemanagers.ts` (pnpm/Yarn registry index + per-Node version
   resolution + binary paths), `peers.ts` (peer package registry versions + range
   resolution/combinations + labels/slugs), `template.ts` (shared mustache template
@@ -142,11 +159,13 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 - Unit tests live beside sources as `src/*.test.ts` (vitest; shared fakes in
   `src/__tests__/fakes.ts`). Rules:
   - **Never touch the real filesystem** in unit tests — use `memfs` via `createMemfsFs`;
-  - **Never spawn real commands** — fake `CommandRunner` / `NodeVersionManager` / backends
-    recording calls and returning scripted `{ exitCode, stdout, stderr }`; no real Podman/
-    Docker or network in unit tests;
-  - e2e is only the compose stack (`make e2e`); the container backend probe (when wired)
-    runs on a host with rootless Podman, not inside the smokehouse image.
+  - **Never spawn real commands** — fake `CommandRunner` / `NodeVersionManager` / backends /
+    `ContainerRuntime` recording calls and returning scripted results; no real Podman/
+    Docker, reaper process or network in unit tests;
+  - e2e is the compose stack (`make e2e`); `make e2e-containers` runs the host-mode
+    backend-selection config (`examples/containers.yml`) in the same compose stack.
+    The container backend itself requires a host/CI CLI with rootless Podman and is
+    not run inside the compose container.
 - `examples/` uses the published `anylang@5.0.3`, `nanoid@6.0.2` (page fixture) and
   `prettier@3.10.3` (CLI example, `install: global`) tarballs; `make deps` downloads them into
   `examples/artifacts/` which is gitignored.
@@ -163,7 +182,11 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 - Never read `node_modules`; use public types, docs, and first-party code.
 - Definition of done (in order): `npm run typecheck` (tsc --noEmit) ->
   `npm test` (vitest run) -> `npm run build` (tsc -p tsconfig.build.json) ->
-  `make e2e` (Docker clean-room smoke stack over `examples/`).
+  `make e2e` (Docker clean-room smoke stack over `examples/`) ->
+  `make cli-test` (pack the smokehouse tarball and run the self-documenting
+  `examples/cli.yml` through the compose stack: installs the tarball as a global
+  stub and asserts the installed binary with expectations; `make pack` builds and
+  packs the tarball into `examples/artifacts/smokehouse.tgz`).
 - When presenting changes, attach the relevant verification subset and
   what to check; never declare done without it.
 - GitHub tracker workflow (dedup-first triage, issue/comment shapes, plan-vs-act mutations):

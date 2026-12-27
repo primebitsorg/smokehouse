@@ -8,8 +8,9 @@ PRETTIER_VERSION := 3.10.3
 ANYLANG_TARBALL := $(ARTIFACTS_DIR)/anylang-$(ANYLANG_VERSION).tgz
 NANOID_TARBALL := $(ARTIFACTS_DIR)/nanoid-$(NANOID_VERSION).tgz
 PRETTIER_TARBALL := $(ARTIFACTS_DIR)/prettier-$(PRETTIER_VERSION).tgz
+SMOKEHOUSE_TARBALL := $(ARTIFACTS_DIR)/smokehouse.tgz
 
-.PHONY: deps test e2e self-test matrix expect build clean
+.PHONY: deps pack test e2e e2e-containers cli-test self-test matrix expect build clean
 
 deps: $(ANYLANG_TARBALL) $(NANOID_TARBALL) $(PRETTIER_TARBALL)
 
@@ -34,8 +35,27 @@ test: node_modules
 build:
 	docker compose build
 
+# Build and pack the smokehouse CLI tarball for the CLI self-test. The packed
+# tarball uses a stable name so examples/cli.yml does not hard-code the version.
+pack: node_modules
+	npm run build
+	mkdir -p $(ARTIFACTS_DIR)
+	rm -f $(ARTIFACTS_DIR)/smokehouse-*.tgz $(SMOKEHOUSE_TARBALL)
+	npm pack --pack-destination $(ARTIFACTS_DIR) >/dev/null
+	mv $(ARTIFACTS_DIR)/smokehouse-*.tgz $(SMOKEHOUSE_TARBALL)
+
+# Self-document the CLI: install the packed tarball as a stub package and run
+# the installed binary with expectations inside the smokehouse container.
+cli-test: pack
+	docker compose run --rm --build -T smoke --config /src/cli.yml
+
 e2e: deps
 	docker compose run --rm --build -T smoke
+
+# Backend-selection demo in host mode inside the smokehouse container (Docker is
+# the safety boundary; container backends themselves need a host/CI rootless runtime).
+e2e-containers: deps
+	docker compose run --rm --build -T smoke --config /src/containers.yml
 
 self-test:
 	docker compose run --rm --build -T smoke --config /src/self.yml

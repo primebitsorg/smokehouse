@@ -121,13 +121,16 @@ const evaluateStepExpect = (
 	}
 };
 
-export async function runLifecycle(
-	ctx: RunContext,
-	request: RunRequest,
-): Promise<void> {
+export async function stageRunFiles(ctx: RunContext): Promise<void> {
 	await copyExample(ctx);
 	await materializeStubs(ctx, ctx.packages);
 	await injectStubManifest(ctx, ctx.packages);
+}
+
+export async function runSteps(
+	ctx: RunContext,
+	request: RunRequest,
+): Promise<void> {
 	await installGlobalPackages(ctx, ctx.packages);
 	await installDependencies(ctx);
 	const taskOutputs: string[] = [];
@@ -152,4 +155,12 @@ export async function runLifecycle(
 			throw new Error(formatAssertionFailure(assertion));
 		}
 	}
+}
+
+export async function runLifecycle(
+	ctx: RunContext,
+	request: RunRequest,
+): Promise<void> {
+	await stageRunFiles(ctx);
+	await runSteps(ctx, request);
 }

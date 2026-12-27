@@ -315,6 +315,20 @@ Field reference:
 | `page.serve`        | task             | `.`          | Directory inside the fixture to serve.                                                                                                                       |
 | `page.entry`        | task             | `index.html` | File opened in Chromium.                                                                                                                                     |
 
+### Container backend
+
+`backends:` can define `container` backends (see `ARCHITECTURE.md` for the exact schema):
+each run executes in its own ephemeral rootless container with an isolated network,
+filesystem and temp dir, so fixed ports never collide under `concurrency > 1`. The default
+environment image is `ghcr.io/primebitsorg/smokehouse:latest` (override with
+`environment.image` or build from `containerfile` + `context` + `buildArgs`). Caches are
+named runtime volumes (disabled by `cache: false` / `--no-cache`, cleared by
+`--flush-cache`). Container runs require a host or CI runner with rootless Podman (or an
+explicit `runtime: docker`); they cannot run inside the unprivileged smokehouse Docker
+image, and examples that need repo files outside the task directory must add `mounts`.
+`make e2e-containers` runs the host-mode backend-selection example
+(`examples/containers.yml`) inside the smokehouse container instead.
+
 ## Page contract example
 
 ```html
@@ -419,19 +433,23 @@ costs a download only once.
 
 `examples/` contains the demo manifest `smoke.yml` running against the published `anylang`
 package, `nanoid` (browser/react/peer examples) and a `peers:` matrix task, plus `self.yml`
-(tool/version self-tests via `make self-test`) and `matrix.yml` (complex Node × package-manager
-matrix plus a custom-matrix task via `make matrix`), and `expect.yml` (output assertions
-demo via `make expect`). `make deps` downloads the tarballs into `examples/artifacts/`
-(gitignored), `make test` runs the unit tests, and `make e2e` builds the image and runs the
-compose stack over `smoke.yml`. (`anylang` is a temporary stand-in for `transly`, whose 2.0.0
-ESM entry is broken; see the header of `examples/smoke.yml`.)
+(tool/version self-tests via `make self-test`), `matrix.yml` (complex Node × package-manager
+matrix plus a custom-matrix task via `make matrix`), `expect.yml` (output assertions
+demo via `make expect`), `containers.yml` (host-mode backend-selection demo via
+`make e2e-containers`), and `cli.yml` (self-documenting CLI test via `make cli-test`: packs
+the smokehouse tarball, installs it as a global stub and runs the installed binary with
+expectations). `make deps` downloads the tarballs into `examples/artifacts/` (gitignored),
+`make test` runs the unit tests, and `make e2e` builds the image and runs the compose stack
+over `smoke.yml`. (`anylang` is a temporary stand-in for `transly`, whose 2.0.0 ESM entry is
+broken; see the header of `examples/smoke.yml`.)
 
 ## Releasing
 
-Bump `version` in `package.json` on `main`: CI runs the tests and publishes `X.Y.Z`, `X.Y`, `X`,
-`latest` and `dev` to `ghcr.io/primebitsorg/smokehouse`, plus a `vX.Y.Z` GitHub release.
-Pull requests publish preview tags (`pr-<number>`, `pr-<number>-<sha>`, `dev`) for
-same-repository PRs.
+Bump `version` in `package.json` on `main`: CI runs the tests (unit tests plus the packed-CLI
+self-test `make cli-test`) and publishes `X.Y.Z`, `X.Y`, `X`, `latest` and `dev` to
+`ghcr.io/primebitsorg/smokehouse`, plus a `vX.Y.Z` GitHub release. Pull requests run the same
+tests and publish preview tags (`pr-<number>`, `pr-<number>-<sha>`, `dev`) for same-repository
+PRs.
 
 ## Limitations
 

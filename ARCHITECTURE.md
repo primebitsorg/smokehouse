@@ -149,9 +149,7 @@ tasks: # non-empty; declaration order is run order
   `network: pasta`; cache and mount paths must be distinct absolute container paths.
 - Container defaults: `runtime: podman`, `concurrency: 1`, environment image
   `DEFAULT_CONTAINER_IMAGE` (`ghcr.io/primebitsorg/smokehouse:latest`), runtime-default
-  network, null limits, cache enabled with the paths above, empty mounts. Container
-  backend execution is specified in *Execution backends* and lands after the host
-  backend (the current container factory reports a config error).
+  network, null limits, cache enabled with the paths above, empty mounts.
 
 ### Package manager targets (`pm`)
 
@@ -267,11 +265,48 @@ executes each run through a `RunnerBackend` selected per task:
   and normalized config.
 - `host` executes in the CLI environment (current lifecycle), is serial-only
   (`concurrency: 1`), and rejects container-only options.
-- `container` (specified, execution lands in the container phase): one rootless container
-  per run, per-run network/filesystem/PID isolation, configurable concurrency, cache
-  volumes (name derived from the resolved environment; `cache: false`, `--no-cache`,
-  `--flush-cache`), image or Containerfile+context environments, and optional extra
-  mounts.
+- `container` executes each run in one ephemeral rootless container (own network
+  namespace, filesystem, PID/IPC/UTS; fixed ports never collide):
+  - Runtime: `podman` (default; requires rootless) / `docker` / `auto` (probes podman then
+    docker for real usability via `info --format json`; never falls back to host). Podman
+    ignores `network: bridge`, Docker ignores `network: pasta`; defaults are `pasta`
+    (podman) / `bridge` (docker).
+  - Environment: `environment.image` (pulled via the runtime if missing) or
+    `containerfile` + `context` + `buildArgs` (built once per effective config into a local
+    `smokehouse-env:<configKey>` tag); resolved image id/digest go into provenance.
+  - Per-run flow: stage `workdir/` + `stubs/` on the host (as for host runs, with `file:`
+    refs pointing at container paths), create a container (`sleep infinity`, read-write
+    ephemeral layer, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `shm-size 1g`,
+    limits, labels), copy staged files into `/workdir` and `/stubs` before start, start it,
+    run the lifecycle steps through `exec` (`fnm exec --using=<node> -- <cmd>`) with a
+    constructed container env allowlist (`PATH`, `HOME=/root`, `FNM_DIR`, `XDG_CACHE_HOME`,
+    `npm_config_cache`, `PLAYWRIGHT_BROWSERS_PATH`, manager vars, `SMOKE_*`; `SMOKE_WORK` =
+    `SMOKE_SRC` = `/workdir`, `SMOKE_OUT` = `/out`), stream output into the host transcript
+    and evaluate `expect` on the host, write the failure log on the host, copy declared
+    artifacts out of the container (missing skipped, copy errors warn), and always remove
+    the container (`stop --time 5` → `kill` → `rm -f`). `network: none` / `cache: false`
+    follow the config.
+  - Mounts: only the per-run host artifact dir at `/out`, named cache volumes at their
+    configured container paths, and user `mounts` (named volume or `--src`-relative host
+    bind, optional `readOnly`). No source/workspace/CLI/socket/host-home mounts.
+  - Cache: named runtime volumes (not host dirs), labeled
+    `io.smokehouse.cache*`/`managed`, named from the effective config key + resolved image
+    key per cache kind (`fnm`, `pm`, `npm`, `xdg`, `browsers`). Default on; `cache: false`
+    disables; `--no-cache` disables for an invocation; `--flush-cache` removes the
+    environment's labeled cache volumes first. With cache enabled a short-lived
+    provisioning container runs `fnm install <version>` per unique Node version and
+    pnpm/Yarn prefix installs into the cache volumes once per group before runs; with cache
+    disabled each run container provisions its own toolchain.
+  - Lifecycle/safety: per-invocation session UUID, `0700` session dir under
+    `$XDG_RUNTIME_DIR/smokehouse-sessions` (or tmpdir) with exclusive lock and atomically
+    rewritten journal; container names/labels carry session/owner pid/boot id/run slug;
+    startup GC removes only smokehouse-labeled containers from dead/rebooted/lockless
+    sessions; a detached reaper process cleans session containers if the parent dies;
+    abort kills and removes active containers; `--keep` exports the container workdir to
+    the host run temp dir before the container is removed; containers are never kept.
+    Container backends require a host/CI-side CLI with a rootless runtime; the compose
+    `make e2e-containers` target runs a host-mode backend-selection config inside the
+    smokehouse container instead (Docker is the isolation boundary there).
 - Runs are grouped by effective backend config; each group's `prepare` runs once before
   any of its runs (host: Node `fnm install` dedup + pnpm/Yarn prefix provisioning), then a
   worker pool bounded by that config's `concurrency` executes the group. Auto concurrency
@@ -461,6 +496,8 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `--runs <dir>` / `SMOKE_RUNS` | `/tmp/smokehouse`      | Workspace root                        |
 | `--keep`                      | off                    | Keep workspaces after runs            |
 | `--task <name>`               | all                    | Run only this task                    |
+| `--no-cache`                  | off                    | Do not attach container cache volumes |
+| `--flush-cache`               | off                    | Remove environment cache volumes first |
 | `-h`, `--help`                | —                      | Usage                                 |
 | `FNM_DIR`                     | `/opt/fnm`             | Node runtime cache                    |
 
@@ -476,9 +513,13 @@ a summary (`N passed, M failed (of T)`).
 | `config.ts`    | Parse YAML, validate/normalize with zod (incl. `backends`/`policy`/task backend+overrides)                                   |
 | `policy.ts`    | Effective backend resolution (policy/task scopes, shallow override, switch reset), validation, config keys                    |
 | `backend.ts`   | `RunnerBackend` contract, capabilities, `RunRequest`/`RunResult`, provenance, backend factory types                         |
-| `backendfactory.ts` | Build backends from effective config (host; container wiring follows)                                                   |
+| `backendfactory.ts` | Build backends from effective config (host or container with injected runtime/reaper options)                            |
 | `hostbackend.ts` | Host backend: prepare (Node/pm provisioning) and execute (shared lifecycle, artifacts, cleanup)                            |
-| `runlifecycle.ts` | Run temp layout (`workdir`/`stubs`/`global`/`logs`), run context/env creation, lifecycle orchestration                  |
+| `containerruntime.ts` | `ContainerRuntime` contract + Podman/Docker CLI adapter (probe, images, volumes, containers, exec, copy, labels)       |
+| `containerbackend.ts` | Container backend: runtime/image/cache/provisioning in `prepare`, per-run container execution, artifacts, `--keep`, abort |
+| `session.ts` | Container session (UUID, lock, atomic journal, labels), stale session GC                                                   |
+| `reaper.ts` | Detached parent-death reaper process/launcher for session containers                                                       |
+| `runlifecycle.ts` | Run temp layout (`workdir`/`stubs`/`global`/`logs`), run context/env creation, staged-file + step lifecycle helpers       |
 | `nodeversions.ts` | Fetch Node release index/schedule; resolve `lts`/`latest`/numeric specs to concrete versions with dedupe                   |
 | `packagemanagers.ts` | Fetch pnpm/Yarn registry metadata; resolve PM versions per Node against `engines.node`; binary paths                      |
 | `peers.ts`     | Fetch peer package versions; resolve ranges into peer combinations; labels/slugs                                             |
@@ -528,6 +569,11 @@ keeps the browsers for examples).
 - Unit tests beside sources (`src/*.test.ts`, Vitest): `memfs` filesystem, fake command runner
   and node version manager, scripted outputs — no real FS, no real spawns.
 - End-to-end: the compose stack (`make e2e`) runs the demo `examples/` through the built image.
+- CLI self-test (`make cli-test`): `make pack` builds and packs the smokehouse tarball into
+  `examples/artifacts/smokehouse.tgz`; compose runs `examples/cli.yml` inside the smokehouse
+  container, installs that tarball as a global stub, and asserts the installed binary's help,
+  flags, nested run lifecycle, task filtering, `--keep` and error/exit-code behavior with
+  `expect`. It runs in CI before publish.
 
 ## Out of scope / planned
 

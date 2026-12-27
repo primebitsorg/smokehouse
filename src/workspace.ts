@@ -44,18 +44,20 @@ export function createRunEnv(
 	];
 	const basePath = deps.baseEnv.PATH ?? '';
 	const home = deps.baseEnv.HOME ?? '/root';
+	const cacheBase =
+		deps.baseEnv.XDG_CACHE_HOME ?? path.posix.join(home, '.cache');
 	const managerEnv: Record<string, string> = {};
 	if (options.packageManager.name === 'yarn') {
 		managerEnv.YARN_NODE_LINKER = 'node-modules';
 		managerEnv.YARN_ENABLE_GLOBAL_CACHE = 'true';
-		managerEnv.YARN_GLOBAL_FOLDER = path.posix.join(home, '.cache', 'yarn');
+		managerEnv.YARN_GLOBAL_FOLDER = path.posix.join(cacheBase, 'yarn');
 		managerEnv.YARN_ENABLE_IMMUTABLE_INSTALLS = 'false';
 		if (options.packageManager.ignoreScripts) {
 			managerEnv.YARN_ENABLE_SCRIPTS = 'false';
 		}
 	}
 	if (options.packageManager.name === 'pnpm') {
-		managerEnv.XDG_DATA_HOME = path.posix.join(home, '.cache', 'pnpm-data');
+		managerEnv.XDG_DATA_HOME = path.posix.join(cacheBase, 'pnpm-data');
 	}
 	return {
 		...deps.baseEnv,

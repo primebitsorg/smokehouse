@@ -28,6 +28,8 @@ export type CliOptions = {
 	runsDir: string;
 	keepRuns: boolean;
 	taskFilter: string | null;
+	noCache: boolean;
+	flushCache: boolean;
 	help: boolean;
 };
 
@@ -44,6 +46,8 @@ export function parseCliArgs(
 		runsDir: env.SMOKE_RUNS ?? '/tmp/smokehouse',
 		keepRuns: false,
 		taskFilter: null,
+		noCache: false,
+		flushCache: false,
 		help: false,
 	};
 	for (let index = 0; index < argv.length; index += 1) {
@@ -71,6 +75,12 @@ export function parseCliArgs(
 			case '--task':
 				options.taskFilter = argv[++index] ?? null;
 				break;
+			case '--no-cache':
+				options.noCache = true;
+				break;
+			case '--flush-cache':
+				options.flushCache = true;
+				break;
 			default:
 				throw new Error(`Unknown argument: ${String(arg)}`);
 		}
@@ -89,6 +99,8 @@ Options:
   --runs <dir>      Run workspaces directory  (default: $SMOKE_RUNS or /tmp/smokehouse)
   --task <name>     Run only this task
   --keep            Keep run workspaces after the run
+  --no-cache        Do not attach container cache volumes
+  --flush-cache     Remove the environment's cache volumes before running
   -h, --help        Show this help
 `;
 
@@ -141,7 +153,10 @@ export async function main(
 				fetchPackageManagerJson,
 			),
 			peerVersions: new HttpPeerVersionIndex(fetchPackageManagerJson),
-			backends: createBackendFactory(),
+			backends: createBackendFactory({
+				noCache: options.noCache,
+				flushCache: options.flushCache,
+			}),
 			availableParallelism: () => availableParallelism(),
 			paths: {
 				srcDir: options.srcDir,
