@@ -1,6 +1,6 @@
 {
 	"name": "smokehouse",
-	"version": "0.0.1",
+	"version": "0.0.2",
 	"description": "Clean-room smoke tests for npm packages before publish: install your packed tarball into a fresh consumer project and run real scenarios across Node.js versions, package managers, peer dependency ranges and isolated containers.",
 	"keywords": [
 		"npm",
@@ -42,7 +42,9 @@
 		"smokehouse": "./dist/cli.js"
 	},
 	"files": [
-		"dist"
+		"dist",
+		"LICENSE",
+		"README.md"
 	],
 	"engines": {
 		"node": ">=22"
