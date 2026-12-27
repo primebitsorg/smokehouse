@@ -7,8 +7,10 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 
 ## Product decisions
 
-- Package is **private** (`"private": true`); nothing is published to npm. Only the Docker
-  image is published, to GitHub Container Registry as `ghcr.io/primebitsorg/smokehouse`.
+- The CLI package is published to npm as `smokehouse` (Apache-2.0; `bin: smokehouse ->
+  dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, build,
+  `make e2e`, `make cli-test` and then `npm publish` (`prepack` rebuilds `dist/`). The Docker
+  image is published to GitHub Container Registry as `ghcr.io/primebitsorg/smokehouse`.
 - Image tags: `latest` = newest stable release only; `X.Y.Z` immutable + moving `X.Y`/`X`;
   `dev` = newest published image of any kind (including PR previews, do not pin); PR previews
   are `pr-<number>` and `pr-<number>-<sha>`. Releases are driven by the `package.json` version
