@@ -390,13 +390,14 @@ that need repo files outside the task directory must add `mounts`.
 
 To run the container backend **inside** the smokehouse Docker container, use the `nested`
 compose service (`make e2e-container-backend`, `examples/nested.yml`):
-`src/Dockerfile.podman` adds rootless [Podman](https://podman.io/) (`podman`,
-[uidmap](https://packages.ubuntu.com/noble/uidmap) with file capabilities instead of the
-setuid bit, [fuse-overlayfs](https://github.com/containers/fuse-overlayfs),
-[passt](https://passt.top/) for `pasta`, [buildah](https://github.com/containers/buildah))
-on top of the test image (`smokehouse:local`) and runs the CLI as a non-root `smoke` user
-with only `seccomp=unconfined`, `apparmor=unconfined` and `/dev/fuse` + `/dev/net/tun`
-exposed — no Docker socket, no added capabilities, no privileged mode. The host must allow
+`src/Dockerfile.podman` is a self-contained image with the smokehouse CLI and rootless
+[Podman](https://podman.io/) (`podman`, [uidmap](https://packages.ubuntu.com/noble/uidmap)
+with file capabilities instead of the setuid bit,
+[fuse-overlayfs](https://github.com/containers/fuse-overlayfs),
+[passt](https://passt.top/) for `pasta`, [buildah](https://github.com/containers/buildah)),
+and runs the CLI as a non-root `smoke` user with only `seccomp=unconfined`,
+`apparmor=unconfined`, `systempaths=unconfined` and `/dev/fuse` + `/dev/net/tun` exposed —
+no Docker socket, no added capabilities, no privileged mode. The host must allow
 unprivileged user namespaces and provide those device nodes (Linux host). Cgroups are
 disabled inside the nested service, so `limits:` is unsupported there. `make e2e-containers`
 still runs the host-mode backend-selection example (`examples/containers.yml`) instead.

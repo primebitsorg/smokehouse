@@ -316,8 +316,8 @@ executes each run through a `RunnerBackend` selected per task:
     abort kills and removes active containers; `--keep` exports the container workdir to
     the host run temp dir before the container is removed; containers are never kept.
     Container backends require a rootless runtime. Nested mode runs the CLI itself in the
-    compose `nested` service (`src/Dockerfile.podman`: built `FROM smokehouse:local`, adds
-    rootless Podman, `uidmap` helpers with file capabilities, `fuse-overlayfs`, `passt`,
+    compose `nested` service (`src/Dockerfile.podman`: self-contained image with the CLI
+    plus rootless Podman, `uidmap` helpers with file capabilities, `fuse-overlayfs`, `passt`,
     `buildah`; runs as the non-root `smoke` user with `seccomp=unconfined`,
     `apparmor=unconfined`, `/dev/fuse`, `/dev/net/tun`; no Docker socket, added capabilities
     or privileged mode) against `examples/nested.yml` (`make e2e-container-backend`); cgroups

@@ -21,9 +21,13 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   only — never `.ts` sources; build happens in a multi-stage Docker build. The Docker build
   packs the package (`npm pack`) and the runtime stage installs that tarball (`bin:
 smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact. Two
-  Dockerfiles: `src/Dockerfile` is the test image (build → runtime packs and installs the
-  tarball globally; compose `smoke` tags it `smokehouse:local`), `src/Dockerfile.podman` is
-  the nested-Podman image built `FROM smokehouse:local` (compose `nested`).
+  Dockerfiles, both self-contained (no cross-file image tag): `src/Dockerfile` is the test
+  image (build → runtime packs and installs the tarball globally; compose `smoke`), and
+  `src/Dockerfile.podman` is the nested-Podman image (build → nested: CLI + rootless
+  Podman; compose `nested`). Layer order keeps expensive steps first (base/apt/fnm/Podman/
+  user), then `package*.json` + `npm ci`, then `src` build/pack, then the CLI install and
+  verification checks, with a BuildKit npm cache mount (`--prefer-offline`) so a `src`
+  change does not redownload dependencies or reinstall the system packages.
 - `tsconfig.json` lives at the package root (typecheck, `noEmit`); `tsconfig.build.json`
   extends it and emits `dist/`. `vitest.config.ts` is package-local.
 - Caching uses compose **named** volumes under `/var/cache/smokehouse/`:
@@ -194,9 +198,10 @@ smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact. T
   - e2e is the compose stack (`make e2e`); `make e2e-containers` runs the host-mode
     backend-selection config (`examples/containers.yml`) in the same compose stack;
     `make e2e-container-backend` runs `examples/nested.yml` in the `nested` compose
-    service (`src/Dockerfile.podman`: rootless Podman as the non-root `smoke` user,
+    service (`src/Dockerfile.podman`: CLI + rootless Podman as the non-root `smoke` user,
     newuidmap/newgidmap via file capabilities, `seccomp=unconfined`,
-    `apparmor=unconfined`, `/dev/fuse`, `/dev/net/tun`, no socket or added capabilities),
+    `apparmor=unconfined`, `systempaths=unconfined`, `/dev/fuse`, `/dev/net/tun`, no socket
+    or added capabilities),
     where every task runs in a nested container; cgroups are disabled there, so `limits:`
     is unsupported.
 - `examples/` uses the published `anylang@5.0.3`, `nanoid@6.0.2` (page fixture) and

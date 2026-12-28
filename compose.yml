@@ -3,7 +3,6 @@ name: smokehouse
 services:
   smoke:
     init: true
-    image: smokehouse:local
     build:
       context: .
       dockerfile: src/Dockerfile

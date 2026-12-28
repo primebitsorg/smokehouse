@@ -66,7 +66,6 @@ e2e-containers: deps
 e2e-container-backend: deps
 	mkdir -p out/nested
 	chmod 0777 out/nested
-	docker compose build smoke
 	docker compose run --rm --build -T nested --config /mnt/smokehouse/src/nested.yml
 	test -n "$$(find out/nested -name nested.txt -print -quit)"
 
