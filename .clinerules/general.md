@@ -52,7 +52,9 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   2000 (`nested`), so the host user cannot `rm -rf` those files. Targets pre-create `out` as
   the host user and clean container-written directories through the root helper container in
   the Makefile (`make clean`, container targets); the helper fails hard if anything remains.
-  Never delete container-written directories with host `rm`.
+  Never delete container-written directories with host `rm`. Shell orchestration lives in
+  `scripts/run-configs.sh` and `scripts/clean-container-dir.sh`; the Makefile stays a thin
+  target menu.
 
 ## Runner mechanics
 
