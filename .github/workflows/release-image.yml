@@ -16,6 +16,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/primebitsorg/smokehouse
+  WORKER_IMAGE: ghcr.io/primebitsorg/smokehouse-worker
 
 jobs:
   release:
@@ -53,13 +54,18 @@ jobs:
         id: published
         run: |
           if docker buildx imagetools inspect "$IMAGE:${{ steps.version.outputs.version }}" >/dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "cli=true" >> "$GITHUB_OUTPUT"
           else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "cli=false" >> "$GITHUB_OUTPUT"
+          fi
+          if docker buildx imagetools inspect "$WORKER_IMAGE:${{ steps.version.outputs.version }}" >/dev/null 2>&1; then
+            echo "worker=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "worker=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build and push
-        if: steps.published.outputs.exists == 'false'
+      - name: Build and push CLI image
+        if: steps.published.outputs.cli == 'false'
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -76,11 +82,32 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=cli
+          cache-to: type=gha,mode=max,scope=cli
+
+      - name: Build and push worker image
+        if: steps.published.outputs.worker == 'false'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: src/Dockerfile.worker
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.WORKER_IMAGE }}:${{ steps.version.outputs.version }}
+            ${{ env.WORKER_IMAGE }}:${{ steps.version.outputs.minor }}
+            ${{ env.WORKER_IMAGE }}:${{ steps.version.outputs.major }}
+            ${{ env.WORKER_IMAGE }}:latest
+            ${{ env.WORKER_IMAGE }}:dev
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=worker
+          cache-to: type=gha,mode=max,scope=worker
 
       - name: Create GitHub release
-        if: steps.published.outputs.exists == 'false'
+        if: steps.published.outputs.cli == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

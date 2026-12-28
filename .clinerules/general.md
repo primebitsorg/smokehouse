@@ -9,25 +9,29 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 
 - The CLI package is published to npm as `smokehouse` (Apache-2.0; `bin: smokehouse ->
 dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, build,
-  `make e2e`, `make cli-test` and then `npm publish` (`prepack` rebuilds `dist/`). The Docker
-  image is published to GitHub Container Registry as `ghcr.io/primebitsorg/smokehouse`.
-- Image tags: `latest` = newest stable release only; `X.Y.Z` immutable + moving `X.Y`/`X`;
-  `dev` = newest published image of any kind (including PR previews, do not pin); PR previews
-  are `pr-<number>` and `pr-<number>-<sha>`. Releases are driven by the `package.json` version
-  on `main` (idempotent when the version tag already exists).
-- Base image is `mcr.microsoft.com/playwright:v1.52.0-noble` (already pulled; update later),
-  running Playwright `playwright@1.52.0` to match its Chromium.
-- TypeScript only. The runtime image contains compiled `dist/` + production `node_modules`
-  only — never `.ts` sources; build happens in a multi-stage Docker build. The Docker build
-  packs the package (`npm pack`) and the runtime stage installs that tarball (`bin:
-smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact. Two
-  Dockerfiles, both self-contained (no cross-file image tag): `src/Dockerfile` is the test
-  image (build → runtime packs and installs the tarball globally; compose `smoke`), and
-  `src/Dockerfile.podman` is the nested-Podman image (build → nested: CLI + rootless
-  Podman; compose `nested`). Layer order keeps expensive steps first (base/apt/fnm/Podman/
-  user), then `package*.json` + `npm ci`, then `src` build/pack, then the CLI install and
-  verification checks, with a BuildKit npm cache mount (`--prefer-offline`) so a `src`
-  change does not redownload dependencies or reinstall the system packages.
+  `make e2e`, `make cli-test` and then `npm publish` (`prepack` rebuilds `dist/`). Two Docker
+  images are published to GitHub Container Registry: the CLI `ghcr.io/primebitsorg/smokehouse`
+  and the worker task environment `ghcr.io/primebitsorg/smokehouse-worker`.
+- Image tags apply to both images: `latest` = newest stable release only; `X.Y.Z` immutable +
+  moving `X.Y`/`X`; `dev` = newest published image of any kind (including PR previews, do not
+  pin); PR previews are `pr-<number>` and `pr-<number>-<sha>`. Releases are driven by the
+  `package.json` version on `main` (idempotent when the version tag already exists; each image
+  is checked and published independently).
+- TypeScript only. The CLI image's runtime stage contains compiled `dist/` + production
+  `node_modules` only — never `.ts` sources; build happens in a multi-stage Docker build which
+  packs the package (`npm pack`) and installs that tarball (`bin: smokehouse`, `files: ["dist"]`),
+  so the image exercises the packaged artifact. Two Dockerfiles, both
+  self-contained: `src/Dockerfile` is the CLI image on `node:26-trixie-slim` (Node.js + fnm +
+  rootless Podman + `buildah` + Chromium system libraries via
+  `playwright@1.66.1 install-deps chromium`; default `USER root`, uid 2000 `smoke` ready for
+  nested compose extras; compose `smoke` and `nested`), and `src/Dockerfile.worker` is the
+  worker image on `debian:trixie-slim` (`DEFAULT_CONTAINER_IMAGE`; fnm + `git` + Chromium
+  system libraries derived from the same Playwright `install-deps` in a throwaway Node build
+  stage; no Node.js, no smokehouse, no Podman; root, no entrypoint). Layer order keeps
+  expensive steps first (base/apt/fnm/Podman/user), then `package*.json` + `npm ci`, then `src`
+  build/pack, then the CLI install and verification checks, with a BuildKit npm cache mount
+  (`--prefer-offline`) so a `src` change does not redownload dependencies or reinstall the
+  system packages.
 - `tsconfig.json` lives at the package root (typecheck, `noEmit`); `tsconfig.build.json`
   extends it and emits `dist/`. `vitest.config.ts` is package-local.
 - Caching uses compose **named** volumes under `/var/cache/smokehouse/`:
@@ -117,7 +121,7 @@ smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact. T
   and must not overlap each other). Container
   defaults: `runtime: podman` (rootless required; `docker`/`auto` via probe),
   concurrency 1 (or `auto` = `availableParallelism`), environment default
-  `DEFAULT_CONTAINER_IMAGE` (`ghcr.io/primebitsorg/smokehouse:latest`, in
+  `DEFAULT_CONTAINER_IMAGE` (`ghcr.io/primebitsorg/smokehouse-worker:latest`, in
   `src/config.ts`), cache enabled with default container paths (`cache: false`,
   `--no-cache`, `--flush-cache`), mounts [].
 - Container backend execution is exec-driven (no CLI/agent mounted): host stages
@@ -197,20 +201,24 @@ smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact. T
     Docker, reaper process or network in unit tests;
   - e2e is the compose stack (`make e2e`); `make e2e-containers` runs the host-mode
     backend-selection config (`examples/containers.yml`) in the same compose stack;
-    `make e2e-container-backend` runs `examples/nested.yml` in the `nested` compose
-    service (`src/Dockerfile.podman`: CLI + rootless Podman as the non-root `smoke` user,
-    newuidmap/newgidmap via file capabilities, `seccomp=unconfined`,
-    `apparmor=unconfined`, `systempaths=unconfined`, `/dev/fuse`, `/dev/net/tun`, no socket
-    or added capabilities),
-    where every task runs in a nested container; cgroups are disabled there, so `limits:`
-    is unsupported.
+    `make e2e-container-backend` builds the worker image (`src/Dockerfile.worker`), loads it
+    into nested Podman (`docker save ... | docker compose run --rm -T --entrypoint podman
+    nested load`), then runs `examples/nested.yml` in the `nested` compose service (CLI image
+    `src/Dockerfile`: Node + fnm + rootless Podman + buildah + Chromium system libs; compose
+    opts into the non-root `smoke` user (uid/gid 2000) with `user: "2000:2000"` and
+    `HOME=/home/smoke`, `seccomp=unconfined`, `apparmor=unconfined`, `systempaths=unconfined`,
+    `/dev/fuse`, `/dev/net/tun`, no socket or added capabilities), where every task runs in a
+    nested container from the worker image; cgroups are disabled there, so `limits:` is
+    unsupported.
 - `examples/` uses the published `anylang@5.0.3`, `nanoid@6.0.2` (page fixture) and
   `prettier@3.10.3` (CLI example, `install: global`) tarballs; `make deps` downloads them into
   `examples/artifacts/` which is gitignored.
-  `compose.yml` builds `./src/Dockerfile` with context = package root and mounts
-  `./examples:/mnt/smokehouse/src:ro`, `./out:/mnt/smokehouse/out` and the
-  `/var/cache/smokehouse/*` cache volumes; the `nested` service uses the same source mount,
-  `./out/nested:/mnt/smokehouse/out` and a `smoke-podman` volume at
+  `compose.yml` builds `smoke` and `nested` from `./src/Dockerfile` and the build-only
+  `worker` service from `./src/Dockerfile.worker` (`image: localhost/smokehouse-worker:local`)
+  with context = package root; mounts `./examples:/mnt/smokehouse/src:ro`,
+  `./out:/mnt/smokehouse/out` and the `/var/cache/smokehouse/*` cache volumes; the `nested`
+  service uses the same source mount, `./out/nested:/mnt/smokehouse/out`, `user:
+  "2000:2000"`, `HOME=/home/smoke` and a `smoke-podman` volume at
   `/home/smoke/.local/share/containers` (Podman graphroot, fixed uid 2000 user).
 
 # Commands & tooling

@@ -354,7 +354,7 @@ describe('ContainerBackend — prepare', () => {
 		const calls = podman.created.get('podman')?.calls;
 		expect(calls?.probes).toEqual(['podman']);
 		expect(calls?.images).toEqual([
-			'ghcr.io/primebitsorg/smokehouse:latest',
+			'ghcr.io/primebitsorg/smokehouse-worker:latest',
 		]);
 		expect(calls?.volumes).toHaveLength(5);
 		for (const volume of calls?.volumes ?? []) {
@@ -368,7 +368,7 @@ describe('ContainerBackend — prepare', () => {
 		expect(calls?.containers).toHaveLength(1);
 		const provisioning = calls?.containers[0];
 		expect(provisioning).toMatchObject({
-			image: 'ghcr.io/primebitsorg/smokehouse:latest',
+			image: 'ghcr.io/primebitsorg/smokehouse-worker:latest',
 			network: 'pasta',
 			entrypoint: '/bin/sleep',
 			command: ['infinity'],

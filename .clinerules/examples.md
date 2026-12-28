@@ -45,8 +45,9 @@ the example's own scripts must work in its directory without smokehouse.
 
 Container environment fixtures (Containerfiles built by a `container` backend's
 `environment.containerfile`) live under `examples/environments/<name>/` next to the
-build context they use, and manifests reference them by `--src`-relative paths
-(e.g. `examples/nested.yml` → `environments/node-fnm`). They are not task examples.
+build context they use, and manifests reference them by `--src`-relative paths. They are not
+task examples; the nested example uses the locally built worker image
+(`src/Dockerfile.worker`) instead.
 
 ## Adding or changing an example
 

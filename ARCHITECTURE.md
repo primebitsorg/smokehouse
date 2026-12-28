@@ -24,7 +24,8 @@ Consequences of that thesis:
 - Smokehouse is not a test framework, not a CI system, not a container orchestrator. Docker
   Compose provides the substrate; smokehouse encodes the package-verification protocol that
   compose does not: tarball substitution with transitive `overrides`, read-only source, fresh
-  workspaces, a Node matrix in one run, browser-ready image, uniform exit code and summary.
+  workspaces, a Node matrix in one run, Chromium system libraries in the images, uniform exit
+  code and summary.
 - Container services (databases, queues) are out of scope: real containers belong to real
   compose; background processes belong to the example's own scripts.
 
@@ -70,7 +71,7 @@ backends: # optional named execution backends; built-in default is host
     runtime: podman # podman (default) | docker | auto
     concurrency: 4 # number >= 1 | auto (default 1)
     environment: # optional; default image is DEFAULT_CONTAINER_IMAGE
-      image: ghcr.io/primebitsorg/smokehouse:latest
+      image: ghcr.io/primebitsorg/smokehouse-worker:latest
     # or: { containerfile, context, buildArgs }
     network: pasta # podman: pasta | none; docker: bridge | none
     limits: { memory: 4g, cpus: 2, pids: 512 }
@@ -148,7 +149,7 @@ concurrency?, environment?, network?, limits?, cache?, mounts? }`; unknown keys 
   options and `concurrency > 1`; `podman` rejects `network: bridge`, `docker` rejects
   `network: pasta`; cache and mount paths must be distinct absolute container paths.
 - Container defaults: `runtime: podman`, `concurrency: 1`, environment image
-  `DEFAULT_CONTAINER_IMAGE` (`ghcr.io/primebitsorg/smokehouse:latest`), runtime-default
+  `DEFAULT_CONTAINER_IMAGE` (`ghcr.io/primebitsorg/smokehouse-worker:latest`), runtime-default
   network, null limits, cache enabled with the paths above, empty mounts.
 
 ### Package manager targets (`pm`)
@@ -316,14 +317,19 @@ executes each run through a `RunnerBackend` selected per task:
     abort kills and removes active containers; `--keep` exports the container workdir to
     the host run temp dir before the container is removed; containers are never kept.
     Container backends require a rootless runtime. Nested mode runs the CLI itself in the
-    compose `nested` service (`src/Dockerfile.podman`: self-contained image with the CLI
-    plus rootless Podman, `uidmap` helpers with file capabilities, `fuse-overlayfs`, `passt`,
-    `buildah`; runs as the non-root `smoke` user with `seccomp=unconfined`,
-    `apparmor=unconfined`, `/dev/fuse`, `/dev/net/tun`; no Docker socket, added capabilities
+    compose `nested` service (`src/Dockerfile`: Node.js + fnm + rootless Podman with `uidmap`
+    helpers via file capabilities, `fuse-overlayfs`, `passt`, `buildah`, Chromium system
+    libraries; compose opts into the non-root `smoke` user (uid/gid 2000) via `user:
+    "2000:2000"` and `HOME=/home/smoke`, with `seccomp=unconfined`, `apparmor=unconfined`,
+    `systempaths=unconfined`, `/dev/fuse`, `/dev/net/tun`; no Docker socket, added capabilities
     or privileged mode) against `examples/nested.yml` (`make e2e-container-backend`); cgroups
-    are disabled there, so `limits:` is not supported. `make e2e-containers` remains the
-    host-mode backend-selection demo inside the default `smoke` service (Docker is the
-    isolation boundary there).
+    are disabled there, so `limits:` is not supported, and the worker task image cannot run
+    nested Podman by design (`--cap-drop=ALL --security-opt=no-new-privileges` breaks rootless
+    uid mapping). The nested manifest uses the worker image (`src/Dockerfile.worker`, the
+    `DEFAULT_CONTAINER_IMAGE` default) built locally and loaded into nested Podman
+    (`docker save ... | podman load`). `make e2e-containers` remains the host-mode
+    backend-selection demo inside the default `smoke` service (Docker is the isolation
+    boundary there).
 - Runs are grouped by effective backend config; each group's `prepare` runs once before
   any of its runs (host: Node `fnm install` dedup + pnpm/Yarn prefix provisioning), then a
   worker pool bounded by that config's `concurrency` executes the group. Auto concurrency

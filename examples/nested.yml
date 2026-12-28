@@ -1,9 +1,10 @@
 # Container-backend run inside the smokehouse Docker container
 # (`make e2e-container-backend`): the CLI itself runs in the `nested` compose
 # service as a non-root user and starts rootless Podman containers for every
-# task. The environment is a minimal Containerfile image with fnm; Node.js and
-# package managers are provisioned into the nested cache volumes at run time.
-# Nested Podman has cgroups disabled, so `limits:` is not supported here.
+# task. The task environment is the worker image built locally from
+# `src/Dockerfile.worker` and loaded into nested Podman by the Makefile; Node.js
+# and package managers are provisioned into the nested cache volumes at run
+# time. Nested Podman has cgroups disabled, so `limits:` is not supported here.
 node: 22
 
 backends:
@@ -12,8 +13,7 @@ backends:
     runtime: podman
     concurrency: 1
     environment:
-      containerfile: environments/node-fnm/Containerfile
-      context: environments/node-fnm
+      image: localhost/smokehouse-worker:local
 
 policy:
   backend: podman
@@ -44,3 +44,18 @@ tasks:
     run:
       - mkdir -p dist && printf 'nested-ok\n' > dist/nested.txt
     artifacts: [dist/nested.txt]
+
+  # Worker image minimality: the CLI drives the container from outside, so the
+  # task environment has no smokehouse and no system Node.js (fnm provisions the
+  # requested version into the cache volume, fnm itself is installed).
+  - name: worker-minimal
+    run:
+      - command: "sh -c 'command -v smokehouse || echo no-smokehouse'"
+        expect:
+          contains: no-smokehouse
+      - command: "sh -c 'test ! -e /usr/local/bin/node && echo no-system-node'"
+        expect:
+          contains: no-system-node
+      - command: command -v fnm
+        expect:
+          contains: fnm

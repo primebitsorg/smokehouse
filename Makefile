@@ -33,8 +33,7 @@ test: node_modules
 	npm test
 
 build:
-	docker compose build smoke
-	docker compose build nested
+	docker compose build smoke nested worker
 
 # Build and pack the smokehouse CLI tarball for the CLI self-test. The packed
 # tarball uses a stable name so examples/cli.yml does not hard-code the version.
@@ -62,11 +61,15 @@ e2e-containers: deps
 # Container backend inside the smokehouse container: the `nested` compose
 # service runs rootless Podman as a non-root user with only seccomp/AppArmor
 # relaxed, /dev/fuse and /dev/net/tun exposed, and no Docker socket or added
-# capabilities; every task runs in its own nested container.
+# capabilities; every task runs in its own nested container. The worker image
+# (the `container` backend's default task environment) is built locally and
+# loaded into the nested Podman store, exactly as a user would load it.
 e2e-container-backend: deps
 	mkdir -p out/nested
 	chmod 0777 out/nested
-	docker compose run --rm --build -T nested --config /mnt/smokehouse/src/nested.yml
+	docker compose build worker nested
+	docker save localhost/smokehouse-worker:local | docker compose run --rm -T --entrypoint podman nested load
+	docker compose run --rm -T nested --config /mnt/smokehouse/src/nested.yml
 	test -n "$$(find out/nested -name nested.txt -print -quit)"
 
 self-test:

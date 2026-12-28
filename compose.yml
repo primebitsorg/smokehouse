@@ -16,8 +16,20 @@ services:
       # package manager versions provisioned on demand (npm-installed prefixes)
       - smoke-pm:/var/cache/smokehouse/pm
 
+  # Worker image built locally for the nested container-backend run
+  # (`make e2e-container-backend`): `make` saves it and loads it into the
+  # nested Podman store (`podman load`), where tasks start from it as their
+  # default task environment. Build-only service — never run directly.
+  worker:
+    build:
+      context: .
+      dockerfile: src/Dockerfile.worker
+    image: localhost/smokehouse-worker:local
+
   # Nested container-backend run (`make e2e-container-backend`): the CLI runs
-  # as a non-root user and starts rootless Podman containers for every task.
+  # as the non-root user and starts rootless Podman containers for every task.
+  # The CLI image carries Podman; the compose extras below opt into the
+  # non-root `smoke` user (uid/gid 2000) and the devices rootless Podman needs.
   # No Docker socket, no added capabilities, no privileged mode — only seccomp
   # and AppArmor are relaxed (rootless Podman runs `unshare`/`mount` inside its
   # own user namespace) and the two devices it needs are exposed:
@@ -26,7 +38,10 @@ services:
     init: true
     build:
       context: .
-      dockerfile: src/Dockerfile.podman
+      dockerfile: src/Dockerfile
+    user: "2000:2000"
+    environment:
+      HOME: /home/smoke
     devices:
       - /dev/fuse
       - /dev/net/tun

@@ -180,7 +180,7 @@ export type SmokeConfig = {
 export const DEFAULT_NODE_VERSION = '22';
 export const DEFAULT_TIMEOUT_MS = 120_000;
 export const DEFAULT_CONTAINER_IMAGE =
-	'ghcr.io/primebitsorg/smokehouse:latest';
+	'ghcr.io/primebitsorg/smokehouse-worker:latest';
 
 const nodeSpecPattern = /^(?:v?\d+(?:\.\d+){0,2}|lts|latest)$/i;
 const nodeValueSchema = z.union([
