@@ -6,15 +6,18 @@ services:
     build:
       context: .
       dockerfile: src/Dockerfile
+    image: localhost/smokehouse-cli:local
     volumes:
       - ./examples:/mnt/smokehouse/src:ro
       - ./out:/mnt/smokehouse/out
-      - smoke-fnm:/var/cache/smokehouse/fnm
-      - smoke-npm:/var/cache/smokehouse/npm
-      - smoke-cache:/var/cache/smokehouse/xdg
-      - smoke-browsers:/var/cache/smokehouse/browsers
+      # Cache sources default to named volumes; CI overrides them with host
+      # directories (SMOKE_*_CACHE) so actions/cache can persist them.
+      - ${SMOKE_FNM_CACHE:-smoke-fnm}:/var/cache/smokehouse/fnm
+      - ${SMOKE_NPM_CACHE:-smoke-npm}:/var/cache/smokehouse/npm
+      - ${SMOKE_XDG_CACHE:-smoke-cache}:/var/cache/smokehouse/xdg
+      - ${SMOKE_BROWSERS_CACHE:-smoke-browsers}:/var/cache/smokehouse/browsers
       # package manager versions provisioned on demand (npm-installed prefixes)
-      - smoke-pm:/var/cache/smokehouse/pm
+      - ${SMOKE_PM_CACHE:-smoke-pm}:/var/cache/smokehouse/pm
 
   # Worker image built locally for the nested container-backend run
   # (`make e2e-container-backend`): `make` saves it and loads it into the
@@ -39,6 +42,7 @@ services:
     build:
       context: .
       dockerfile: src/Dockerfile
+    image: localhost/smokehouse-cli:local
     user: "2000:2000"
     environment:
       HOME: /home/smoke

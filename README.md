@@ -509,20 +509,25 @@ package, `nanoid` (browser/react/peer examples) and a `peers:` matrix task, plus
 (tool/version self-tests via `make self-test`), `matrix.yml` (complex Node × package-manager
 matrix plus a custom-matrix task via `make matrix`), `expect.yml` (output assertions
 demo via `make expect`), `containers.yml` (host-mode backend-selection demo via
-`make e2e-containers`), and `cli.yml` (self-documenting CLI test via `make cli-test`: packs
-the smokehouse tarball, installs it as a global stub and runs the installed binary with
+`make e2e-containers`), `nested.yml` (nested rootless Podman via
+`make e2e-container-backend`), and `cli.yml` (self-documenting CLI test via `make cli-test`:
+packs the smokehouse tarball, installs it as a global stub and runs the installed binary with
 expectations). `make deps` downloads the tarballs into `examples/artifacts/` (gitignored),
-`make test` runs the unit tests, and `make e2e` builds the image and runs the compose stack
-over `smokehouse.yml`. (`anylang` is a temporary stand-in for `transly`, whose 2.0.0 ESM entry is
-broken; see the header of `examples/smokehouse.yml`.)
+`make test` runs the unit tests, `make e2e` builds the image and runs the compose stack over
+`smokehouse.yml`, and `make examples` runs every host-mode example manifest
+(`e2e-containers`, `self-test`, `matrix`, `expect` and `e2e`). (`anylang` is a temporary
+stand-in for `transly`, whose 2.0.0 ESM entry is broken; see the header of
+`examples/smokehouse.yml`.)
 
 ## Releasing
 
-Bump `version` in `package.json` on `main`: CI runs the tests (unit tests plus the packed-CLI
-self-test `make cli-test`) and publishes `X.Y.Z`, `X.Y`, `X`, `latest` and `dev` to both
-`ghcr.io/primebitsorg/smokehouse` (CLI) and `ghcr.io/primebitsorg/smokehouse-worker` (worker),
-plus a `vX.Y.Z` GitHub release. Pull requests run the same tests and publish preview tags
-(`pr-<number>`, `pr-<number>-<sha>`, `dev`) for same-repository PRs.
+Bump `version` in `package.json` on `main`: CI runs the reusable test suite — unit tests, the
+packed-CLI self-test (`make cli-test`) and every example manifest (`make examples`,
+`make e2e-container-backend`) — and only then publishes `X.Y.Z`, `X.Y`, `X`, `latest` and
+`dev` to both `ghcr.io/primebitsorg/smokehouse` (CLI) and
+`ghcr.io/primebitsorg/smokehouse-worker` (worker), plus a `vX.Y.Z` GitHub release. Pull
+requests run the same suite and publish preview tags (`pr-<number>`, `pr-<number>-<sha>`,
+`dev`) for same-repository PRs.
 
 Publish the CLI package to npm with `npm run release` (requires `npm login` and Docker on the
 machine): it runs `typecheck`, unit tests, `build`, `make cli-test`, then `npm publish`
@@ -538,11 +543,11 @@ Smokehouse is licensed under Apache-2.0; see [`LICENSE`](LICENSE).
 
 ## Limitations
 
-- The Docker image and the `container` backend are Linux containers only. The `host` backend
+- The Docker images and the `container` backend are Linux containers only. The `host` backend
   runs wherever Node.js 22+, `fnm`, bash and `tar` are available.
 - The `container` backend requires a rootless runtime: a host/CI-side CLI with rootless
   Podman (or explicit `runtime: docker`), or the compose `nested` service described above
-  (`src/Dockerfile.podman`; `limits:` unsupported there because cgroups are disabled).
+  (`src/Dockerfile`; `limits:` unsupported there because cgroups are disabled).
 - Steps inside one run are sequential; concurrency is per backend (`host` is serial,
   `concurrency: 1`; `container` supports a number or `auto`).
 
