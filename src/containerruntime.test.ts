@@ -21,8 +21,8 @@ const spec: ContainerCreateSpec = {
 	name: 'smokehouse-x',
 	labels: { a: 'b' },
 	mounts: [
-		{ source: '/host/out', target: '/out', readOnly: false },
-		{ source: 'vol', target: '/cache', readOnly: true },
+		{ source: '/host/out', target: '/tmp/smokehouse/out', readOnly: false },
+		{ source: 'vol', target: '/var/cache/fixtures', readOnly: true },
 	],
 	network: 'pasta',
 	limits: { memory: '4g', cpus: 2, pids: 512 },
@@ -40,9 +40,9 @@ describe('container runtime argument builders', () => {
 			'--label',
 			'a=b',
 			'-v',
-			'/host/out:/out',
+			'/host/out:/tmp/smokehouse/out',
 			'-v',
-			'vol:/cache:ro',
+			'vol:/var/cache/fixtures:ro',
 			'--network',
 			'pasta',
 			'--memory',
@@ -172,7 +172,11 @@ describe('CliContainerRuntime — probe and images', () => {
 				}
 				return ok(
 					JSON.stringify([
-						{ Id: 'sha256:abc', RepoDigests: ['repo@sha256:def'] },
+						{
+							Id: 'sha256:abc',
+							RepoDigests: ['repo@sha256:def'],
+							Config: { Env: ['PATH=/usr/local/bin:/usr/bin', 'LANG=C'] },
+						},
 					]),
 				);
 			}
@@ -187,7 +191,11 @@ describe('CliContainerRuntime — probe and images', () => {
 
 		const info = await runtime.ensureImage('repo:latest', { timeoutMs: 1000 });
 
-		expect(info).toEqual({ imageId: 'sha256:abc', digest: 'sha256:def' });
+		expect(info).toEqual({
+			imageId: 'sha256:abc',
+			digest: 'sha256:def',
+			envPath: '/usr/local/bin:/usr/bin',
+		});
 		expect(runner.calls.map((call) => call.args[0])).toEqual([
 			'image',
 			'pull',
@@ -214,18 +222,22 @@ describe('CliContainerRuntime — probe and images', () => {
 				containerfile: '/src/smoke/Containerfile',
 				context: '/src/smoke',
 				buildArgs: { BROWSER: 'chromium' },
-				tag: 'smokehouse-env:key',
+				tag: 'localhost/smokehouse-env:key',
 			},
 			{ timeoutMs: 1000 },
 		);
 
-		expect(info).toEqual({ imageId: 'sha256:built', digest: null });
+		expect(info).toEqual({
+			imageId: 'sha256:built',
+			digest: null,
+			envPath: null,
+		});
 		expect(runner.calls[0]?.args).toEqual([
 			'build',
 			'-f',
 			'/src/smoke/Containerfile',
 			'-t',
-			'smokehouse-env:key',
+			'localhost/smokehouse-env:key',
 			'--build-arg',
 			'BROWSER=chromium',
 			'/src/smoke',
@@ -299,14 +311,14 @@ describe('CliContainerRuntime — volumes, containers and exec', () => {
 		const result = await runtime.execInContainer(
 			'cid-1',
 			['bash', '-c', 'exit 3'],
-			{ cwd: '/workdir', env: { FOO: 'bar' }, timeoutMs: 500 },
+			{ cwd: '/tmp/smokehouse/work', env: { FOO: 'bar' }, timeoutMs: 500 },
 		);
 		expect(result).toEqual({ exitCode: 3, stdout: 'out', stderr: 'err' });
 		const execCall = runner.calls.find((call) => call.args[0] === 'exec');
 		expect(execCall?.args).toEqual([
 			'exec',
 			'-w',
-			'/workdir',
+			'/tmp/smokehouse/work',
 			'-e',
 			'FOO=bar',
 			'cid-1',
@@ -318,23 +330,23 @@ describe('CliContainerRuntime — volumes, containers and exec', () => {
 		await runtime.copyIntoContainer(
 			'cid-1',
 			'/host/work',
-			'/workdir',
+			'/tmp/smokehouse/work',
 			{ timeoutMs: 1000 },
 		);
 		await runtime.copyFromContainer(
 			'cid-1',
-			'/workdir/report.txt',
+			'/tmp/smokehouse/work/report.txt',
 			'/out/report.txt',
 			{ timeoutMs: 1000 },
 		);
 		expect(runner.calls[2]?.args).toEqual([
 			'cp',
 			'/host/work',
-			'cid-1:/workdir',
+			'cid-1:/tmp/smokehouse/work',
 		]);
 		expect(runner.calls[3]?.args).toEqual([
 			'cp',
-			'cid-1:/workdir/report.txt',
+			'cid-1:/tmp/smokehouse/work/report.txt',
 			'/out/report.txt',
 		]);
 

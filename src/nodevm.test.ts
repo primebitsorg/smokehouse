@@ -12,7 +12,11 @@ describe('FnmNodeVersionManager', () => {
 			stdout: '',
 			stderr: '',
 		}));
-		const manager = new FnmNodeVersionManager(runner, '/opt/fnm', BASE_ENV);
+		const manager = new FnmNodeVersionManager(
+			runner,
+			'/var/cache/fnm',
+			BASE_ENV,
+		);
 		await manager.ensure('22');
 		expect(runner.calls).toEqual([
 			{
@@ -23,12 +27,27 @@ describe('FnmNodeVersionManager', () => {
 					env: {
 						PATH: '/usr/local/bin:/usr/bin',
 						HOME: '/root',
-						FNM_DIR: '/opt/fnm',
+						FNM_DIR: '/var/cache/fnm',
 						FNM_LOGLEVEL: 'error',
 					},
 				},
 			},
 		]);
+	});
+
+	it('leaves FNM_DIR to fnm when no fnm directory is configured', async () => {
+		const runner = createFakeCommandRunner(() => ({
+			exitCode: 0,
+			stdout: '',
+			stderr: '',
+		}));
+		const manager = new FnmNodeVersionManager(runner, null, BASE_ENV);
+		await manager.ensure('22');
+		expect(runner.calls[0]?.options.env).toEqual({
+			PATH: '/usr/local/bin:/usr/bin',
+			HOME: '/root',
+			FNM_LOGLEVEL: 'error',
+		});
 	});
 
 	it('throws when installation fails', async () => {
@@ -37,7 +56,11 @@ describe('FnmNodeVersionManager', () => {
 			stdout: '',
 			stderr: 'no network',
 		}));
-		const manager = new FnmNodeVersionManager(runner, '/opt/fnm', BASE_ENV);
+		const manager = new FnmNodeVersionManager(
+			runner,
+			'/var/cache/fnm',
+			BASE_ENV,
+		);
 		await expect(manager.ensure('22')).rejects.toThrow('fnm install 22 failed');
 	});
 
@@ -47,7 +70,11 @@ describe('FnmNodeVersionManager', () => {
 			stdout: 'v22.1.0',
 			stderr: '',
 		}));
-		const manager = new FnmNodeVersionManager(runner, '/opt/fnm', BASE_ENV);
+		const manager = new FnmNodeVersionManager(
+			runner,
+			'/var/cache/fnm',
+			BASE_ENV,
+		);
 		const result = await manager.exec('22', 'node', ['-v'], {
 			cwd: '/work',
 			env: { PATH: '/usr/bin', FNM_DIR: '/wrong' },
@@ -62,7 +89,7 @@ describe('FnmNodeVersionManager', () => {
 					env: {
 						PATH: '/usr/bin',
 						HOME: '/root',
-						FNM_DIR: '/opt/fnm',
+						FNM_DIR: '/var/cache/fnm',
 						FNM_LOGLEVEL: 'error',
 					},
 				},

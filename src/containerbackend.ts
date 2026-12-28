@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, type Hash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -13,6 +13,18 @@ import type {
 	RunnerBackend,
 } from './backend.js';
 import type { ContainerBackendConfig } from './config.js';
+import {
+	CONTAINER_GLOBAL_DIR,
+	CONTAINER_HOME_DIR,
+	CONTAINER_OUT_DIR,
+	CONTAINER_PATH_FALLBACK,
+	CONTAINER_SRC_DIR,
+	CONTAINER_STUBS_DIR,
+	CONTAINER_TMP_DIR,
+	CONTAINER_WORK_DIR,
+	CONTAINER_WORKSPACE_ROOT,
+	isReservedContainerPath,
+} from './containerpaths.js';
 import type { RunContext, RunDeps, RunPaths, RunnerPaths } from './context.js';
 import {
 	createCliContainerRuntime,
@@ -60,34 +72,25 @@ export type BackendFactoryOptions = {
 	flushCache?: boolean;
 };
 
-const CONTAINER_WORK_DIR = '/workdir';
-const CONTAINER_STUBS_DIR = '/stubs';
-const CONTAINER_GLOBAL_DIR = '/global';
-const CONTAINER_OUT_DIR = '/out';
-const CONTAINER_SRC_DIR = '/workdir';
-const CONTAINER_HOME = '/root';
-const CONTAINER_PATH =
-	'/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 const CONTAINER_SHM_SIZE = '1g';
 const PROVISION_TIMEOUT_MS = 600_000;
 const IMAGE_PULL_TIMEOUT_MS = 600_000;
 const IMAGE_BUILD_TIMEOUT_MS = 900_000;
 const CACHE_KINDS = ['fnm', 'pm', 'npm', 'xdg', 'browsers'] as const;
 type CacheKind = (typeof CACHE_KINDS)[number];
-const RESERVED_CONTAINER_PATHS = new Set([
-	CONTAINER_WORK_DIR,
-	CONTAINER_STUBS_DIR,
-	CONTAINER_GLOBAL_DIR,
-	CONTAINER_OUT_DIR,
-]);
 
 const createContainerRunPaths = (
 	paths: RunnerPaths,
 	runSlug: string,
 ): RunPaths => {
 	const host = createHostRunPaths(paths, runSlug);
+	// Host staging mirrors the container workspace so it can be copied into the
+	// container with a single `cp` of `<runDir>/container` to `/tmp/smokehouse`.
+	const containerRoot = path.posix.join(host.runDir, 'container');
 	return {
 		...host,
+		workDir: path.posix.join(containerRoot, 'work'),
+		stubsDir: path.posix.join(containerRoot, 'stubs'),
 		exec: {
 			workDir: CONTAINER_WORK_DIR,
 			stubsDir: CONTAINER_STUBS_DIR,
@@ -97,6 +100,9 @@ const createContainerRunPaths = (
 		},
 	};
 };
+
+const hostRunDir = (runPaths: RunPaths, name: string): string =>
+	path.posix.join(runPaths.runDir, name);
 
 const imageKeyFor = (info: ImageInfo): string =>
 	createHash('sha256')
@@ -119,7 +125,7 @@ const createContainerNodeVersionManager = (
 			id,
 			['fnm', 'install', version],
 			{
-				cwd: '/',
+				cwd: CONTAINER_TMP_DIR,
 				env: baseEnv,
 				timeoutMs: PROVISION_TIMEOUT_MS,
 				signal: options?.signal,
@@ -168,6 +174,10 @@ export class ContainerBackend implements RunnerBackend {
 	private imageRef: string | null = null;
 
 	private imageInfo: ImageInfo | null = null;
+
+	private imagePath: string | null = null;
+
+	private imageCacheKey: string | null = null;
 
 	private cacheVolumeNames: Record<CacheKind, string> | null = null;
 
@@ -253,11 +263,15 @@ export class ContainerBackend implements RunnerBackend {
 		return this.config.cache.enabled && this.options.noCache !== true;
 	}
 
+	private containerPath(): string {
+		return this.imagePath ?? CONTAINER_PATH_FALLBACK;
+	}
+
 	private containerBaseEnv(): Record<string, string | undefined> {
 		const paths = this.config.cache.paths;
 		return {
-			HOME: CONTAINER_HOME,
-			PATH: CONTAINER_PATH,
+			HOME: CONTAINER_TMP_DIR,
+			PATH: this.containerPath(),
 			LANG: 'C.UTF-8',
 			FNM_DIR: paths.fnm,
 			FNM_LOGLEVEL: 'error',
@@ -270,17 +284,17 @@ export class ContainerBackend implements RunnerBackend {
 	private validateContainerPaths(): void {
 		if (this.config.cache.enabled) {
 			for (const [kind, target] of Object.entries(this.config.cache.paths)) {
-				if (RESERVED_CONTAINER_PATHS.has(target)) {
+				if (isReservedContainerPath(target)) {
 					throw new Error(
-						`cache.${kind} path "${target}" conflicts with a reserved container path`,
+						`cache.${kind} path "${target}" conflicts with the container workspace`,
 					);
 				}
 			}
 		}
 		for (const [index, mount] of this.config.mounts.entries()) {
-			if (RESERVED_CONTAINER_PATHS.has(mount.path)) {
+			if (isReservedContainerPath(mount.path)) {
 				throw new Error(
-					`mounts[${index}].path "${mount.path}" conflicts with a reserved container path`,
+					`mounts[${index}].path "${mount.path}" conflicts with the container workspace`,
 				);
 			}
 		}
@@ -390,7 +404,7 @@ export class ContainerBackend implements RunnerBackend {
 		const context = path.resolve(
 			path.posix.join(this.context.paths.srcDir, environment.context),
 		);
-		const tag = `smokehouse-env:${this.effective.configKey}`;
+		const tag = `localhost/smokehouse-env:${this.effective.configKey}`;
 		const info = await runtime.buildImage(
 			{
 				containerfile,
@@ -411,12 +425,66 @@ export class ContainerBackend implements RunnerBackend {
 		if (this.imageInfo === null) {
 			throw new Error('Container image is not resolved');
 		}
-		const imageKey = imageKeyFor(this.imageInfo);
+		const imageKey = this.imageCacheKey ?? imageKeyFor(this.imageInfo);
 		const names = {} as Record<CacheKind, string>;
 		for (const kind of CACHE_KINDS) {
 			names[kind] = `smokehouse-${this.effective.configKey}-${imageKey}-${kind}`;
 		}
 		return names;
+	}
+
+	private async hashContextDirectory(
+		dir: string,
+		relative: string,
+		hash: Hash,
+	): Promise<void> {
+		const entries = [...(await this.context.fs.listDir(dir))].sort((left, right) =>
+			left.name.localeCompare(right.name),
+		);
+		for (const entry of entries) {
+			const childRelative =
+				relative.length === 0 ? entry.name : `${relative}/${entry.name}`;
+			const childPath = path.posix.join(dir, entry.name);
+			hash.update(`${entry.directory ? 'd' : 'f'}:${childRelative}\0`);
+			if (entry.directory) {
+				await this.hashContextDirectory(childPath, childRelative, hash);
+			} else {
+				hash.update(await this.context.fs.readBytes(childPath));
+			}
+			hash.update('\0');
+		}
+	}
+
+	// Cache volumes are keyed by the image identity. Locally built images get a
+	// new image id on every build, so for `containerfile` environments the key is
+	// derived from the build inputs instead: identical inputs keep the same cache
+	// volumes across runs.
+	private async resolveImageCacheKey(): Promise<string> {
+		if (this.imageInfo === null) {
+			throw new Error('Container image is not resolved');
+		}
+		const environment = this.config.environment;
+		if (environment.kind === 'image') {
+			return imageKeyFor(this.imageInfo);
+		}
+		const containerfile = path.posix.join(
+			this.context.paths.srcDir,
+			environment.containerfile,
+		);
+		const contextDir = path.posix.join(
+			this.context.paths.srcDir,
+			environment.context,
+		);
+		const hash = createHash('sha256');
+		hash.update('containerfile\0');
+		hash.update(await this.context.fs.readBytes(containerfile));
+		hash.update('\0buildArgs\0');
+		for (const key of Object.keys(environment.buildArgs).sort()) {
+			hash.update(`${key}=${environment.buildArgs[key]}\0`);
+		}
+		hash.update('context\0');
+		await this.hashContextDirectory(contextDir, '', hash);
+		return hash.digest('hex').slice(0, 8);
 	}
 
 	private cacheMounts(): ContainerMountSpec[] {
@@ -477,7 +545,7 @@ export class ContainerBackend implements RunnerBackend {
 				containerId,
 				['fnm', 'install', version],
 				{
-					cwd: '/',
+					cwd: CONTAINER_TMP_DIR,
 					env,
 					timeoutMs: PROVISION_TIMEOUT_MS,
 					signal: options.signal,
@@ -502,8 +570,8 @@ export class ContainerBackend implements RunnerBackend {
 				containerId,
 				['test', '-x', binPath],
 				{
-					cwd: '/',
-					env: { PATH: CONTAINER_PATH },
+					cwd: CONTAINER_TMP_DIR,
+					env: { PATH: this.containerPath() },
 					timeoutMs: this.context.defaultTimeoutMs,
 					signal: options.signal,
 				},
@@ -533,7 +601,7 @@ export class ContainerBackend implements RunnerBackend {
 					'--no-fund',
 				],
 				{
-					cwd: '/',
+					cwd: CONTAINER_TMP_DIR,
 					env,
 					timeoutMs: PROVISION_TIMEOUT_MS,
 					signal: options.signal,
@@ -564,6 +632,8 @@ export class ContainerBackend implements RunnerBackend {
 		const image = await this.resolveImage(signal, log);
 		this.imageRef = image.ref;
 		this.imageInfo = image.info;
+		this.imagePath = image.info.envPath;
+		this.imageCacheKey = await this.resolveImageCacheKey();
 		this.provenance = {
 			...this.provenance,
 			runtime: name,
@@ -684,7 +754,10 @@ export class ContainerBackend implements RunnerBackend {
 			request.runSlug,
 		);
 		const containerRequest = this.containerRequest(request);
-		const baseEnv = this.containerBaseEnv();
+		const baseEnv = {
+			...this.containerBaseEnv(),
+			HOME: CONTAINER_HOME_DIR,
+		};
 		let containerId: string | null = null;
 		const nodevm = createContainerNodeVersionManager(
 			() => containerId,
@@ -712,6 +785,8 @@ export class ContainerBackend implements RunnerBackend {
 		try {
 			await prepareRunWorkspace(ctx);
 			await ctx.deps.fs.mkdirp(runPaths.artifactRoot);
+			await ctx.deps.fs.mkdirp(hostRunDir(runPaths, 'global'));
+			await ctx.deps.fs.mkdirp(hostRunDir(runPaths, 'home'));
 			await stageRunFiles(ctx);
 			const name = this.containerName(request.runSlug);
 			const labels = session.labels({ [RUN_LABEL]: request.runSlug });
@@ -736,18 +811,10 @@ export class ContainerBackend implements RunnerBackend {
 			});
 			await runtime.copyIntoContainer(
 				id,
-				path.resolve(ctx.paths.workDir),
-				CONTAINER_WORK_DIR,
+				path.resolve(path.posix.join(runPaths.runDir, 'container')),
+				CONTAINER_WORKSPACE_ROOT,
 				operationOptions,
 			);
-			if (await ctx.deps.fs.exists(ctx.paths.stubsDir)) {
-				await runtime.copyIntoContainer(
-					id,
-					path.resolve(ctx.paths.stubsDir),
-					CONTAINER_STUBS_DIR,
-					operationOptions,
-				);
-			}
 			await runtime.startContainer(id, operationOptions);
 			if (!this.cacheEnabled()) {
 				await this.ensureToolchainInContainer(id, [containerRequest], {
@@ -837,6 +904,16 @@ export class ContainerBackend implements RunnerBackend {
 				target: CONTAINER_OUT_DIR,
 				readOnly: false,
 			},
+			{
+				source: path.resolve(hostRunDir(runPaths, 'global')),
+				target: CONTAINER_GLOBAL_DIR,
+				readOnly: false,
+			},
+			{
+				source: path.resolve(hostRunDir(runPaths, 'home')),
+				target: CONTAINER_HOME_DIR,
+				readOnly: false,
+			},
 		];
 		if (this.cacheEnabled()) {
 			mounts.push(...this.cacheMounts());
@@ -873,8 +950,8 @@ export class ContainerBackend implements RunnerBackend {
 					containerId,
 					['test', '-e', source],
 					{
-						cwd: '/',
-						env: { PATH: CONTAINER_PATH },
+						cwd: CONTAINER_TMP_DIR,
+						env: { PATH: this.containerPath() },
 						timeoutMs: this.context.defaultTimeoutMs,
 					},
 				);

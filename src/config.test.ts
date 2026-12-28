@@ -834,11 +834,11 @@ tasks:
 			cache: {
 				enabled: true,
 				paths: {
-					fnm: '/opt/fnm',
-					pm: '/opt/smokehouse/pm',
-					npm: '/root/.npm',
-					xdg: '/root/.cache',
-					browsers: '/ms-playwright',
+					fnm: '/var/cache/smokehouse/fnm',
+					pm: '/var/cache/smokehouse/pm',
+					npm: '/var/cache/smokehouse/npm',
+					xdg: '/var/cache/smokehouse/xdg',
+					browsers: '/var/cache/smokehouse/browsers',
 				},
 			},
 			mounts: [],
@@ -864,13 +864,13 @@ tasks:
       cpus: 2
       pids: 512
     cache:
-      npm: /cache/npm
+      npm: /var/cache/npm
     mounts:
       - volume: fixtures
-        path: /fixtures
+        path: /srv/fixtures
         readOnly: true
       - host: smoke/data
-        path: /data
+        path: /srv/data
 tasks:
   - name: app
     backend: custom
@@ -892,24 +892,24 @@ tasks:
 			cache: {
 				enabled: true,
 				paths: {
-					fnm: '/opt/fnm',
-					pm: '/opt/smokehouse/pm',
-					npm: '/cache/npm',
-					xdg: '/root/.cache',
-					browsers: '/ms-playwright',
+					fnm: '/var/cache/smokehouse/fnm',
+					pm: '/var/cache/smokehouse/pm',
+					npm: '/var/cache/npm',
+					xdg: '/var/cache/smokehouse/xdg',
+					browsers: '/var/cache/smokehouse/browsers',
 				},
 			},
 			mounts: [
 				{
 					kind: 'volume',
 					volume: 'fixtures',
-					path: '/fixtures',
+					path: '/srv/fixtures',
 					readOnly: true,
 				},
 				{
 					kind: 'host',
 					host: 'smoke/data',
-					path: '/data',
+					path: '/srv/data',
 					readOnly: false,
 				},
 			],
@@ -1013,13 +1013,13 @@ tasks:
   boxed:
     type: container
     cache:
-      npm: /root/.cache
-      xdg: /root/.cache
+      npm: /var/cache/xdg
+      xdg: /var/cache/xdg
 tasks:
   - name: a
     run: echo hi
 `,
-				'used by both',
+				'overlaps with',
 			],
 			[
 				`backends:
@@ -1027,12 +1027,37 @@ tasks:
     type: container
     mounts:
       - volume: data
-        path: /root/.npm
+        path: /var/cache/smokehouse/npm
 tasks:
   - name: a
     run: echo hi
 `,
-				'conflicts with',
+				'overlaps with',
+			],
+			[
+				`backends:
+  boxed:
+    type: container
+    cache:
+      npm: /my-cache/npm
+tasks:
+  - name: a
+    run: echo hi
+`,
+				'idiomatic container path',
+			],
+			[
+				`backends:
+  boxed:
+    type: container
+    mounts:
+      - volume: data
+        path: /tmp/smokehouse/work
+tasks:
+  - name: a
+    run: echo hi
+`,
+				'idiomatic container path',
 			],
 			[
 				`backends:

@@ -5,7 +5,8 @@ FROM mcr.microsoft.com/playwright:v1.52.0-noble AS build
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN --mount=type=cache,target=/root/.npm \
+	npm ci --no-audit --no-fund
 
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
@@ -29,17 +30,24 @@ RUN apt-get update \
 	&& rm /tmp/fnm.zip \
 	&& fnm --version
 
-ENV FNM_DIR=/opt/fnm \
+ENV FNM_DIR=/var/cache/smokehouse/fnm \
 	FNM_LOGLEVEL=error \
-	SMOKE_SRC=/src \
-	SMOKE_OUT=/out
+	SMOKE_PM_DIR=/var/cache/smokehouse/pm \
+	SMOKE_SRC=/mnt/smokehouse/src \
+	SMOKE_OUT=/mnt/smokehouse/out \
+	SMOKE_RUNS=/tmp/smokehouse \
+	npm_config_cache=/var/cache/smokehouse/npm \
+	XDG_CACHE_HOME=/var/cache/smokehouse/xdg \
+	PLAYWRIGHT_BROWSERS_PATH=/var/cache/smokehouse/browsers
 
 WORKDIR /app
 
 COPY --from=build /tmp/pack ./pack
-RUN npm install --global --no-audit --no-fund ./pack/smokehouse-*.tgz \
-	&& rm -rf /app/pack \
-	&& smokehouse --help | grep -q 'Usage:' \
+RUN --mount=type=cache,target=/var/cache/smokehouse/npm \
+	npm install --global --prefer-offline --no-audit --no-fund ./pack/smokehouse-*.tgz \
+	&& rm -rf /app/pack
+
+RUN smokehouse --help | grep -q 'Usage:' \
 	&& smokehouse completion bash | grep -q 'complete -F _smokehouse smokehouse' \
 	&& smokehouse schema | grep -q '"tasks"' \
 	&& smokehouse init \
@@ -47,3 +55,4 @@ RUN npm install --global --no-audit --no-fund ./pack/smokehouse-*.tgz \
 	&& rm smokehouse.yml
 
 ENTRYPOINT ["smokehouse"]
+

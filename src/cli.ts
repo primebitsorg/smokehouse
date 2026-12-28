@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
-import { availableParallelism } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { createBackendFactory } from './backendfactory.js';
@@ -47,12 +47,20 @@ export type CliOptions = {
 	help: boolean;
 };
 
+const defaultPmDir = (env: Record<string, string | undefined>): string => {
+	const home = env.HOME;
+	const cacheBase =
+		env.XDG_CACHE_HOME ??
+		(home !== undefined && home.length > 0 ? path.join(home, '.cache') : null);
+	return path.join(cacheBase ?? tmpdir(), 'smokehouse', 'pm');
+};
+
 export function parseCliArgs(
 	argv: string[],
 	env: Record<string, string | undefined>,
 ): CliOptions {
-	const srcDir = env.SMOKE_SRC ?? '/src';
-	const outDir = env.SMOKE_OUT ?? '/out';
+	const srcDir = env.SMOKE_SRC ?? '/mnt/smokehouse/src';
+	const outDir = env.SMOKE_OUT ?? '/mnt/smokehouse/out';
 	const options: CliOptions = {
 		command: 'run',
 		completionShell: null,
@@ -191,7 +199,7 @@ export async function main(
 			runner,
 			nodevm: new FnmNodeVersionManager(
 				runner,
-				env.FNM_DIR ?? '/opt/fnm',
+				env.FNM_DIR ?? null,
 				env,
 			),
 			nodeReleases: new HttpNodeReleaseIndex(fetchJson, () => Date.now()),
@@ -208,7 +216,7 @@ export async function main(
 				srcDir: options.srcDir,
 				outDir: options.outDir,
 				runsDir: options.runsDir,
-				pmDir: env.SMOKE_PM_DIR ?? '/opt/smokehouse/pm',
+				pmDir: env.SMOKE_PM_DIR ?? defaultPmDir(env),
 			},
 			baseEnv: env,
 			log: createLogger((line) => {

@@ -1,7 +1,8 @@
 # Backend-selection demo run in host mode inside the smokehouse Docker container
-# (`make e2e-containers`). Container backends (`type: container`) require a host or
-# CI-side CLI with a rootless container runtime and cannot run inside the
-# unprivileged smokehouse container; here Docker itself is the isolation boundary.
+# (`make e2e-containers`): here Docker itself is the isolation boundary. The
+# container backend (`type: container`) needs a rootless runtime — on a host/CI
+# runner, or in the compose `nested` service (`examples/nested.yml`,
+# `make e2e-container-backend`).
 backends:
   local:
     type: host

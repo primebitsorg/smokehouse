@@ -41,6 +41,13 @@ the example's own scripts must work in its directory without smokehouse.
 - Declare browser output in `artifacts:` (`test-results`, `playwright-report`); raise
   `timeoutMs` for tasks with a heavy install or a browser download.
 
+## Container environments
+
+Container environment fixtures (Containerfiles built by a `container` backend's
+`environment.containerfile`) live under `examples/environments/<name>/` next to the
+build context they use, and manifests reference them by `--src`-relative paths
+(e.g. `examples/nested.yml` → `environments/node-fnm`). They are not task examples.
+
 ## Adding or changing an example
 
 1. Create `examples/smoke/<name>/` with `package.json` (`"private": true`, `"type": "module"`),

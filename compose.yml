@@ -7,15 +7,38 @@ services:
       context: .
       dockerfile: src/Dockerfile
     volumes:
-      - ./examples:/src:ro
-      - ./out:/out
-      - smoke-fnm:/opt/fnm
-      - smoke-npm:/root/.npm
-      - smoke-cache:/root/.cache
-      # base image already sets PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-      - smoke-browsers:/ms-playwright
+      - ./examples:/mnt/smokehouse/src:ro
+      - ./out:/mnt/smokehouse/out
+      - smoke-fnm:/var/cache/smokehouse/fnm
+      - smoke-npm:/var/cache/smokehouse/npm
+      - smoke-cache:/var/cache/smokehouse/xdg
+      - smoke-browsers:/var/cache/smokehouse/browsers
       # package manager versions provisioned on demand (npm-installed prefixes)
-      - smoke-pm:/opt/smokehouse/pm
+      - smoke-pm:/var/cache/smokehouse/pm
+
+  # Nested container-backend run (`make e2e-container-backend`): the CLI runs
+  # as a non-root user and starts rootless Podman containers for every task.
+  # No Docker socket, no added capabilities, no privileged mode — only seccomp
+  # and AppArmor are relaxed (rootless Podman runs `unshare`/`mount` inside its
+  # own user namespace) and the two devices it needs are exposed:
+  # /dev/fuse for fuse-overlayfs storage, /dev/net/tun for pasta networking.
+  nested:
+    init: true
+    build:
+      context: .
+      dockerfile: src/Dockerfile.podman
+    devices:
+      - /dev/fuse
+      - /dev/net/tun
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
+    volumes:
+      - ./examples:/mnt/smokehouse/src:ro
+      - ./out/nested:/mnt/smokehouse/out
+      # Podman data root: images, layers and the task-container cache volumes
+      - smoke-podman:/home/smoke/.local/share/containers
 
 volumes:
   smoke-fnm:
@@ -23,3 +46,4 @@ volumes:
   smoke-cache:
   smoke-browsers:
   smoke-pm:
+  smoke-podman:

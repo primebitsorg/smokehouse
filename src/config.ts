@@ -3,6 +3,10 @@ import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 
 import { ConfigError } from './errors.js';
+import {
+	isIdiomaticContainerPath,
+	isReservedContainerPath,
+} from './containerpaths.js';
 import { matrixTemplateError } from './matrix.js';
 import { resolveEffectiveBackend, validateBackendConfig } from './policy.js';
 import {
@@ -356,7 +360,15 @@ const containerPathSchema = z
 				'must be an absolute container path without "." or ".." segments',
 		},
 	)
-	.describe('Absolute container path');
+	.refine(
+		(value) =>
+			isIdiomaticContainerPath(value) && !isReservedContainerPath(value),
+		{
+			message:
+				'must be an idiomatic container path (under /tmp, /var, /home, /root, /srv, /mnt, /opt, /etc, /usr or /run) outside the smokehouse workspace',
+		},
+	)
+	.describe('Idiomatic absolute container path');
 const containerImageSchema = z
 	.string()
 	.trim()
@@ -517,7 +529,7 @@ const taskSchema = z
 		artifacts: z
 			.array(artifactPathSchema)
 			.optional()
-			.describe('Paths relative to the run workspace copied to /out/<run>/'),
+			.describe('Paths relative to the run workspace copied to $SMOKE_OUT/<run>/'),
 		node: nodeListSchema
 			.optional()
 			.describe('Node.js versions for this task; replaces the global list'),
@@ -925,11 +937,11 @@ const normalizeMatrix = (
 	});
 
 const DEFAULT_CACHE_PATHS: ContainerCachePaths = {
-	fnm: '/opt/fnm',
-	pm: '/opt/smokehouse/pm',
-	npm: '/root/.npm',
-	xdg: '/root/.cache',
-	browsers: '/ms-playwright',
+	fnm: '/var/cache/smokehouse/fnm',
+	pm: '/var/cache/smokehouse/pm',
+	npm: '/var/cache/smokehouse/npm',
+	xdg: '/var/cache/smokehouse/xdg',
+	browsers: '/var/cache/smokehouse/browsers',
 };
 
 type RawContainerEnvironment = z.infer<typeof containerEnvironmentSchema>;

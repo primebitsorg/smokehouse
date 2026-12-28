@@ -21,7 +21,7 @@ export interface NodeVersionManager {
 export class FnmNodeVersionManager implements NodeVersionManager {
 	constructor(
 		private readonly runner: CommandRunner,
-		private readonly fnmDir: string,
+		private readonly fnmDir: string | null,
 		private readonly baseEnv: Record<string, string | undefined>,
 	) {}
 
@@ -58,7 +58,7 @@ export class FnmNodeVersionManager implements NodeVersionManager {
 		return {
 			...this.baseEnv,
 			...env,
-			FNM_DIR: this.fnmDir,
+			...(this.fnmDir === null ? {} : { FNM_DIR: this.fnmDir }),
 			FNM_LOGLEVEL: 'error',
 		};
 	}

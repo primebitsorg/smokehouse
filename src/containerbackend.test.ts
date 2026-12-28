@@ -117,11 +117,19 @@ const createFakeRuntime = (options: FakeRuntimeOptions) => {
 		},
 		ensureImage: async (ref) => {
 			calls.images.push(ref);
-			return { imageId: 'sha256:image', digest: 'sha256:digest' };
+			return {
+				imageId: 'sha256:image',
+				digest: 'sha256:digest',
+				envPath: '/usr/bin:/bin',
+			};
 		},
 		buildImage: async (spec) => {
 			calls.builds.push(spec);
-			return { imageId: 'sha256:built', digest: 'sha256:built-digest' };
+			return {
+				imageId: 'sha256:built',
+				digest: 'sha256:built-digest',
+				envPath: '/usr/bin:/bin',
+			};
 		},
 		ensureVolume: async (name, labels) => {
 			calls.volumes.push({ name, labels });
@@ -370,11 +378,11 @@ describe('ContainerBackend — prepare', () => {
 			expect.any(String),
 		);
 		expect(provisioning?.mounts.map((mount) => mount.target)).toEqual([
-			'/opt/fnm',
-			'/opt/smokehouse/pm',
-			'/root/.npm',
-			'/root/.cache',
-			'/ms-playwright',
+			'/var/cache/smokehouse/fnm',
+			'/var/cache/smokehouse/pm',
+			'/var/cache/smokehouse/npm',
+			'/var/cache/smokehouse/xdg',
+			'/var/cache/smokehouse/browsers',
 		]);
 		expect(
 			calls?.execs.some(
@@ -512,7 +520,8 @@ describe('ContainerBackend — execute', () => {
 				exec: (argv) => {
 					if (argv[0] === 'test' && argv[1] === '-e') {
 						return {
-							exitCode: argv[2] === '/workdir/report.txt' ? 0 : 1,
+							exitCode:
+								argv[2] === '/tmp/smokehouse/work/report.txt' ? 0 : 1,
 							stdout: '',
 							stderr: '',
 						};
@@ -551,16 +560,18 @@ describe('ContainerBackend — execute', () => {
 		expect(runContainer?.labels[SESSION_LABEL]).toEqual(expect.any(String));
 		expect(runContainer?.mounts[0]).toEqual({
 			source: path.resolve(`/out/${request.runSlug}`),
-			target: '/out',
+			target: '/tmp/smokehouse/out',
 			readOnly: false,
 		});
 		expect(runContainer?.mounts.map((mount) => mount.target)).toEqual([
-			'/out',
-			'/opt/fnm',
-			'/opt/smokehouse/pm',
-			'/root/.npm',
-			'/root/.cache',
-			'/ms-playwright',
+			'/tmp/smokehouse/out',
+			'/tmp/smokehouse/global',
+			'/tmp/smokehouse/home',
+			'/var/cache/smokehouse/fnm',
+			'/var/cache/smokehouse/pm',
+			'/var/cache/smokehouse/npm',
+			'/var/cache/smokehouse/xdg',
+			'/var/cache/smokehouse/browsers',
 		]);
 		expect(runContainer?.network).toBe('pasta');
 		expect(
@@ -577,18 +588,13 @@ describe('ContainerBackend — execute', () => {
 		expect(calls?.copiesIn).toEqual([
 			{
 				id: 'cid-2',
-				hostPath: path.resolve(`/runs/${request.runSlug}/workdir`),
-				containerPath: '/workdir',
-			},
-			{
-				id: 'cid-2',
-				hostPath: path.resolve(`/runs/${request.runSlug}/stubs`),
-				containerPath: '/stubs',
+				hostPath: path.resolve(`/runs/${request.runSlug}/container`),
+				containerPath: '/tmp/smokehouse',
 			},
 		]);
 		expect(calls?.copiesOut).toContainEqual({
 			id: 'cid-2',
-			containerPath: '/workdir/report.txt',
+			containerPath: '/tmp/smokehouse/work/report.txt',
 			hostPath: path.resolve(`/out/${request.runSlug}/report.txt`),
 		});
 		expect(calls?.removes).toContain('cid-2');
@@ -671,7 +677,17 @@ tasks:
 		expect(calls?.containers[0]?.mounts).toEqual([
 			{
 				source: path.resolve(`/out/${request.runSlug}`),
-				target: '/out',
+				target: '/tmp/smokehouse/out',
+				readOnly: false,
+			},
+			{
+				source: path.resolve(`/runs/${request.runSlug}/global`),
+				target: '/tmp/smokehouse/global',
+				readOnly: false,
+			},
+			{
+				source: path.resolve(`/runs/${request.runSlug}/home`),
+				target: '/tmp/smokehouse/home',
 				readOnly: false,
 			},
 		]);
@@ -727,8 +743,8 @@ tasks:
 		const calls = podman.created.get('podman')?.calls;
 		expect(calls?.copiesOut).toContainEqual({
 			id: 'cid-2',
-			containerPath: '/workdir',
-			hostPath: path.resolve(`/runs/${request.runSlug}/workdir`),
+			containerPath: '/tmp/smokehouse/work',
+			hostPath: path.resolve(`/runs/${request.runSlug}/container/work`),
 		});
 		expect(harness.memfs.exists(`/runs/${request.runSlug}`)).toBe(true);
 		expect(calls?.removes).toContain('cid-2');
@@ -840,7 +856,11 @@ tasks:
     backend: boxed
     run: echo hi
 `;
-		const harness = createHarness(manifest, {}, podman.factory);
+		const harness = createHarness(
+			manifest,
+			{ '/src/smoke/Containerfile': 'FROM scratch\n' },
+			podman.factory,
+		);
 
 		await harness.backend.prepare([], { log: harness.log });
 
@@ -851,9 +871,47 @@ tasks:
 				containerfile: path.resolve('/src/smoke/Containerfile'),
 				context: path.resolve('/src/smoke'),
 				buildArgs: { BROWSER: 'chromium' },
-				tag: `smokehouse-env:${harness.effective.configKey}`,
+				tag: `localhost/smokehouse-env:${harness.effective.configKey}`,
 			},
 		]);
 		await harness.backend.dispose();
+	});
+
+	it('keys containerfile cache volumes by build inputs, not the built image id', async () => {
+		const manifest = `backends:
+  boxed:
+    type: container
+    environment:
+      containerfile: smoke/Containerfile
+      context: smoke
+tasks:
+  - name: app
+    backend: boxed
+    run: echo hi
+`;
+		const volumeNames = async (
+			containerfile: string,
+		): Promise<string[]> => {
+			const podman = createRuntimeFactory({ podman: { kind: 'podman' } });
+			const harness = createHarness(
+				manifest,
+				{ '/src/smoke/Containerfile': containerfile },
+				podman.factory,
+			);
+			await harness.backend.prepare([], { log: harness.log });
+			const names = (podman.created.get('podman')?.calls.volumes ?? []).map(
+				(volume) => volume.name,
+			);
+			await harness.backend.dispose();
+			return names;
+		};
+
+		const first = await volumeNames('FROM one\n');
+		const repeated = await volumeNames('FROM one\n');
+		const changed = await volumeNames('FROM two\n');
+
+		expect(first).toHaveLength(5);
+		expect(repeated).toEqual(first);
+		expect(changed).not.toEqual(first);
 	});
 });

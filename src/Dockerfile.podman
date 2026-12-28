@@ -1,0 +1,85 @@
+# syntax=docker/dockerfile:1
+
+# Nested container-backend image for the `nested` compose service
+# (`make e2e-container-backend`): smokehouse CLI + rootless Podman. The CLI
+# runs as the non-root `smoke` user and starts rootless Podman containers for
+# every task. Self-contained so src changes rebuild only the build/pack and
+# CLI-install layers, never the apt/Podman/user layers.
+#
+# `passt` provides the `pasta` network backend smokehouse passes to podman,
+# `fuse-overlayfs` the rootless storage driver, and `uidmap` the newuidmap/
+# newgidmap helpers: their setuid bit does not grant CAP_SETUID inside Docker,
+# so they get file capabilities instead (cap_add SYS_ADMIN is not needed).
+FROM mcr.microsoft.com/playwright:v1.52.0-noble AS build
+
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm \
+	npm ci --no-audit --no-fund
+
+COPY tsconfig.json tsconfig.build.json ./
+COPY src ./src
+
+RUN npm run build \
+	&& mkdir -p /tmp/pack \
+	&& npm pack --pack-destination /tmp/pack
+
+FROM mcr.microsoft.com/playwright:v1.52.0-noble AS nested
+
+ARG FNM_VERSION=v1.39.0
+
+RUN apt-get update \
+	&& apt-get install -y --no-install-recommends \
+		curl \
+		unzip \
+		podman \
+		buildah \
+		passt \
+		fuse-overlayfs \
+		uidmap \
+		libcap2-bin \
+	&& rm -rf /var/lib/apt/lists/* \
+	&& curl -fsSL "https://github.com/Schniz/fnm/releases/download/${FNM_VERSION}/fnm-linux.zip" -o /tmp/fnm.zip \
+	&& unzip -q /tmp/fnm.zip -d /usr/local/bin \
+	&& chmod +x /usr/local/bin/fnm \
+	&& rm /tmp/fnm.zip \
+	&& fnm --version
+
+ENV FNM_DIR=/var/cache/smokehouse/fnm \
+	FNM_LOGLEVEL=error \
+	SMOKE_PM_DIR=/var/cache/smokehouse/pm \
+	SMOKE_SRC=/mnt/smokehouse/src \
+	SMOKE_OUT=/mnt/smokehouse/out \
+	SMOKE_RUNS=/tmp/smokehouse \
+	npm_config_cache=/var/cache/smokehouse/npm \
+	XDG_CACHE_HOME=/var/cache/smokehouse/xdg \
+	PLAYWRIGHT_BROWSERS_PATH=/var/cache/smokehouse/browsers
+
+RUN chmod 0755 /usr/bin/newuidmap /usr/bin/newgidmap \
+	&& setcap cap_setuid=ep /usr/bin/newuidmap \
+	&& setcap cap_setgid=ep /usr/bin/newgidmap \
+	&& ! getent passwd 2000 >/dev/null \
+	&& ! getent group 2000 >/dev/null \
+	&& useradd --create-home --uid 2000 --user-group --shell /bin/bash smoke \
+	&& install -d /etc/containers/containers.conf.d \
+	&& printf '[containers]\ncgroups = "disabled"\n' > /etc/containers/containers.conf.d/10-nested.conf \
+	&& install -d -o smoke -g smoke /home/smoke/.local/share/containers
+
+WORKDIR /app
+
+COPY --from=build /tmp/pack ./pack
+RUN --mount=type=cache,target=/var/cache/smokehouse/npm \
+	npm install --global --prefer-offline --no-audit --no-fund ./pack/smokehouse-*.tgz \
+	&& rm -rf /app/pack
+
+RUN smokehouse --help | grep -q 'Usage:' \
+	&& smokehouse completion bash | grep -q 'complete -F _smokehouse smokehouse' \
+	&& smokehouse schema | grep -q '"tasks"' \
+	&& smokehouse init \
+	&& test -f smokehouse.yml \
+	&& rm smokehouse.yml
+
+ENV HOME=/home/smoke
+USER smoke
+ENTRYPOINT ["smokehouse"]

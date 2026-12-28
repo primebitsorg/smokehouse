@@ -13,6 +13,7 @@ export type RuntimeProbe = {
 export type ImageInfo = {
 	imageId: string;
 	digest: string | null;
+	envPath: string | null;
 };
 
 export type ContainerMountSpec = {
@@ -242,6 +243,26 @@ export function parseProbeResult(
 	};
 }
 
+const parseEnvPath = (record: Record<string, unknown>): string | null => {
+	const config = record.Config;
+	if (typeof config !== 'object' || config === null) {
+		return null;
+	}
+	const env = (config as Record<string, unknown>).Env;
+	if (!Array.isArray(env)) {
+		return null;
+	}
+	for (const entry of env) {
+		if (typeof entry === 'string' && entry.startsWith('PATH=')) {
+			const value = entry.slice('PATH='.length).trim();
+			if (value.length > 0) {
+				return value;
+			}
+		}
+	}
+	return null;
+};
+
 const parseImageInspect = (stdout: string, ref: string): ImageInfo => {
 	let payload: unknown;
 	try {
@@ -266,7 +287,7 @@ const parseImageInspect = (stdout: string, ref: string): ImageInfo => {
 			digest = first.slice(first.indexOf('@') + 1);
 		}
 	}
-	return { imageId: id, digest };
+	return { imageId: id, digest, envPath: parseEnvPath(record) };
 };
 
 export class CliContainerRuntime implements ContainerRuntime {

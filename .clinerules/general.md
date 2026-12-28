@@ -20,16 +20,29 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
 - TypeScript only. The runtime image contains compiled `dist/` + production `node_modules`
   only — never `.ts` sources; build happens in a multi-stage Docker build. The Docker build
   packs the package (`npm pack`) and the runtime stage installs that tarball (`bin:
-smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact.
+smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact. Two
+  Dockerfiles, both self-contained (no cross-file image tag): `src/Dockerfile` is the test
+  image (build → runtime packs and installs the tarball globally; compose `smoke`), and
+  `src/Dockerfile.podman` is the nested-Podman image (build → nested: CLI + rootless
+  Podman; compose `nested`). Layer order keeps expensive steps first (base/apt/fnm/Podman/
+  user), then `package*.json` + `npm ci`, then `src` build/pack, then the CLI install and
+  verification checks, with a BuildKit npm cache mount (`--prefer-offline`) so a `src`
+  change does not redownload dependencies or reinstall the system packages.
 - `tsconfig.json` lives at the package root (typecheck, `noEmit`); `tsconfig.build.json`
   extends it and emits `dist/`. `vitest.config.ts` is package-local.
-- Caching uses compose **named** volumes: `smoke-fnm → /opt/fnm` (FNM_DIR, Node runtimes),
-  `smoke-npm → /root/.npm` (npm `_cacache`), `smoke-cache → /root/.cache` (XDG cache).
-  Per-run workspaces are never cached — removed after each run.
+- Caching uses compose **named** volumes under `/var/cache/smokehouse/`:
+  `smoke-fnm → /var/cache/smokehouse/fnm` (FNM_DIR, Node runtimes),
+  `smoke-npm → /var/cache/smokehouse/npm` (npm `_cacache`),
+  `smoke-cache → /var/cache/smokehouse/xdg` (XDG cache),
+  `smoke-pm → /var/cache/smokehouse/pm`, `smoke-browsers → /var/cache/smokehouse/browsers`.
+  Per-run workspaces are never cached — removed after each run. No invented FS-root paths:
+  outer defaults are `/mnt/smokehouse/{src,out}` and `/tmp/smokehouse`; task containers use
+  `/tmp/smokehouse/{work,stubs,global,out,home}` and `/var/cache/smokehouse/*`.
 
 ## Runner mechanics
 
-- Node version manager: **fnm**; `FNM_DIR=/opt/fnm`; every command is spawned as
+- Node version manager: **fnm**; `FNM_DIR` when configured (image:
+  `/var/cache/smokehouse/fnm`; host: fnm's own default); every command is spawned as
   `fnm exec --using=<resolved version> -- <cmd>`; `fnm install <version>` once per unique
   resolved version, deduped, in the backend `prepare` before that group's runs.
   `FNM_LOGLEVEL=error`.
@@ -38,7 +51,7 @@ smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact.
   without `PATH` cannot resolve `/usr/local/bin/fnm` (`spawn fnm ENOENT`). Hence
   `FnmNodeVersionManager` takes `baseEnv` in its constructor and `resolvePackages` /
   `readPackageIdentity` take `env`.
-- Manifest is `smokehouse.yml` at the mount root (`$SMOKE_SRC/smokehouse.yml`, default `/src`), parsed
+- Manifest is `smokehouse.yml` at the mount root (`$SMOKE_SRC/smokehouse.yml`, default `/mnt/smokehouse/src`), parsed
   with `yaml`, validated/normalized with `zod` (`src/config.ts`); **strict** (unknown keys
   rejected), paths relative without `..`, a task needs `scripts` or `run`. One flat task shape:
   `name`, `dir?`, `packages?`, `scripts?`, `run?`, `artifacts?`, `node?`, `timeoutMs?`;
@@ -53,7 +66,8 @@ smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact.
   npm (version from Node metadata, `version` rejected), pnpm/Yarn 4 versions (`latest` default,
   partial/exact/range) resolve per Node against registry `engines.node`; incompatible targets
   `SKIP` or fail per `onIncompatible`; pnpm/Yarn versions are npm-installed into
-  `/opt/smokehouse/pm/<name>/<version>` (cached volume); `install: global` stays npm; labels and
+  `<pmDir>/<name>/<version>` (`SMOKE_PM_DIR` or `${XDG_CACHE_HOME:-$HOME/.cache}/smokehouse/pm`
+  on a host; `/var/cache/smokehouse/pm` in the image and container backends); `install: global` stays npm; labels and
   run/artifact dirs include `-<label>`; per-run env adds `SMOKE_NODE_VERSION`, `SMOKE_PM`,
   `SMOKE_PM_VERSION`, `SMOKE_PM_BIN`, `SMOKE_PEERS`. `peers:` maps package name to
   `semverRange | semverRange[]`: ranges resolve to the highest matching release from registry
@@ -72,7 +86,7 @@ smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact.
   stdout+stderr (arrival order, ANSI/CRLF normalized); matcher strings use mustache
   `${{ env.NAME }}` templates from known per-run vars; step expect runs after each successful
   step, task expect after all steps (install output excluded); failed runs save the full
-  normalized transcript to `smokehouse.log` in run dir + `/out/<runSlug>` (no truncation,
+  normalized transcript to `smokehouse.log` in run dir + `$SMOKE_OUT/<runSlug>` (no truncation,
   independent of `--keep`); `timeoutMs` default 120000; `node` default `22`. No task types,
   no `setup`, no page/browser contract (`ARCHITECTURE.md` is the normative spec).
 - Stub packages (`packages:` global + per-task): `packages[].file` is an abstract source path;
@@ -84,14 +98,14 @@ smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact.
   if the example has none); one `npm install --no-audit --no-fund` runs when a `package.json`
   exists. `install: global` = `npm install -g` into `<runDir>/global`; `npm_config_prefix`
   points there for every run command, bins on PATH, package not importable.
-- Paths: `/src` is the read-only mount (`$SMOKE_SRC`); `/out` is writable (`$SMOKE_OUT`); each
+- Paths: `/mnt/smokehouse/src` is the read-only mount (`$SMOKE_SRC`); `/mnt/smokehouse/out` is writable (`$SMOKE_OUT`); each
   run gets a fresh temp directory
   `/tmp/smokehouse/<slug(task)>@node<version>-<pm label>[-<peerSlug>][-<matrixSlug>]` with
   `workdir/` (copy of `task.dir`), `stubs/`, `global/` and `logs/` (`--keep` retains it).
 - Run lifecycle: fresh run temp dir → copy example into `workdir/` → materialize stubs →
   inject stubs (local manifest + global installs) → `npm install` if a `package.json` exists →
   `scripts` (`npm run <name>`) → `run` (`bash -c` lines) → collect `artifacts` from `workdir/`
-  into `/out/<slug>/<path>` (on success and failure; missing skipped; copy errors warn) →
+  into `$SMOKE_OUT/<slug>/<path>` (on success and failure; missing skipped; copy errors warn) →
   cleanup run temp dir. First failing step fails the run; other runs continue.
 - Execution backends (`src/backend.ts`, `src/policy.ts`, `src/hostbackend.ts`,
   `src/containerbackend.ts`, `src/backendfactory.ts`): manifest `backends:` (host |
@@ -99,22 +113,27 @@ smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact.
   default `host` (reserved name, serial only); overrides shallow-replace top-level keys;
   same-name selection keeps inherited overrides, switching backend resets them; every
   scope validated (host rejects container options/concurrency > 1; podman rejects bridge,
-  docker rejects pasta; cache/mount paths distinct absolute container paths). Container
+  docker rejects pasta; cache/mount paths are idiomatic absolute paths outside the workspace
+  and must not overlap each other). Container
   defaults: `runtime: podman` (rootless required; `docker`/`auto` via probe),
   concurrency 1 (or `auto` = `availableParallelism`), environment default
   `DEFAULT_CONTAINER_IMAGE` (`ghcr.io/primebitsorg/smokehouse:latest`, in
   `src/config.ts`), cache enabled with default container paths (`cache: false`,
   `--no-cache`, `--flush-cache`), mounts [].
 - Container backend execution is exec-driven (no CLI/agent mounted): host stages
-  `workdir/` + `stubs/` in the run temp dir and copies them into the container at
-  `/workdir` and `/stubs`; commands run via `podman/docker exec` with a container env
-  allowlist; only the per-run out dir is bind-mounted at `/out`, cache volumes at their
-  configured paths, plus user mounts; declared artifacts are copied out of the container;
-  the container is always removed (`stop`→`kill`→`rm -f`), `--keep` exports its workdir to
-  the host run temp dir first; session UUID/lock/journal + startup GC + parent-death
-  reaper cover cleanup; cache-enabled runs provision Node/pm once in a provisioning
-  container, cache-disabled runs provision inside each run container. Container paths:
-  `/workdir` (`SMOKE_WORK` and `SMOKE_SRC`), `/stubs`, `/global`, `/out` (`SMOKE_OUT`).
+  `<runDir>/container/{work,stubs}` and copies that directory to `/tmp/smokehouse` in one
+  `cp` before start (Podman cannot create a missing nested destination parent); commands
+  run via `podman/docker exec`
+  with a container env allowlist; the per-run `out`, `global` and `home` dirs are
+  bind-mounted at `/tmp/smokehouse/{out,global,home}`, cache volumes at their configured
+  paths (`/var/cache/smokehouse/*` by default), plus user mounts; declared artifacts are
+  copied out of the container; the container is always removed (`stop`→`kill`→`rm -f`),
+  `--keep` exports its workdir to the host run temp dir first; session UUID/lock/journal +
+  startup GC + parent-death reaper cover cleanup; cache-enabled runs provision Node/pm once
+  in a provisioning container, cache-disabled runs provision inside each run container.
+  Container paths: `/tmp/smokehouse/work` (`SMOKE_WORK` and `SMOKE_SRC`),
+  `/tmp/smokehouse/stubs`, `/tmp/smokehouse/global`, `/tmp/smokehouse/out` (`SMOKE_OUT`),
+  `/tmp/smokehouse/home` (`HOME`).
 - Scheduling: runs grouped by effective backend config; one backend instance per group;
   `prepare` once per group; worker pool bounded by that config's concurrency; outcomes stored
   at planned index (declaration-order summary); failures isolated; abort broadcasts to all
@@ -177,14 +196,22 @@ smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact.
     `ContainerRuntime` recording calls and returning scripted results; no real Podman/
     Docker, reaper process or network in unit tests;
   - e2e is the compose stack (`make e2e`); `make e2e-containers` runs the host-mode
-    backend-selection config (`examples/containers.yml`) in the same compose stack.
-    The container backend itself requires a host/CI CLI with rootless Podman and is
-    not run inside the compose container.
+    backend-selection config (`examples/containers.yml`) in the same compose stack;
+    `make e2e-container-backend` runs `examples/nested.yml` in the `nested` compose
+    service (`src/Dockerfile.podman`: CLI + rootless Podman as the non-root `smoke` user,
+    newuidmap/newgidmap via file capabilities, `seccomp=unconfined`,
+    `apparmor=unconfined`, `systempaths=unconfined`, `/dev/fuse`, `/dev/net/tun`, no socket
+    or added capabilities),
+    where every task runs in a nested container; cgroups are disabled there, so `limits:`
+    is unsupported.
 - `examples/` uses the published `anylang@5.0.3`, `nanoid@6.0.2` (page fixture) and
   `prettier@3.10.3` (CLI example, `install: global`) tarballs; `make deps` downloads them into
   `examples/artifacts/` which is gitignored.
   `compose.yml` builds `./src/Dockerfile` with context = package root and mounts
-  `./examples:/src:ro`, `./out:/out`, plus the three cache volumes.
+  `./examples:/mnt/smokehouse/src:ro`, `./out:/mnt/smokehouse/out` and the
+  `/var/cache/smokehouse/*` cache volumes; the `nested` service uses the same source mount,
+  `./out/nested:/mnt/smokehouse/out` and a `smoke-podman` volume at
+  `/home/smoke/.local/share/containers` (Podman graphroot, fixed uid 2000 user).
 
 # Commands & tooling
 
