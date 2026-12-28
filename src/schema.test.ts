@@ -18,8 +18,8 @@ describe('renderConfigSchema', () => {
 	it('emits a self-contained draft-07 JSON Schema document', () => {
 		const document = parse();
 		expect(document.$schema).toBe('http://json-schema.org/draft-07/schema#');
-		expect(document.title).toBe('smokehouse smoke.yml');
-		expect(document.description).toBe('smokehouse manifest (smoke.yml)');
+		expect(document.title).toBe('smokehouse smokehouse.yml');
+		expect(document.description).toBe('smokehouse manifest (smokehouse.yml)');
 		expect(document.type).toBe('object');
 		expect(document.additionalProperties).toBe(false);
 		// URL-agnostic artifact: version identity comes from where the file is served.

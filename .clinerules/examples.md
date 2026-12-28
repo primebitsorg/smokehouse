@@ -6,7 +6,7 @@ paths:
 # Examples (`examples/`)
 
 An example exists to demonstrate **real use of the code** the way a consumer uses it: it is
-executed against the stub tarball from `examples/smoke.yml` (patched into the fresh workspace
+executed against the stub tarball from `examples/smokehouse.yml` (patched into the fresh workspace
 as `dependencies` + `overrides`), and it is an ordinary standalone project: `npm install` plus
 the example's own scripts must work in its directory without smokehouse.
 
@@ -45,7 +45,7 @@ the example's own scripts must work in its directory without smokehouse.
 
 1. Create `examples/smoke/<name>/` with `package.json` (`"private": true`, `"type": "module"`),
    real source and real tests.
-2. Add the task in `examples/smoke.yml`: `dir: smoke/<name>`, `packages:` stub tarball, ordered
+2. Add the task in `examples/smokehouse.yml`: `dir: smoke/<name>`, `packages:` stub tarball, ordered
    `scripts:`, `artifacts:`, `timeoutMs` when needed. Keep directory, task name and comments
    aligned with what the example demonstrates.
 3. Reuse existing tarballs where possible; a new tarball also needs a `Makefile` target so

@@ -1,7 +1,7 @@
 # smokehouse runner architecture
 
 Status: pre-1.0 specification. This file is the normative contract of the runner and its
-manifest (`smoke.yml`). The user-facing introduction lives in `README.md`.
+manifest (`smokehouse.yml`). The user-facing introduction lives in `README.md`.
 
 ## Purpose
 
@@ -18,7 +18,7 @@ Consequences of that thesis:
 - An example is an ordinary, self-contained project: `npm install && npm run build && npm test`
   works in its directory without smokehouse. Everything about _how_ to build/test/serve/drive a
   browser lives in the example (`package.json`, `playwright.config.ts`, …).
-- `smoke.yml` only says **where** the example is, **what to patch**, **what to run**, and
+- `smokehouse.yml` only says **where** the example is, **what to patch**, **what to run**, and
   **what output to keep**. There are no task types, no page/browser contract, no injected page
   globals, no manifest DSL for processes or services.
 - Smokehouse is not a test framework, not a CI system, not a container orchestrator. Docker
@@ -30,19 +30,19 @@ Consequences of that thesis:
 
 ## Terminology
 
-| Term                 | Meaning                                                                            |
-| -------------------- | ---------------------------------------------------------------------------------- |
-| **Stub package**     | A tarball (unreleased version) that replaces a dependency of the example           |
-| **Example**          | A standalone project directory under `/src` (`tasks[].dir`)                        |
-| **Task**             | One entry of `tasks[]`: optional example + stubs + commands + artifacts            |
-| **Run**              | One `(task, matrix combination, node version, pm target, peer combination)` execution |
+| Term                 | Meaning                                                                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| **Stub package**     | A tarball (unreleased version) that replaces a dependency of the example                                                             |
+| **Example**          | A standalone project directory under `/src` (`tasks[].dir`)                                                                          |
+| **Task**             | One entry of `tasks[]`: optional example + stubs + commands + artifacts                                                              |
+| **Run**              | One `(task, matrix combination, node version, pm target, peer combination)` execution                                                |
 | **Workspace**        | The throwaway directory a run executes in (`<runsDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]`) |
-| **Output artifacts** | Files the example writes (test results, reports, coverage), copied to `/out`       |
-| **Matrix**           | All runs expanded from tasks × matrix × Node versions × pm targets × peer combinations, in declaration order |
+| **Output artifacts** | Files the example writes (test results, reports, coverage), copied to `/out`                                                         |
+| **Matrix**           | All runs expanded from tasks × matrix × Node versions × pm targets × peer combinations, in declaration order                         |
 
-## Manifest (`smoke.yml`)
+## Manifest (`smokehouse.yml`)
 
-Located at `$SMOKE_SRC/smoke.yml` (default `/src/smoke.yml`); overridden by `--config`.
+Located at `$SMOKE_SRC/smokehouse.yml` (default `/src/smokehouse.yml`); overridden by `--config`.
 
 ```yaml
 node: [lts, 22] # Node specs: numeric, 'lts' (all active LTS lines) or 'latest'; default ['22']
@@ -56,8 +56,8 @@ packages: # global stubs applied to every task
 pm: [npm, pnpm, yarn] # package manager targets, default [npm]
 
 peers: # optional peer dependency matrix
-  react: ['^18', '^19']
-  react-dom: ['^18', '^19']
+  react: ["^18", "^19"]
+  react-dom: ["^18", "^19"]
 
 matrix: # optional custom matrix dimensions, default {}
   bundler: [vite, esbuild, webpack]
@@ -94,7 +94,7 @@ tasks: # non-empty; declaration order is run order
       - artifacts/anylang-5.0.4-beta.tgz
     expect: # optional task-level output assertion (evaluated after all steps)
       all:
-        - contains: 'v${{ env.SMOKE_NODE_VERSION }}'
+        - contains: "v${{ env.SMOKE_NODE_VERSION }}"
     scripts: [build, test] # optional: `npm run <name>` steps; `{ script, expect? }` objects allowed
     run: # optional: shell lines (`bash -c`), in order; `{ command, expect? }` objects allowed
       - node-check --strict
@@ -115,7 +115,7 @@ tasks: # non-empty; declaration order is run order
 - `node` entries are positive integers, numeric specs (`22`, `22.12`, `22.12.3`, optional
   `v`), `lts`, or `latest`; other strings are rejected.
 - `pm` entries are `npm | pnpm | yarn` shorthands or objects `{ name, version?, label?,
-  args?, ignoreScripts?, onIncompatible? }`; `version` is rejected for `npm` (npm follows the
+args?, ignoreScripts?, onIncompatible? }`; `version` is rejected for `npm` (npm follows the
   selected Node); labels are unique slugs; list is non-empty.
 - `peers` is a mapping `packageName -> semverRange | semverRange[]` (non-empty); package names
   are valid npm names, ranges are validated with `semver.validRange`; per-task `peers`
@@ -138,7 +138,7 @@ tasks: # non-empty; declaration order is run order
 - Package strings are a shorthand for `{ file, install: 'local' }`.
 - `backends` maps backend names (`[A-Za-z0-9._-]+`, not `.`/`..`; `host` is reserved for
   the built-in host backend) to `{ type: host }` or `{ type: container, runtime?,
-  concurrency?, environment?, network?, limits?, cache?, mounts? }`; unknown keys are
+concurrency?, environment?, network?, limits?, cache?, mounts? }`; unknown keys are
   rejected. `policy` is `{ backend?, overrides? }`; task `backend` selects a backend name
   and task `overrides` is a partial backend config (no `type` key).
 - Overrides replace top-level backend config keys shallowly (nested objects such as
@@ -158,10 +158,10 @@ one matrix dimension alongside the resolved Node versions (`runs = nodes × pm t
 
 ```yaml
 pm:
-  - npm                                          # bundled npm of each Node (version probed from metadata)
-  - { name: pnpm, version: '12' }                # newest 12.x compatible with each Node
-  - { name: yarn, label: yarn-latest }           # omitted/`latest` → newest compatible per Node
-  - { name: pnpm, label: pnpm-13, version: '13.0.0', onIncompatible: skip }
+  - npm # bundled npm of each Node (version probed from metadata)
+  - { name: pnpm, version: "12" } # newest 12.x compatible with each Node
+  - { name: yarn, label: yarn-latest } # omitted/`latest` → newest compatible per Node
+  - { name: pnpm, label: pnpm-13, version: "13.0.0", onIncompatible: skip }
 ```
 
 - `version` accepts `latest` (default when omitted), exact (`4.19.0`), partial (`4.19`) or a
@@ -191,8 +191,8 @@ Top-level `peers:` (default empty) is overridden per task like `node:`/`pm:`:
 
 ```yaml
 peers:
-  react: ['^18', '^19']
-  react-dom: ['^18', '^19']
+  react: ["^18", "^19"]
+  react-dom: ["^18", "^19"]
 ```
 
 - Each range is resolved to the highest matching stable release from the npm registry metadata
@@ -224,14 +224,14 @@ matrix:
 tasks:
   - name: bundle
     run:
-      - 'npx ${{ matrix.bundler }} build smoke/bundle.config.ts'
-      - 'DATABASE_URL=file:${{ matrix.db }}.db node check.mjs'
+      - "npx ${{ matrix.bundler }} build smoke/bundle.config.ts"
+      - "DATABASE_URL=file:${{ matrix.db }}.db node check.mjs"
 
   - name: pinned
     matrix:
       bundler: vite # scalar shorthand; replaces the global map
     run:
-      - 'npx ${{ matrix.bundler }} build'
+      - "npx ${{ matrix.bundler }} build"
 ```
 
 - Placeholders `${{ matrix.<name> }}` (whitespace tolerant) are expanded in `run:` lines and
@@ -327,17 +327,17 @@ tasks:
   - name: tools
     expect:
       all:
-        - contains: 'v${{ env.SMOKE_NODE_VERSION }}'
+        - contains: "v${{ env.SMOKE_NODE_VERSION }}"
         - anyOf:
-            - contains: '${{ env.SMOKE_PM_VERSION }}'
+            - contains: "${{ env.SMOKE_PM_VERSION }}"
             - matches:
-                pattern: '^node v'
+                pattern: "^node v"
                 flags: i
     run:
       - command: node --version
         expect:
           matches:
-            pattern: '^v${{ env.SMOKE_NODE_VERSION }}$'
+            pattern: "^v${{ env.SMOKE_NODE_VERSION }}$"
             flags: m
       - '"$SMOKE_PM_BIN" --version'
 ```
@@ -403,11 +403,11 @@ Duplicate names inside one list are an error.
 
 1. Parse & validate the manifest; resolve each task's custom matrix combinations and render
    its `scripts`/`run` templates; load the Node release index and resolve each task's node
-   specs into concrete versions (see *Node version resolution*), deduplicated per task in
+   specs into concrete versions (see _Node version resolution_), deduplicated per task in
    declaration order.
-2. Resolve package manager targets per `(task × node)` (see *Package manager targets*);
+2. Resolve package manager targets per `(task × node)` (see _Package manager targets_);
    skipped targets become `SKIP` outcomes.
-3. Resolve peer ranges per task (see *Peer dependency matrix (`peers`)*) into concrete
+3. Resolve peer ranges per task (see _Peer dependency matrix (`peers`)_) into concrete
    combinations.
 4. Backend preparation per effective backend config (host backend): ensure every resolved
    Node version once, deduplicated across that group's runs (`fnm install <version>`), then
@@ -488,20 +488,20 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 
 ## CLI
 
-| Flag / env                    | Default                | Meaning                               |
-| ----------------------------- | ---------------------- | ------------------------------------- |
-| `--config <path>`             | `$SMOKE_SRC/smoke.yml` | Manifest path                         |
-| `--src <dir>` / `SMOKE_SRC`   | `/src`                 | Read-only source mount                |
-| `--out <dir>` / `SMOKE_OUT`   | `/out`                 | Writable output directory (artifacts) |
-| `--runs <dir>` / `SMOKE_RUNS` | `/tmp/smokehouse`      | Workspace root                        |
-| `--keep`                      | off                    | Keep workspaces after runs            |
-| `--task <name>`               | all                    | Run only this task                    |
-| `--no-cache`                  | off                    | Do not attach container cache volumes |
-| `--flush-cache`               | off                    | Remove environment cache volumes first |
-| `completion <shell>`          | —                      | Print a completion script for `bash`, `zsh` or `fish` |
-| `schema`                      | —                      | Print a JSON Schema (draft-07) for `smoke.yml` |
-| `-h`, `--help`                | —                      | Usage                                 |
-| `FNM_DIR`                     | `/opt/fnm`             | Node runtime cache                    |
+| Flag / env                    | Default                     | Meaning                                               |
+| ----------------------------- | --------------------------- | ----------------------------------------------------- |
+| `--config <path>`             | `$SMOKE_SRC/smokehouse.yml` | Manifest path                                         |
+| `--src <dir>` / `SMOKE_SRC`   | `/src`                      | Read-only source mount                                |
+| `--out <dir>` / `SMOKE_OUT`   | `/out`                      | Writable output directory (artifacts)                 |
+| `--runs <dir>` / `SMOKE_RUNS` | `/tmp/smokehouse`           | Workspace root                                        |
+| `--keep`                      | off                         | Keep workspaces after runs                            |
+| `--task <name>`               | all                         | Run only this task                                    |
+| `--no-cache`                  | off                         | Do not attach container cache volumes                 |
+| `--flush-cache`               | off                         | Remove environment cache volumes first                |
+| `completion <shell>`          | —                           | Print a completion script for `bash`, `zsh` or `fish` |
+| `schema`                      | —                           | Print a JSON Schema (draft-07) for `smokehouse.yml`   |
+| `-h`, `--help`                | —                           | Usage                                                 |
+| `FNM_DIR`                     | `/opt/fnm`                  | Node runtime cache                                    |
 
 Exit code: `0` if every run passed, `1` otherwise (config/usage errors currently also exit `1`;
 a distinct `2` is planned, see #24). Logging: per-run prefixed lines plus `PASS`/`FAIL` lines and
@@ -517,36 +517,36 @@ package path). There is no drift check: the published artifact is always generat
 
 ## Module map
 
-| Module         | Responsibility                                                                                                               |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `errors.ts`    | `ConfigError`                                                                                                                |
-| `config.ts`    | Parse YAML, validate/normalize with zod (incl. `backends`/`policy`/task backend+overrides)                                   |
-| `policy.ts`    | Effective backend resolution (policy/task scopes, shallow override, switch reset), validation, config keys                    |
-| `backend.ts`   | `RunnerBackend` contract, capabilities, `RunRequest`/`RunResult`, provenance, backend factory types                         |
-| `backendfactory.ts` | Build backends from effective config (host or container with injected runtime/reaper options)                            |
-| `hostbackend.ts` | Host backend: prepare (Node/pm provisioning) and execute (shared lifecycle, artifacts, cleanup)                            |
-| `containerruntime.ts` | `ContainerRuntime` contract + Podman/Docker CLI adapter (probe, images, volumes, containers, exec, copy, labels)       |
-| `containerbackend.ts` | Container backend: runtime/image/cache/provisioning in `prepare`, per-run container execution, artifacts, `--keep`, abort |
-| `session.ts` | Container session (UUID, lock, atomic journal, labels), stale session GC                                                   |
-| `reaper.ts` | Detached parent-death reaper process/launcher for session containers                                                       |
-| `runlifecycle.ts` | Run temp layout (`workdir`/`stubs`/`global`/`logs`), run context/env creation, staged-file + step lifecycle helpers       |
-| `nodeversions.ts` | Fetch Node release index/schedule; resolve `lts`/`latest`/numeric specs to concrete versions with dedupe                   |
-| `packagemanagers.ts` | Fetch pnpm/Yarn registry metadata; resolve PM versions per Node against `engines.node`; binary paths                      |
-| `peers.ts`     | Fetch peer package versions; resolve ranges into peer combinations; labels/slugs                                             |
-| `template.ts`  | Shared mustache template engine: token validation, `${{ env.* }}`/`${{ matrix.* }}` rendering, `$${{` escaping              |
-| `matrix.ts`    | Resolve custom matrix combinations; matrix template wrappers; matrix labels/slugs/env                                         |
-| `assertions.ts`| Evaluate `expect` expression trees; normalize output (ANSI/CRLF); full transcript accumulation                                |
-| `artifacts.ts` | Read stub identity from tarballs; resolve/merge stub sets                                                                    |
-| `nodevm.ts`    | fnm wrapper: `ensure(version)` (deduped installs), `exec(version, cmd, args, opts)`                                          |
-| `command.ts`   | `SpawnCommandRunner`: process-group spawn, timeout kill, output streaming                                                    |
-| `fs.ts`        | `WorkspaceFs` adapter over `node:fs` (+ `copyDir`)                                                                           |
-| `workspace.ts` | Run env construction, stub materialization/injection into `package.json`, `npm install`/script/command runners, failure log, artifact collection, cleanup |
-| `runner.ts`    | Orchestration: resolve stubs, resolve effective backends, group/prepare/schedule runs with concurrency, collect outcomes, provenance, summary |
-| `clioptions.ts`| CLI option spec (flags, placeholders, descriptions, completion hints), CLI commands, and `--help` rendering                        |
-| `completions.ts`| Render bash/zsh/fish completion scripts from the CLI option/command spec                                                                |
-| `schema.ts`    | Render the JSON Schema for `smoke.yml` from `configSchema` via `z.toJSONSchema`                                             |
-| `cli.ts`       | Argument/env parsing, command dispatch, wiring real dependencies (`RunnerDeps`)                                             |
-| `log.ts`       | `Logger`                                                                                                                     |
+| Module                | Responsibility                                                                                                                                            |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `errors.ts`           | `ConfigError`                                                                                                                                             |
+| `config.ts`           | Parse YAML, validate/normalize with zod (incl. `backends`/`policy`/task backend+overrides)                                                                |
+| `policy.ts`           | Effective backend resolution (policy/task scopes, shallow override, switch reset), validation, config keys                                                |
+| `backend.ts`          | `RunnerBackend` contract, capabilities, `RunRequest`/`RunResult`, provenance, backend factory types                                                       |
+| `backendfactory.ts`   | Build backends from effective config (host or container with injected runtime/reaper options)                                                             |
+| `hostbackend.ts`      | Host backend: prepare (Node/pm provisioning) and execute (shared lifecycle, artifacts, cleanup)                                                           |
+| `containerruntime.ts` | `ContainerRuntime` contract + Podman/Docker CLI adapter (probe, images, volumes, containers, exec, copy, labels)                                          |
+| `containerbackend.ts` | Container backend: runtime/image/cache/provisioning in `prepare`, per-run container execution, artifacts, `--keep`, abort                                 |
+| `session.ts`          | Container session (UUID, lock, atomic journal, labels), stale session GC                                                                                  |
+| `reaper.ts`           | Detached parent-death reaper process/launcher for session containers                                                                                      |
+| `runlifecycle.ts`     | Run temp layout (`workdir`/`stubs`/`global`/`logs`), run context/env creation, staged-file + step lifecycle helpers                                       |
+| `nodeversions.ts`     | Fetch Node release index/schedule; resolve `lts`/`latest`/numeric specs to concrete versions with dedupe                                                  |
+| `packagemanagers.ts`  | Fetch pnpm/Yarn registry metadata; resolve PM versions per Node against `engines.node`; binary paths                                                      |
+| `peers.ts`            | Fetch peer package versions; resolve ranges into peer combinations; labels/slugs                                                                          |
+| `template.ts`         | Shared mustache template engine: token validation, `${{ env.* }}`/`${{ matrix.* }}` rendering, `$${{` escaping                                            |
+| `matrix.ts`           | Resolve custom matrix combinations; matrix template wrappers; matrix labels/slugs/env                                                                     |
+| `assertions.ts`       | Evaluate `expect` expression trees; normalize output (ANSI/CRLF); full transcript accumulation                                                            |
+| `artifacts.ts`        | Read stub identity from tarballs; resolve/merge stub sets                                                                                                 |
+| `nodevm.ts`           | fnm wrapper: `ensure(version)` (deduped installs), `exec(version, cmd, args, opts)`                                                                       |
+| `command.ts`          | `SpawnCommandRunner`: process-group spawn, timeout kill, output streaming                                                                                 |
+| `fs.ts`               | `WorkspaceFs` adapter over `node:fs` (+ `copyDir`)                                                                                                        |
+| `workspace.ts`        | Run env construction, stub materialization/injection into `package.json`, `npm install`/script/command runners, failure log, artifact collection, cleanup |
+| `runner.ts`           | Orchestration: resolve stubs, resolve effective backends, group/prepare/schedule runs with concurrency, collect outcomes, provenance, summary             |
+| `clioptions.ts`       | CLI option spec (flags, placeholders, descriptions, completion hints), CLI commands, and `--help` rendering                                               |
+| `completions.ts`      | Render bash/zsh/fish completion scripts from the CLI option/command spec                                                                                  |
+| `schema.ts`           | Render the JSON Schema for `smokehouse.yml` from `configSchema` via `z.toJSONSchema`                                                                      |
+| `cli.ts`              | Argument/env parsing, command dispatch, wiring real dependencies (`RunnerDeps`)                                                                           |
+| `log.ts`              | `Logger`                                                                                                                                                  |
 
 All external effects are injected through `RunnerDeps`: `WorkspaceFs`, `CommandRunner`,
 `NodeVersionManager`, `NodeReleaseIndex`, `PackageManagerVersionIndex`, `PeerVersionIndex`,

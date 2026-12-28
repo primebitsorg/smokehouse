@@ -8,7 +8,7 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 ## Product decisions
 
 - The CLI package is published to npm as `smokehouse` (Apache-2.0; `bin: smokehouse ->
-  dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, build,
+dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, build,
   `make e2e`, `make cli-test` and then `npm publish` (`prepack` rebuilds `dist/`). The Docker
   image is published to GitHub Container Registry as `ghcr.io/primebitsorg/smokehouse`.
 - Image tags: `latest` = newest stable release only; `X.Y.Z` immutable + moving `X.Y`/`X`;
@@ -20,7 +20,7 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 - TypeScript only. The runtime image contains compiled `dist/` + production `node_modules`
   only — never `.ts` sources; build happens in a multi-stage Docker build. The Docker build
   packs the package (`npm pack`) and the runtime stage installs that tarball (`bin:
-  smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact.
+smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact.
 - `tsconfig.json` lives at the package root (typecheck, `noEmit`); `tsconfig.build.json`
   extends it and emits `dist/`. `vitest.config.ts` is package-local.
 - Caching uses compose **named** volumes: `smoke-fnm → /opt/fnm` (FNM_DIR, Node runtimes),
@@ -38,7 +38,7 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   without `PATH` cannot resolve `/usr/local/bin/fnm` (`spawn fnm ENOENT`). Hence
   `FnmNodeVersionManager` takes `baseEnv` in its constructor and `resolvePackages` /
   `readPackageIdentity` take `env`.
-- Manifest is `smoke.yml` at the mount root (`$SMOKE_SRC/smoke.yml`, default `/src`), parsed
+- Manifest is `smokehouse.yml` at the mount root (`$SMOKE_SRC/smokehouse.yml`, default `/src`), parsed
   with `yaml`, validated/normalized with `zod` (`src/config.ts`); **strict** (unknown keys
   rejected), paths relative without `..`, a task needs `scripts` or `run`. One flat task shape:
   `name`, `dir?`, `packages?`, `scripts?`, `run?`, `artifacts?`, `node?`, `timeoutMs?`;
@@ -130,7 +130,7 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   the CLI exits 130/143 (`compose.yml` sets `init: true`).
 - CLI: `--config`, `--src`, `--out`, `--runs`, `--keep`, `--task <name>`, `--no-cache`,
   `--flush-cache`, `--help`, and commands `completion <bash|zsh|fish>` (shell completion
-  script) and `schema` (draft-07 JSON Schema for `smoke.yml` generated via `z.toJSONSchema`);
+  script) and `schema` (draft-07 JSON Schema for `smokehouse.yml` generated via `z.toJSONSchema`);
   option spec, command list, help text and completion scripts all render from
   `src/clioptions.ts` (`src/completions.ts` renders the scripts, `src/schema.ts` the schema);
   env `SMOKE_SRC`, `SMOKE_OUT`, `SMOKE_RUNS`, `FNM_DIR`. Exit 0 only if every run passed; one

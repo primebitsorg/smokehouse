@@ -4,7 +4,7 @@ Clean-room smoke tests for packages you are about to publish to npm.
 
 `smokehouse` installs your **packed tarball** — the exact artifact `npm publish` would upload —
 into a fresh consumer project (on the host or inside an ephemeral Linux container), then runs
-the tasks you declared in `smoke.yml`. Every task runs once per Node.js version you list (and
+the tasks you declared in `smokehouse.yml`. Every task runs once per Node.js version you list (and
 per package manager, peer range, custom matrix value or backend you configure). The exit code
 is `0` only when every task passed on every run.
 
@@ -51,7 +51,7 @@ question before publish: **does the package a real user installs actually work?*
 
 ## Smoke tests are examples
 
-A task in `smoke.yml` is not an abstract unit test of your package's internals. It is a small,
+A task in `smokehouse.yml` is not an abstract unit test of your package's internals. It is a small,
 runnable example of using your package the way a consumer will: a command line, a script that
 imports the package, a fixture project, an HTML page. You write the scenario a real user should
 succeed at, and `smokehouse` runs it against the exact tarball you are about to publish — in a
@@ -69,7 +69,7 @@ That makes one set of files do three jobs at once:
   `smokehouse` fails the run — the fix is a working example again. Examples are executed minutes
   before a release ships.
 
-So adopting `smokehouse` gives more than a release gate: you end up with a `smoke.yml` and a
+So adopting `smokehouse` gives more than a release gate: you end up with a `smokehouse.yml` and a
 `smoke/` directory that answer "how do I actually use this package?" with code that was run —
 and passed — on every version you support.
 
@@ -121,16 +121,16 @@ runner in a realistic setup.
 
 ### Compared to other options
 
-| Approach                                            | What it checks                                                                                           | What it misses / costs                                                                                           |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Run scripts manually in your repo                   | your source tree                                                                                         | the packed artifact: missing `files`, broken `exports`/`bin`, install-time issues                                |
-| Your CI test suite                                  | your repo, its devDependencies, your test runner's resolver                                              | the packed artifact: `files`, `exports`/`bin`, undeclared dependencies, other Node.js versions                   |
-| Hand-written Makefile / shell script                | whatever you remembered to script                                                                        | isolation, matrix, browser provisioning, caches, reporting — re-built per repository, tied to the host toolchain |
-| `npm publish` a prerelease and install it           | the real tarball                                                                                         | registry gets a version you must unpublish; needs auth; slow round-trip                                          |
-| `npm link` / workspaces / `file:` to the source dir | source directory                                                                                         | not the tarball; layout and `files` filtering are not applied                                                    |
-| `publint`, `arethetypeswrong`                       | static packaging/type metadata                                                                           | no runtime: nothing is installed, imported or executed (can still be run as a `run:` task)                     |
-| Local registry (Verdaccio and alike)                | the real tarball                                                                                         | extra daemon and config to maintain; smokehouse installs local tarballs directly                                 |
-| **smokehouse**                                      | the packed tarball installed in a fresh consumer, across Node/pm/peer/matrix/backend combinations        | needs Node.js 22+ (`fnm` for the host backend) or its Docker image; container backend needs rootless Podman/Docker |
+| Approach                                            | What it checks                                                                                    | What it misses / costs                                                                                             |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Run scripts manually in your repo                   | your source tree                                                                                  | the packed artifact: missing `files`, broken `exports`/`bin`, install-time issues                                  |
+| Your CI test suite                                  | your repo, its devDependencies, your test runner's resolver                                       | the packed artifact: `files`, `exports`/`bin`, undeclared dependencies, other Node.js versions                     |
+| Hand-written Makefile / shell script                | whatever you remembered to script                                                                 | isolation, matrix, browser provisioning, caches, reporting — re-built per repository, tied to the host toolchain   |
+| `npm publish` a prerelease and install it           | the real tarball                                                                                  | registry gets a version you must unpublish; needs auth; slow round-trip                                            |
+| `npm link` / workspaces / `file:` to the source dir | source directory                                                                                  | not the tarball; layout and `files` filtering are not applied                                                      |
+| `publint`, `arethetypeswrong`                       | static packaging/type metadata                                                                    | no runtime: nothing is installed, imported or executed (can still be run as a `run:` task)                         |
+| Local registry (Verdaccio and alike)                | the real tarball                                                                                  | extra daemon and config to maintain; smokehouse installs local tarballs directly                                   |
+| **smokehouse**                                      | the packed tarball installed in a fresh consumer, across Node/pm/peer/matrix/backend combinations | needs Node.js 22+ (`fnm` for the host backend) or its Docker image; container backend needs rootless Podman/Docker |
 
 ## Quick start
 
@@ -145,7 +145,7 @@ Put a manifest and your tests next to it:
 
 ```
 .
-├── smoke.yml
+├── smokehouse.yml
 ├── smoke/
 │   ├── tests/
 │   │   ├── esm.mjs          # `node smoke/tests/esm.mjs`
@@ -184,7 +184,7 @@ Pin an exact version in CI; use `:latest` to always get the newest stable releas
 
 ## Docker Compose
 
-Put this `compose.yml` next to your `smoke.yml`:
+Put this `compose.yml` next to your `smokehouse.yml`:
 
 ```yaml
 services:
@@ -241,11 +241,11 @@ smokehouse completion fish > ~/.config/fish/completions/smokehouse.fish
 
 The scripts complete the CLI flags, the path values of `--config`, `--src`, `--out` and
 `--runs`, and the `completion` command with its shell names. They are static: task names from
-`smoke.yml` are not completed.
+`smokehouse.yml` are not completed.
 
 ## Editor schema (autocomplete)
 
-`smokehouse schema` prints a JSON Schema (draft-07) for `smoke.yml`, generated from the same
+`smokehouse schema` prints a JSON Schema (draft-07) for `smokehouse.yml`, generated from the same
 schema `smokehouse` validates the manifest with. Every packed or published smokehouse version
 regenerates `smokehouse.schema.json` and ships it in its npm tarball, and the file is committed at
 this repository root for the `main` branch. The schema version is the smokehouse version — there
@@ -253,12 +253,12 @@ is no separate schema package or version.
 
 Reference it from the way you run smokehouse:
 
-| How you run smokehouse | Reference | Notes |
-| --- | --- | --- |
-| npm `devDependency` | VS Code `yaml.schemas`: `"./node_modules/smokehouse/smokehouse.schema.json": "smoke.yml"` | Offline, follows `npm install` / lockfile upgrades — no maintenance. |
-| Docker image or global CLI | `# yaml-language-server: $schema=https://unpkg.com/smokehouse@<version>/smokehouse.schema.json` | Version-pinned and immutable; exists exactly when the npm version exists. Alternatives: `https://cdn.jsdelivr.net/npm/smokehouse@<version>/smokehouse.schema.json` or the first-party `https://raw.githubusercontent.com/primebitsorg/smokehouse/v<version>/smokehouse.schema.json` (tag created by the release workflow). Bump the URL with your image tag. |
-| Vendored / offline | `docker run --rm ghcr.io/primebitsorg/smokehouse:<version> schema > smokehouse.schema.json` (or `npx --yes smokehouse@<version> schema`) then `$schema=./smokehouse.schema.json` | Generated by the exact tool version you run; commit the file with your repo. |
-| Tracking latest | `https://raw.githubusercontent.com/primebitsorg/smokehouse/main/smokehouse.schema.json` | Moving target, used by this repo's own `examples/smoke.yml`. Do not pin third-party manifests to it. |
+| How you run smokehouse     | Reference                                                                                                                                                                        | Notes                                                                                                                                                                                                                                                                                                                                                        |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| npm `devDependency`        | VS Code `yaml.schemas`: `"./node_modules/smokehouse/smokehouse.schema.json": "smokehouse.yml"`                                                                                   | Offline, follows `npm install` / lockfile upgrades — no maintenance.                                                                                                                                                                                                                                                                                         |
+| Docker image or global CLI | `# yaml-language-server: $schema=https://unpkg.com/smokehouse@<version>/smokehouse.schema.json`                                                                                  | Version-pinned and immutable; exists exactly when the npm version exists. Alternatives: `https://cdn.jsdelivr.net/npm/smokehouse@<version>/smokehouse.schema.json` or the first-party `https://raw.githubusercontent.com/primebitsorg/smokehouse/v<version>/smokehouse.schema.json` (tag created by the release workflow). Bump the URL with your image tag. |
+| Vendored / offline         | `docker run --rm ghcr.io/primebitsorg/smokehouse:<version> schema > smokehouse.schema.json` (or `npx --yes smokehouse@<version> schema`) then `$schema=./smokehouse.schema.json` | Generated by the exact tool version you run; commit the file with your repo.                                                                                                                                                                                                                                                                                 |
+| Tracking latest            | `https://raw.githubusercontent.com/primebitsorg/smokehouse/main/smokehouse.schema.json`                                                                                          | Moving target, used by this repo's own `examples/smokehouse.yml`. Do not pin third-party manifests to it.                                                                                                                                                                                                                                                    |
 
 Wire it with the directive at the top of the manifest:
 
@@ -272,8 +272,8 @@ or in VS Code's `yaml.schemas` setting (`.vscode/settings.json`), which also cov
 {
   "yaml.schemas": {
     "https://unpkg.com/smokehouse@<version>/smokehouse.schema.json": [
-      "smoke.yml",
-      "packages/*/smoke.yml"
+      "smokehouse.yml",
+      "packages/*/smokehouse.yml"
     ]
   }
 }
@@ -287,7 +287,7 @@ fields and simple formats; semantic rules (semver ranges, `${{ … }}` templates
 names, backend policy, "a task needs `scripts` or `run`") remain runtime checks — `smokehouse`
 stays the authority.
 
-## `smoke.yml`
+## `smokehouse.yml`
 
 ```yaml
 node: [lts, 22] # Node specs: version, 'lts' (all active LTS lines) or 'latest'; default ['22']
@@ -300,7 +300,7 @@ packages: # stub tarballs installed into every run
 pm: [npm, pnpm, yarn] # package manager targets; default [npm]
 
 peers: # optional peer dependency matrix
-  react: ['^18', '^19']
+  react: ["^18", "^19"]
 
 matrix: # optional custom matrix dimensions
   bundler: [vite, esbuild]
@@ -325,7 +325,7 @@ tasks:
     run: # bash -c steps after scripts
       - command: my-cli --version
         expect:
-          contains: '1.0.0'
+          contains: "1.0.0"
     artifacts: [test-results] # copied to /out/<run>/ on success and failure
     node: 24 # per-task Node override
     backend: containers # per-task backend selection
@@ -342,25 +342,26 @@ output. See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the full schema and validat
 
 Field reference:
 
-| Field | Location | Default | Meaning |
-| ----- | -------- | ------- | ------- |
-| `node` | top level / task | `22` | Node specs: numeric (`22`, `22.12.3`), `latest`, or `lts` (newest patch of every active LTS line); resolved to concrete versions and deduped. Task value replaces the global list. |
-| `packages[]` | top level / task | `[]` | Stub tarballs installed into every run: path string or `{ file, install: 'local' \| 'global' }`. Task entries replace global entries by package name. |
-| `pm` | top level / task | `[npm]` | Package manager targets (npm/pnpm/Yarn 4): shorthands or `{ name, version?, label?, args?, ignoreScripts?, onIncompatible? }`. Versions resolve per Node against `engines.node`. Task value replaces the global list. |
-| `peers` | top level / task | `{}` | Peer dependency matrix: `packageName -> semverRange \| semverRange[]`. Ranges resolve to exact registry versions, pinned in the manifest and exported as `SMOKE_PEERS`. Task value replaces the global map (`{}` clears). |
-| `matrix` | top level / task | `{}` | Custom matrix dimensions: `name -> scalar \| scalar[]`. `${{ matrix.<name> }}` ([mustache](https://github.com/janl/mustache.js)) is rendered in `scripts`/`run`; values are exported as `SMOKE_MATRIX_<name>`. Task value replaces the global map (`{}` clears). |
-| `backends` | top level | `{}` | Named execution backends: `name -> { type: host }` or `{ type: container, runtime?, concurrency?, environment?, network?, limits?, cache?, mounts? }`. Built-in default is the serial `host` backend. |
-| `policy` | top level | none | Global backend selection: `{ backend?, overrides? }`. Overrides shallow-replace top-level backend config keys. |
-| `tasks[].name` | task | — | Unique task name used in labels and run directories. |
-| `tasks[].dir` | task | none | Example project directory relative to the source root; copied into each run workspace. |
-| `tasks[].packages[]` | task | `[]` | Per-task stub overrides (by package name). |
-| `tasks[].scripts[]` | task | `[]` | npm scripts (`npm run <name>`), strings or `{ script, expect? }` objects in order. |
-| `tasks[].run[]` | task | `[]` | Shell lines (`bash -c`), strings or `{ command, expect? }` objects in order. |
-| `tasks[].expect` | task / step | none | Output assertion expression: one-key nodes `all`, `anyOf`, `not`, `contains`, `notContains`, `matches`/`notMatches` (string or `{ pattern, flags? }`, flags `i m s u v`); strings support `${{ env.NAME }}` templates (`$${{` escapes literal `${{`). |
-| `tasks[].artifacts[]` | task | `[]` | Paths relative to the run workspace, copied to `/out/<run>/` on success and failure; failure transcript is also saved as `smokehouse.log`. |
-| `tasks[].backend` / `tasks[].overrides` | task | inherited | Per-task backend selection / partial backend config (switching backend drops inherited overrides). |
-| `tasks[].node` / `pm` / `peers` / `matrix` | task | inherited | Per-task overrides replacing the global list/map. |
-| `timeoutMs` | top level / task | `120000` | Per-command timeout cap. |
+| Field                                      | Location         | Default   | Meaning                                                                                                                                                                                                                                                          |
+| ------------------------------------------ | ---------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `node`                                     | top level / task | `22`      | Node specs: numeric (`22`, `22.12.3`), `latest`, or `lts` (newest patch of every active LTS line); resolved to concrete versions and deduped. Task value replaces the global list.                                                                               |
+| `packages[]`                               | top level / task | `[]`      | Stub tarballs installed into every run: path string or `{ file, install: 'local' \| 'global' }`. Task entries replace global entries by package name.                                                                                                            |
+| `pm`                                       | top level / task | `[npm]`   | Package manager targets (npm/pnpm/Yarn 4): shorthands or `{ name, version?, label?, args?, ignoreScripts?, onIncompatible? }`. Versions resolve per Node against `engines.node`. Task value replaces the global list.                                            |
+| `peers`                                    | top level / task | `{}`      | Peer dependency matrix: `packageName -> semverRange \| semverRange[]`. Ranges resolve to exact registry versions, pinned in the manifest and exported as `SMOKE_PEERS`. Task value replaces the global map (`{}` clears).                                        |
+| `matrix`                                   | top level / task | `{}`      | Custom matrix dimensions: `name -> scalar \| scalar[]`. `${{ matrix.<name> }}` ([mustache](https://github.com/janl/mustache.js)) is rendered in `scripts`/`run`; values are exported as `SMOKE_MATRIX_<name>`. Task value replaces the global map (`{}` clears). |
+| `backends`                                 | top level        | `{}`      | Named execution backends: `name -> { type: host }` or `{ type: container, runtime?, concurrency?, environment?, network?, limits?, cache?, mounts? }`. Built-in default is the serial `host` backend.                                                            |
+| `policy`                                   | top level        | none      | Global backend selection: `{ backend?, overrides? }`. Overrides shallow-replace top-level backend config keys.                                                                                                                                                   |
+| `tasks[].name`                             | task             | —         | Unique task name used in labels and run directories.                                                                                                                                                                                                             |
+| `tasks[].dir`                              | task             | none      | Example project directory relative to the source root; copied into each run workspace.                                                                                                                                                                           |
+| `tasks[].packages[]`                       | task             | `[]`      | Per-task stub overrides (by package name).                                                                                                                                                                                                                       |
+| `tasks[].scripts[]`                        | task             | `[]`      | npm scripts (`npm run <name>`), strings or `{ script, expect? }` objects in order.                                                                                                                                                                               |
+| `tasks[].run[]`                            | task             | `[]`      | Shell lines (`bash -c`), strings or `{ command, expect? }` objects in order.                                                                                                                                                                                     |
+| `tasks[].expect`                           | task / step      | none      | Output assertion expression: one-key nodes `all`, `anyOf`, `not`, `contains`, `notContains`, `matches`/`notMatches` (string or `{ pattern, flags? }`, flags `i m s u v`); strings support `${{ env.NAME }}` templates (`$${{` escapes literal `${{`).            |
+| `tasks[].artifacts[]`                      | task             | `[]`      | Paths relative to the run workspace, copied to `/out/<run>/` on success and failure; failure transcript is also saved as `smokehouse.log`.                                                                                                                       |
+| `tasks[].backend` / `tasks[].overrides`    | task             | inherited | Per-task backend selection / partial backend config (switching backend drops inherited overrides).                                                                                                                                                               |
+| `tasks[].node` / `pm` / `peers` / `matrix` | task             | inherited | Per-task overrides replacing the global list/map.                                                                                                                                                                                                                |
+| `timeoutMs`                                | top level / task | `120000`  | Per-command timeout cap.                                                                                                                                                                                                                                         |
+
 ### Container backend
 
 `backends:` can define `container` backends (see `ARCHITECTURE.md` for the exact schema):
@@ -461,7 +462,7 @@ costs a download only once.
 
 ## Examples
 
-`examples/` contains the demo manifest `smoke.yml` running against the published `anylang`
+`examples/` contains the demo manifest `smokehouse.yml` running against the published `anylang`
 package, `nanoid` (browser/react/peer examples) and a `peers:` matrix task, plus `self.yml`
 (tool/version self-tests via `make self-test`), `matrix.yml` (complex Node × package-manager
 matrix plus a custom-matrix task via `make matrix`), `expect.yml` (output assertions
@@ -470,8 +471,8 @@ demo via `make expect`), `containers.yml` (host-mode backend-selection demo via
 the smokehouse tarball, installs it as a global stub and runs the installed binary with
 expectations). `make deps` downloads the tarballs into `examples/artifacts/` (gitignored),
 `make test` runs the unit tests, and `make e2e` builds the image and runs the compose stack
-over `smoke.yml`. (`anylang` is a temporary stand-in for `transly`, whose 2.0.0 ESM entry is
-broken; see the header of `examples/smoke.yml`.)
+over `smokehouse.yml`. (`anylang` is a temporary stand-in for `transly`, whose 2.0.0 ESM entry is
+broken; see the header of `examples/smokehouse.yml`.)
 
 ## Releasing
 

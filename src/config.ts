@@ -50,11 +50,11 @@ export type ContainerNetwork = 'pasta' | 'bridge' | 'none';
 export type ContainerEnvironment =
 	| { kind: 'image'; image: string }
 	| {
-			kind: 'containerfile';
-			containerfile: string;
-			context: string;
-			buildArgs: Record<string, string>;
-	  };
+		kind: 'containerfile';
+		containerfile: string;
+		context: string;
+		buildArgs: Record<string, string>;
+	};
 
 export type ContainerLimits = {
 	memory: string | null;
@@ -77,17 +77,17 @@ export type ContainerCacheConfig = {
 
 export type ContainerMount =
 	| {
-			kind: 'volume';
-			volume: string;
-			path: string;
-			readOnly: boolean;
-	  }
+		kind: 'volume';
+		volume: string;
+		path: string;
+		readOnly: boolean;
+	}
 	| {
-			kind: 'host';
-			host: string;
-			path: string;
-			readOnly: boolean;
-	  };
+		kind: 'host';
+		host: string;
+		path: string;
+		readOnly: boolean;
+	};
 
 export type HostBackendConfig = {
 	type: 'host';
@@ -125,9 +125,9 @@ export type BackendPolicySpec = {
 export type RegexSpec =
 	| string
 	| {
-			pattern: string;
-			flags?: string;
-	  };
+		pattern: string;
+		flags?: string;
+	};
 
 export type ExpectExpr =
 	| { all: ExpectExpr[] }
@@ -581,7 +581,7 @@ export const configSchema = z
 			.describe('Default backend selection and container overrides'),
 		tasks: z.array(taskSchema).min(1).describe('Tasks to run; at least one'),
 	})
-	.describe('smokehouse manifest (smoke.yml)');
+	.describe('smokehouse manifest (smokehouse.yml)');
 
 type NodeValue = string | number;
 
@@ -985,17 +985,17 @@ const normalizeContainerCache = (
 const normalizeContainerMount = (value: RawContainerMount): ContainerMount =>
 	'volume' in value
 		? {
-				kind: 'volume',
-				volume: value.volume,
-				path: value.path,
-				readOnly: value.readOnly ?? false,
-			}
+			kind: 'volume',
+			volume: value.volume,
+			path: value.path,
+			readOnly: value.readOnly ?? false,
+		}
 		: {
-				kind: 'host',
-				host: value.host,
-				path: value.path,
-				readOnly: value.readOnly ?? false,
-			};
+			kind: 'host',
+			host: value.host,
+			path: value.path,
+			readOnly: value.readOnly ?? false,
+		};
 
 const normalizeContainerConfig = (
 	raw: Extract<RawBackendDefinition, { type: 'container' }>,
@@ -1062,7 +1062,7 @@ export function loadConfig(source: string): SmokeConfig {
 		document = parseYaml(source);
 	} catch (error) {
 		throw new ConfigError(
-			`smoke.yml is not valid YAML: ${error instanceof Error ? error.message : String(error)}`,
+			`smokehouse.yml is not valid YAML: ${error instanceof Error ? error.message : String(error)}`,
 		);
 	}
 
@@ -1074,7 +1074,7 @@ export function loadConfig(source: string): SmokeConfig {
 					`${issue.path.join('.') || '<root>'}: ${issue.message}`,
 			)
 			.join('\n');
-		throw new ConfigError(`smoke.yml is invalid:\n${issues}`);
+		throw new ConfigError(`smokehouse.yml is invalid:\n${issues}`);
 	}
 
 	const raw = parsed.data;
@@ -1088,8 +1088,8 @@ export function loadConfig(source: string): SmokeConfig {
 		raw.pm === undefined
 			? DEFAULT_PACKAGE_MANAGERS
 			: normalizePackageManagers(
-					Array.isArray(raw.pm) ? raw.pm : [raw.pm],
-				);
+				Array.isArray(raw.pm) ? raw.pm : [raw.pm],
+			);
 	const peers = raw.peers === undefined ? [] : normalizePeers(raw.peers);
 	const matrix = raw.matrix === undefined ? [] : normalizeMatrix(raw.matrix);
 	const rawBackends = raw.backends ?? {};
@@ -1150,8 +1150,8 @@ export function loadConfig(source: string): SmokeConfig {
 				task.pm === undefined
 					? packageManagers
 					: normalizePackageManagers(
-							Array.isArray(task.pm) ? task.pm : [task.pm],
-						),
+						Array.isArray(task.pm) ? task.pm : [task.pm],
+					),
 			peers: task.peers === undefined ? peers : normalizePeers(task.peers),
 			matrix: taskMatrix,
 			expect,

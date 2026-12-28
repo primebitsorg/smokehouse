@@ -764,7 +764,7 @@ tasks:
         expect: { contains: hi }
         unexpected: true
 `,
-				'smoke.yml is invalid',
+				'smokehouse.yml is invalid',
 			],
 			[
 				`tasks:
@@ -947,7 +947,7 @@ tasks:
   - name: a
     run: echo hi
 `,
-				'smoke.yml is invalid',
+				'smokehouse.yml is invalid',
 			],
 			[
 				`policy:
@@ -1055,7 +1055,7 @@ tasks:
   - name: a
     run: echo hi
 `,
-				'smoke.yml is invalid',
+				'smokehouse.yml is invalid',
 			],
 			[
 				`backends:
@@ -1067,7 +1067,7 @@ tasks:
   - name: a
     run: echo hi
 `,
-				'smoke.yml is invalid',
+				'smokehouse.yml is invalid',
 			],
 			[
 				`backends:
@@ -1078,7 +1078,7 @@ tasks:
   - name: a
     run: echo hi
 `,
-				'smoke.yml is invalid',
+				'smokehouse.yml is invalid',
 			],
 			[
 				`tasks:
@@ -1087,7 +1087,7 @@ tasks:
       type: host
     run: echo hi
 `,
-				'smoke.yml is invalid',
+				'smokehouse.yml is invalid',
 			],
 		];
 		for (const [source, message] of invalidSources) {

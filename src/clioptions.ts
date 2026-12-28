@@ -17,8 +17,8 @@ export const CLI_OPTIONS: readonly CliOption[] = [
 	{
 		name: 'config',
 		placeholder: '<path>',
-		description: 'Path to smoke.yml',
-		defaultText: '$SMOKE_SRC/smoke.yml',
+		description: 'Path to smokehouse.yml',
+		defaultText: '$SMOKE_SRC/smokehouse.yml',
 		completes: 'file',
 	},
 	{
@@ -93,7 +93,7 @@ export const CLI_COMMANDS: readonly CliCommandSpec[] = [
 	},
 	{
 		name: SCHEMA_COMMAND,
-		description: 'Print the JSON Schema for smoke.yml',
+		description: 'Print the JSON Schema for smokehouse.yml',
 	},
 ];
 

@@ -53,7 +53,7 @@ export function parseCliArgs(
 	const options: CliOptions = {
 		command: 'run',
 		completionShell: null,
-		configPath: path.posix.join(srcDir, 'smoke.yml'),
+		configPath: path.posix.join(srcDir, 'smokehouse.yml'),
 		srcDir,
 		outDir,
 		runsDir: env.SMOKE_RUNS ?? '/tmp/smokehouse',
