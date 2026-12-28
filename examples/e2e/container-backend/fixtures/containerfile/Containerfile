@@ -1,0 +1,9 @@
+# Minimal task environment extending the worker image: one build arg and one
+# copied build-context file prove Containerfile builds with buildArgs/context.
+FROM localhost/smokehouse-worker:local
+
+ARG EXTRA_MARKER=default-marker
+
+RUN mkdir -p /opt/extra && printf 'arg-ok %s\n' "${EXTRA_MARKER}" > /opt/extra/arg.txt
+
+COPY context.txt /opt/extra/context.txt

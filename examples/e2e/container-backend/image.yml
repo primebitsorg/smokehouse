@@ -1,0 +1,68 @@
+# Container backend with an image environment: tasks run in ephemeral rootless
+# Podman containers inside the CLI container (`nested` compose service). The
+# worker image is built locally (`make build`) and loaded into nested Podman by
+# `make e2e-container-backend`.
+# Run alone with `make e2e-container-config CONFIG=e2e/container-backend/image.yml`.
+node: 22
+
+backends:
+  boxed:
+    type: container
+    runtime: podman
+    concurrency: 2
+    environment:
+      image: localhost/smokehouse-worker:local
+    mounts:
+      - host: e2e/container-backend/fixtures/mounts
+        path: /mnt/fixture
+        readOnly: true
+
+policy:
+  backend: boxed
+
+tasks:
+  # Worker image minimality: the CLI drives the container from outside, so the
+  # task environment has no smokehouse and no system Node.js (fnm provisions the
+  # requested version into the cache volume, fnm itself is installed).
+  - name: worker-minimal
+    run:
+      - command: "sh -c 'command -v smokehouse || echo no-smokehouse'"
+        expect:
+          contains: no-smokehouse
+      - command: "sh -c 'test ! -e /usr/local/bin/node && echo no-system-node'"
+        expect:
+          contains: no-system-node
+      - command: command -v fnm
+        expect:
+          contains: fnm
+
+  # Read-only bind mount from the backend's `mounts`.
+  - name: mount
+    run:
+      - command: cat /mnt/fixture/data.txt
+        expect:
+          contains: fixture-data-ok
+
+  # Task-level override: a container with no network cannot resolve DNS.
+  - name: network-none
+    overrides:
+      network: none
+    run:
+      - command: "sh -c 'getent hosts example.com >/dev/null 2>&1 && echo online || echo offline'"
+        expect:
+          contains: offline
+
+  # Artifact copy-out from the container workspace to $SMOKE_OUT/<run>/.
+  - name: artifacts
+    run:
+      - mkdir -p dist && printf 'container-ok\n' > dist/out.txt
+    artifacts: [dist/out.txt]
+
+  # Network namespace isolation: two concurrent runs bind the same fixed port
+  # inside their own container network namespaces.
+  - name: port
+    dir: e2e/container-backend/fixtures/port
+    matrix:
+      slot: [a, b]
+    run:
+      - node check.mjs

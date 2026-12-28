@@ -1,0 +1,23 @@
+# Named host backend selection: the built-in serial `host` backend is the
+# default; this manifest names a host backend, selects it in `policy`, and
+# keeps the serial setting through a task-level override.
+backends:
+  local:
+    type: host
+
+policy:
+  backend: local
+
+tasks:
+  - name: override-ok
+    overrides:
+      concurrency: 1
+    run:
+      - command: echo host-backend-ok
+        expect:
+          contains: host-backend-ok
+  - name: second
+    run:
+      - command: echo second-ok
+        expect:
+          contains: second-ok

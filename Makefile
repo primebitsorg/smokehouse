@@ -10,12 +10,21 @@ NANOID_TARBALL := $(ARTIFACTS_DIR)/nanoid-$(NANOID_VERSION).tgz
 PRETTIER_TARBALL := $(ARTIFACTS_DIR)/prettier-$(PRETTIER_VERSION).tgz
 SMOKEHOUSE_TARBALL := $(ARTIFACTS_DIR)/smokehouse.tgz
 
-.PHONY: deps pack test e2e e2e-containers e2e-container-backend examples ci-images cli-test self-test matrix expect build clean
+E2E_FEATURE_CONFIGS := $(sort $(wildcard examples/e2e/features/*.yml))
+E2E_CONTAINER_CONFIGS := $(sort $(wildcard examples/e2e/container-backend/*.yml))
+
+.PHONY: deps pack test build ci-images cli-test e2e e2e-config e2e-features e2e-container-config e2e-container-backend clean
 
 # Pass SKIP_IMAGE_BUILD=1 when the CLI/worker images are already built and
 # loaded (CI builds them with buildx and a shared cache), so targets reuse
 # them instead of rebuilding through compose.
 COMPOSE_BUILD := $(if $(SKIP_IMAGE_BUILD),,--build)
+
+# Policy: every example runs smokehouse inside Docker. Host-backend manifests
+# run in the `smoke` compose service (the CLI container) and container-backend
+# manifests run in `nested` (the CLI container with rootless Podman inside).
+# Nothing from examples/ executes on the host, so a runner bug cannot touch
+# the development machine.
 
 deps: $(ANYLANG_TARBALL) $(NANOID_TARBALL) $(PRETTIER_TARBALL)
 
@@ -48,7 +57,8 @@ ci-images:
 	docker buildx build --load --file src/Dockerfile.worker --tag localhost/smokehouse-worker:local --cache-from type=gha,scope=worker --cache-to type=gha,mode=max,scope=worker .
 
 # Build and pack the smokehouse CLI tarball for the CLI self-test. The packed
-# tarball uses a stable name so examples/cli.yml does not hard-code the version.
+# tarball uses a stable name so examples/e2e/cli/cli.yml does not hard-code the
+# version.
 pack: node_modules
 	npm run build
 	mkdir -p $(ARTIFACTS_DIR)
@@ -59,43 +69,54 @@ pack: node_modules
 # Self-document the CLI: install the packed tarball as a stub package and run
 # the installed binary with expectations inside the smokehouse container.
 cli-test: pack
-	docker compose run --rm $(COMPOSE_BUILD) -T smoke --config /mnt/smokehouse/src/cli.yml
+	docker compose run --rm $(COMPOSE_BUILD) -T smoke --config /mnt/smokehouse/src/e2e/cli/cli.yml
 
+# User-facing showcase (examples/smokehouse.yml) in the CLI container.
 e2e: deps
 	docker compose run --rm $(COMPOSE_BUILD) -T smoke
 
-# Backend-selection demo in host mode inside the smokehouse container (Docker is
-# the isolation boundary; the container backend itself runs via the `nested`
-# service below).
-e2e-containers: deps
-	docker compose run --rm $(COMPOSE_BUILD) -T smoke --config /mnt/smokehouse/src/containers.yml
+# Run a single host-backend manifest in the CLI container, e.g.
+# `make e2e-config CONFIG=e2e/features/expect.yml`.
+e2e-config: deps
+	@test -n "$(CONFIG)" || { echo "Usage: make e2e-config CONFIG=e2e/features/<name>.yml" >&2; exit 2; }
+	docker compose run --rm $(COMPOSE_BUILD) -T smoke --config /mnt/smokehouse/src/$(CONFIG)
 
-# Every host-mode example manifest in one go (CI runs these plus `cli-test` and
-# `e2e-container-backend` before publishing images).
-examples: e2e e2e-containers self-test matrix expect
+# Quick feature tests: one manifest per feature under examples/e2e/features/.
+e2e-features: deps
+	@set -e; for config in $(E2E_FEATURE_CONFIGS); do \
+		echo "==> $$config"; \
+		docker compose run --rm $(COMPOSE_BUILD) -T smoke --config /mnt/smokehouse/src/$${config#examples/}; \
+	done
 
-# Container backend inside the smokehouse container: the `nested` compose
-# service runs rootless Podman as a non-root user with only seccomp/AppArmor
+# Container-backend manifests run in the `nested` compose service: the CLI
+# container runs rootless Podman as a non-root user with only seccomp/AppArmor
 # relaxed, /dev/fuse and /dev/net/tun exposed, and no Docker socket or added
 # capabilities; every task runs in its own nested container. The worker image
 # (the `container` backend's default task environment) is built locally and
 # loaded into the nested Podman store, exactly as a user would load it.
-e2e-container-backend: deps
+
+# Run a single container-backend manifest, e.g.
+# `make e2e-container-config CONFIG=e2e/container-backend/image.yml`.
+e2e-container-config: deps
+	@test -n "$(CONFIG)" || { echo "Usage: make e2e-container-config CONFIG=e2e/container-backend/<name>.yml" >&2; exit 2; }
+	rm -rf out/nested
 	mkdir -p out/nested
 	chmod 0777 out/nested
 	if [ -z "$(SKIP_IMAGE_BUILD)" ]; then docker compose build worker nested; fi
 	docker save localhost/smokehouse-worker:local | docker compose run --rm -T --entrypoint podman nested load
-	docker compose run --rm -T nested --config /mnt/smokehouse/src/nested.yml
-	test -n "$$(find out/nested -name nested.txt -print -quit)"
+	docker compose run --rm -T nested --config /mnt/smokehouse/src/$(CONFIG)
 
-self-test:
-	docker compose run --rm $(COMPOSE_BUILD) -T smoke --config /mnt/smokehouse/src/self.yml
-
-matrix:
-	docker compose run --rm $(COMPOSE_BUILD) -T smoke --config /mnt/smokehouse/src/matrix.yml
-
-expect:
-	docker compose run --rm $(COMPOSE_BUILD) -T smoke --config /mnt/smokehouse/src/expect.yml
+e2e-container-backend: deps
+	rm -rf out/nested
+	mkdir -p out/nested
+	chmod 0777 out/nested
+	if [ -z "$(SKIP_IMAGE_BUILD)" ]; then docker compose build worker nested; fi
+	docker save localhost/smokehouse-worker:local | docker compose run --rm -T --entrypoint podman nested load
+	@set -e; for config in $(E2E_CONTAINER_CONFIGS); do \
+		echo "==> $$config"; \
+		docker compose run --rm -T nested --config /mnt/smokehouse/src/$${config#examples/}; \
+	done
+	test -n "$$(find out/nested -name out.txt -print -quit)"
 
 clean:
 	rm -rf $(ARTIFACTS_DIR) out dist node_modules

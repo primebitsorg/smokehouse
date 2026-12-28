@@ -1,0 +1,47 @@
+# Complex matrix in concurrent container mode: express and React browser tests
+# run across every active LTS Node line and two package managers, plus a peer
+# range dimension, in parallel containers with isolated networks (fixed ports
+# never collide). Demonstrates matrix breadth and concurrency speed.
+# Run with `make e2e-container-config CONFIG=e2e/container-backend/matrix.yml`.
+node: lts
+
+pm:
+  - npm
+  - pnpm
+
+packages:
+  - artifacts/nanoid-6.0.2.tgz
+
+backends:
+  boxed:
+    type: container
+    runtime: podman
+    concurrency: auto
+    environment:
+      image: localhost/smokehouse-worker:local
+
+policy:
+  backend: boxed
+
+tasks:
+  # Express HTTP server + fetch client (local, no external network).
+  - name: express
+    dir: smoke/express
+    scripts: [test]
+
+  # React + TypeScript: vitest in jsdom, Vite production build, Playwright in
+  # Chromium against the built preview server.
+  - name: react
+    dir: smoke/react
+    scripts: [typecheck, test, build, test:e2e]
+    artifacts: [test-results, playwright-report]
+    timeoutMs: 300000
+
+  # Peer dependency ranges combined with the matrix axes.
+  - name: peers
+    dir: e2e/features/fixtures/peer
+    node: 22
+    pm: [npm, pnpm]
+    peers:
+      ms: ["^1", "^2"]
+    scripts: [check]

@@ -1,0 +1,18 @@
+# `node: lts` expands to every active LTS line (newest patch of each); each run
+# checks the resolved version through SMOKE_NODE_VERSION and `node --version`.
+# Run with `make e2e-config CONFIG=e2e/features/lts.yml`.
+node: lts
+
+tasks:
+  - name: node-version
+    run:
+      - command: node --version
+        expect:
+          matches:
+            pattern: '^v${{ env.SMOKE_NODE_VERSION }}$'
+            flags: m
+      - command: echo "$SMOKE_NODE_VERSION"
+        expect:
+          matches:
+            pattern: '^\d+\.\d+\.\d+$'
+            flags: m

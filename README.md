@@ -73,9 +73,9 @@ So adopting `smokehouse` gives more than a release gate: you end up with a `smok
 `smoke/` directory that answer "how do I actually use this package?" with code that was run —
 and passed — on every version you support.
 
-`examples/` in this repository applies the same idea to `smokehouse` itself: manifests and
-fixtures using popular published packages — server-side and front-end — that exercise the
-runner in a realistic setup.
+`examples/` in this repository applies the same idea to `smokehouse` itself: the showcase
+manifest `examples/smokehouse.yml` with standalone projects under `examples/smoke/`, plus
+self-tests for the runner in `examples/e2e/` (one feature per manifest, grouped by meaning).
 
 ## Features
 
@@ -398,7 +398,9 @@ a host or CI runner with rootless Podman (or an explicit `runtime: docker`), and
 that need repo files outside the task directory must add `mounts`.
 
 To run the container backend **inside** the smokehouse Docker container, use the `nested`
-compose service (`make e2e-container-backend`, `examples/nested.yml`): the CLI image
+compose service (`make e2e-container-backend`, manifests under
+`examples/e2e/container-backend/`; run one alone with
+`make e2e-container-config CONFIG=e2e/container-backend/<name>.yml`): the CLI image
 (`src/Dockerfile`) already carries rootless [Podman](https://podman.io/) (`podman`, [uidmap](https://packages.debian.org/trixie/uidmap)
 with file capabilities instead of the setuid bit,
 [fuse-overlayfs](https://github.com/containers/fuse-overlayfs),
@@ -410,10 +412,11 @@ host must allow unprivileged user namespaces and provide those device nodes (Lin
 Cgroups are disabled inside the nested service, so `limits:` is unsupported there, and the
 worker task image cannot run nested Podman by design (task containers are created with
 `--cap-drop=ALL --security-opt=no-new-privileges`, which breaks rootless uid mapping).
-`examples/nested.yml` uses the worker image built locally from `src/Dockerfile.worker` and
-loaded into nested Podman (`docker save ... | podman load`) as its task environment.
-`make e2e-containers` still runs the host-mode backend-selection example
-(`examples/containers.yml`) instead.
+The container-backend manifests use the worker image built locally from
+`src/Dockerfile.worker` (image by name in `image.yml`, and a Containerfile extending it in
+`containerfile.yml`) loaded into nested Podman (`docker save ... | podman load`).
+`make e2e-features` runs the quick feature manifests under `examples/e2e/features/`
+(including the named host backend selection in `backends.yml`) inside the same CLI container.
 
 ## Output
 
@@ -456,8 +459,7 @@ install the browser it expects:
 ```json
 {
   "scripts": {
-    "pretest": "playwright install chromium --only-shell",
-    "test": "playwright test"
+    "test": "playwright install chromium --only-shell && playwright test"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1"
@@ -465,9 +467,10 @@ install the browser it expects:
 }
 ```
 
-- `pretest` runs automatically before `npm run test`, so both smokehouse and anyone running the
-  example standalone (`npm install && npm test`) get the matching browser with no extra
-  configuration.
+- The example's own script installs the browser before running Playwright, so both smokehouse
+  and anyone running the example standalone (`npm install && npm test`) get the matching
+  browser with no extra configuration. Chaining the install in the script keeps it working
+  across npm, pnpm and Yarn (pre/post lifecycle hooks differ between managers).
 - `--only-shell` downloads only the headless shell (smaller, faster). Drop it for headed runs,
   or install other engines explicitly (`playwright install firefox webkit`).
 - `playwright install` is a no-op when the browser is already present. If the image lacks a
@@ -504,27 +507,36 @@ cached volume — so `playwright install` costs a download only once.
 
 ## Examples
 
-`examples/` contains the demo manifest `smokehouse.yml` running against the published `anylang`
-package, `nanoid` (browser/react/peer examples) and a `peers:` matrix task, plus `self.yml`
-(tool/version self-tests via `make self-test`), `matrix.yml` (complex Node × package-manager
-matrix plus a custom-matrix task via `make matrix`), `expect.yml` (output assertions
-demo via `make expect`), `containers.yml` (host-mode backend-selection demo via
-`make e2e-containers`), `nested.yml` (nested rootless Podman via
-`make e2e-container-backend`), and `cli.yml` (self-documenting CLI test via `make cli-test`:
-packs the smokehouse tarball, installs it as a global stub and runs the installed binary with
-expectations). `make deps` downloads the tarballs into `examples/artifacts/` (gitignored),
-`make test` runs the unit tests, `make e2e` builds the image and runs the compose stack over
-`smokehouse.yml`, and `make examples` runs every host-mode example manifest
-(`e2e-containers`, `self-test`, `matrix`, `expect` and `e2e`). (`anylang` is a temporary
-stand-in for `transly`, whose 2.0.0 ESM entry is broken; see the header of
-`examples/smokehouse.yml`.)
+`examples/` has two parts:
+
+- **Showcase** (user-facing, host backend): `examples/smokehouse.yml` runs standalone projects
+  from `examples/smoke/` (`cli` with the globally installed Prettier stub, `modules` with the
+  `anylang` stub through ESM and CommonJS — live translation API calls, `typescript` with
+  `tsc`/`tsx`, `express` server + fetch client with the `nanoid` stub, and `react` with
+  vitest + Vite build + Playwright against the built page). Run with `make e2e`.
+- **Self-tests** (`examples/e2e/`, one feature per manifest, grouped by meaning): `cli/`
+  (`cli.yml` — packed CLI installed as a global stub, completions, schema, init, flags,
+  nested runs, failure transcript), `features/` (`lts.yml`, `pm-tools.yml`, `pm-scripts.yml`,
+  `custom-matrix.yml`, `expect.yml`, `peers.yml`, `backends.yml`), and `container-backend/`
+  (`image.yml`, `containerfile.yml`, `matrix.yml` — express + React matrix over LTS × package
+  managers × peers in concurrent rootless Podman containers).
+
+Every example runs smokehouse inside Docker: host-backend manifests in the `smoke` compose
+service and container-backend manifests in `nested`; nothing from `examples/` is executed on
+the host. `make deps` downloads the tarballs into `examples/artifacts/` (gitignored), `make
+test` runs the unit tests, `make cli-test` runs the CLI self-test, `make e2e` runs the
+showcase, `make e2e-features` runs every quick feature manifest (`make e2e-config
+CONFIG=e2e/features/<name>.yml` runs one), and `make e2e-container-backend` runs every
+container-backend manifest (`make e2e-container-config
+CONFIG=e2e/container-backend/<name>.yml` runs one). (`anylang` is a temporary stand-in for
+`transly`, whose 2.0.0 ESM entry is broken; see `examples/smokehouse.yml`.)
 
 ## Releasing
 
 Bump `version` in `package.json` on `main`: CI runs the reusable test suite — unit tests, the
-packed-CLI self-test (`make cli-test`) and every example manifest (`make examples`,
-`make e2e-container-backend`) — and only then publishes `X.Y.Z`, `X.Y`, `X`, `latest` and
-`dev` to both `ghcr.io/primebitsorg/smokehouse` (CLI) and
+packed-CLI self-test (`make cli-test`), the showcase (`make e2e`) and every self-test
+(`make e2e-features`, `make e2e-container-backend`) — and only then publishes `X.Y.Z`, `X.Y`,
+`X`, `latest` and `dev` to both `ghcr.io/primebitsorg/smokehouse` (CLI) and
 `ghcr.io/primebitsorg/smokehouse-worker` (worker), plus a `vX.Y.Z` GitHub release. Pull
 requests run the same suite and publish preview tags (`pr-<number>`, `pr-<number>-<sha>`,
 `dev`) for same-repository PRs.

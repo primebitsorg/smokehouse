@@ -322,14 +322,16 @@ executes each run through a `RunnerBackend` selected per task:
     libraries; compose opts into the non-root `smoke` user (uid/gid 2000) via `user:
     "2000:2000"` and `HOME=/home/smoke`, with `seccomp=unconfined`, `apparmor=unconfined`,
     `systempaths=unconfined`, `/dev/fuse`, `/dev/net/tun`; no Docker socket, added capabilities
-    or privileged mode) against `examples/nested.yml` (`make e2e-container-backend`); cgroups
-    are disabled there, so `limits:` is not supported, and the worker task image cannot run
-    nested Podman by design (`--cap-drop=ALL --security-opt=no-new-privileges` breaks rootless
-    uid mapping). The nested manifest uses the worker image (`src/Dockerfile.worker`, the
+    or privileged mode) against the self-test manifests under
+    `examples/e2e/container-backend/` (`make e2e-container-backend`); cgroups are disabled
+    there, so `limits:` is not supported, and the worker task image cannot run nested Podman by
+    design (`--cap-drop=ALL --security-opt=no-new-privileges` breaks rootless uid mapping). The
+    container-backend manifests use the worker image (`src/Dockerfile.worker`, the
     `DEFAULT_CONTAINER_IMAGE` default) built locally and loaded into nested Podman
-    (`docker save ... | podman load`). `make e2e-containers` remains the host-mode
-    backend-selection demo inside the default `smoke` service (Docker is the isolation
-    boundary there).
+    (`docker save ... | podman load`), either by name or extended through a Containerfile. All
+    host-backend self-tests (including the named host backend selection in
+    `examples/e2e/features/backends.yml`) run inside the default `smoke` service (Docker is the
+    isolation boundary there); nothing from `examples/` executes on the host.
 - Runs are grouped by effective backend config; each group's `prepare` runs once before
   any of its runs (host: Node `fnm install` dedup + pnpm/Yarn prefix provisioning), then a
   worker pool bounded by that config's `concurrency` executes the group. Auto concurrency
@@ -607,12 +609,17 @@ keeps the browsers for examples).
 
 - Unit tests beside sources (`src/*.test.ts`, Vitest): `memfs` filesystem, fake command runner
   and node version manager, scripted outputs — no real FS, no real spawns.
-- End-to-end: the compose stack (`make e2e`) runs the demo `examples/` through the built image.
+- End-to-end: the compose stack runs every example inside Docker. `make e2e` runs the
+  showcase (`examples/smokehouse.yml`) in the `smoke` service; `make e2e-features` loops the
+  one-feature manifests under `examples/e2e/features/` (single: `make e2e-config
+  CONFIG=...`); `make e2e-container-backend` loads the worker image into nested Podman and
+  loops `examples/e2e/container-backend/*.yml` in the `nested` service (single:
+  `make e2e-container-config CONFIG=...`).
 - CLI self-test (`make cli-test`): `make pack` builds and packs the smokehouse tarball into
-  `examples/artifacts/smokehouse.tgz`; compose runs `examples/cli.yml` inside the smokehouse
-  container, installs that tarball as a global stub, and asserts the installed binary's help,
-  flags, nested run lifecycle, task filtering, `--keep` and error/exit-code behavior with
-  `expect`. It runs in CI before publish.
+  `examples/artifacts/smokehouse.tgz`; compose runs `examples/e2e/cli/cli.yml` inside the
+  smokehouse container, installs that tarball as a global stub, and asserts the installed
+  binary's help, flags, nested run lifecycle, task filtering, `--keep`, error/exit-code
+  behavior and the failure transcript with `expect`. It runs in CI before publish.
 
 ## Out of scope / planned
 

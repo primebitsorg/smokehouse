@@ -42,6 +42,12 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   Per-run workspaces are never cached — removed after each run. No invented FS-root paths:
   outer defaults are `/mnt/smokehouse/{src,out}` and `/tmp/smokehouse`; task containers use
   `/tmp/smokehouse/{work,stubs,global,out,home}` and `/var/cache/smokehouse/*`.
+- **Examples never touch the host**: every example and self-test runs smokehouse inside
+  Docker — host-backend manifests via compose `smoke`, container-backend manifests via compose
+  `nested` (rootless Podman inside the CLI image). Host-side steps are only container
+  lifecycle (`deps`, `pack`, `build`, `ci-images`, save/load). Never mount the Docker socket
+  into a smokehouse container. One feature per self-test manifest, grouped by meaning in
+  `examples/e2e/<group>/` (`cli`, `features`, `container-backend`); no "everything" manifests.
 
 ## Runner mechanics
 
@@ -199,20 +205,24 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   - **Never spawn real commands** — fake `CommandRunner` / `NodeVersionManager` / backends /
     `ContainerRuntime` recording calls and returning scripted results; no real Podman/
     Docker, reaper process or network in unit tests;
-  - e2e is the compose stack (`make e2e`); `make e2e-containers` runs the host-mode
-    backend-selection config (`examples/containers.yml`) in the same compose stack;
+  - e2e is the compose stack (`make e2e` runs the showcase `examples/smokehouse.yml` in the
+    `smoke` service). Self-tests live under `examples/e2e/` grouped by meaning:
+    `cli/cli.yml` (`make cli-test`), `features/*.yml` (`make e2e-features`; one config with
+    `make e2e-config CONFIG=e2e/features/<name>.yml`), and `container-backend/*.yml`
+    (`make e2e-container-backend`; one with `make e2e-container-config
+    CONFIG=e2e/container-backend/<name>.yml`). Every manifest runs inside Docker: host
+    backend via `smoke`, container backend via `nested`.
     `make e2e-container-backend` builds the worker image (`src/Dockerfile.worker`), loads it
     into nested Podman (`docker save ... | docker compose run --rm -T --entrypoint podman
-    nested load`), then runs `examples/nested.yml` in the `nested` compose service (CLI image
-    `src/Dockerfile`: Node + fnm + rootless Podman + buildah + Chromium system libs; compose
-    opts into the non-root `smoke` user (uid/gid 2000) with `user: "2000:2000"` and
-    `HOME=/home/smoke`, `seccomp=unconfined`, `apparmor=unconfined`, `systempaths=unconfined`,
-    `/dev/fuse`, `/dev/net/tun`, no socket or added capabilities), where every task runs in a
-    nested container from the worker image; cgroups are disabled there, so `limits:` is
-    unsupported.
-- `examples/` uses the published `anylang@5.0.3`, `nanoid@6.0.2` (page fixture) and
-  `prettier@3.10.3` (CLI example, `install: global`) tarballs; `make deps` downloads them into
-  `examples/artifacts/` which is gitignored.
+    nested load`), then runs the `nested` compose service (CLI image `src/Dockerfile`: Node +
+    fnm + rootless Podman + buildah + Chromium system libs; compose opts into the non-root
+    `smoke` user (uid/gid 2000) with `user: "2000:2000"` and `HOME=/home/smoke`,
+    `seccomp=unconfined`, `apparmor=unconfined`, `systempaths=unconfined`, `/dev/fuse`,
+    `/dev/net/tun`, no socket or added capabilities), where every task runs in a nested
+    container from the worker image; cgroups are disabled there, so `limits:` is unsupported.
+- `examples/` uses the published `anylang@5.0.3` (modules/ts showcase), `nanoid@6.0.2`
+  (react/express/matrix) and `prettier@3.10.3` (CLI showcase, `install: global`) tarballs;
+  `make deps` downloads them into `examples/artifacts/` which is gitignored.
   `compose.yml` builds `smoke` and `nested` from `./src/Dockerfile` and the build-only
   `worker` service from `./src/Dockerfile.worker` (`image: localhost/smokehouse-worker:local`)
   with context = package root; mounts `./examples:/mnt/smokehouse/src:ro`,
@@ -231,15 +241,16 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
 - Never read `node_modules`; use public types, docs, and first-party code.
 - Definition of done (in order): `npm run typecheck` (tsc --noEmit) ->
   `npm test` (vitest run) -> `npm run build` (tsc -p tsconfig.build.json) ->
-  `make e2e` (Docker clean-room smoke stack over `examples/`) ->
+  `make e2e` (showcase in the CLI compose container) ->
+  `make e2e-features` and `make e2e-container-backend` (self-tests) ->
   `make cli-test` (pack the smokehouse tarball and run the self-documenting
-  `examples/cli.yml` through the compose stack: installs the tarball as a global
+  `examples/e2e/cli/cli.yml` through the compose stack: installs the tarball as a global
   stub and asserts the installed binary with expectations; `make pack` builds and
   packs the tarball into `examples/artifacts/smokehouse.tgz`).
 - When presenting changes, attach the relevant verification subset and
   what to check; never declare done without it.
 - CI: `.github/workflows/ci.yml` is a reusable `workflow_call` single `test` job (npm ci +
-  typecheck + vitest, `make ci-images`, `make cli-test`, `make examples`,
+  typecheck + vitest, `make ci-images`, `make cli-test`, `make e2e`, `make e2e-features`,
   `make e2e-container-backend`), called by `pr-preview.yml` and `release-image.yml`; their
   image build/publish jobs `needs: test`, so images are only built/published after unit tests
   and all examples pass. `make ci-images` builds both images with `docker buildx` and the
