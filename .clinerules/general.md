@@ -130,7 +130,9 @@ smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact.
   the CLI exits 130/143 (`compose.yml` sets `init: true`).
 - CLI: `--config`, `--src`, `--out`, `--runs`, `--keep`, `--task <name>`, `--no-cache`,
   `--flush-cache`, `--help`, and commands `completion <bash|zsh|fish>` (shell completion
-  script) and `schema` (draft-07 JSON Schema for `smokehouse.yml` generated via `z.toJSONSchema`);
+  script), `schema` (draft-07 JSON Schema for `smokehouse.yml` generated via `z.toJSONSchema`)
+  and `init` (writes a starter `smokehouse.yml` — `lts` across npm and pnpm — in cwd,
+  `--config` selects the path, never overwrites; `src/init.ts`);
   option spec, command list, help text and completion scripts all render from
   `src/clioptions.ts` (`src/completions.ts` renders the scripts, `src/schema.ts` the schema);
   env `SMOKE_SRC`, `SMOKE_OUT`, `SMOKE_RUNS`, `FNM_DIR`. Exit 0 only if every run passed; one
@@ -165,8 +167,9 @@ smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact.
   injection per manager, install/script/command helpers, failure log, artifact collection,
   cleanup), `log.ts`, `runner.ts` (matrix + backend scheduling + summary), `clioptions.ts` (CLI
   option/command spec + help render), `completions.ts` (bash/zsh/fish script renderers),
-  `schema.ts` (`configSchema` → JSON Schema), `cli.ts` (args + command dispatch + real wiring).
-  `tasks.ts`, `browser.ts`, `http.ts` are removed.
+  `schema.ts` (`configSchema` → JSON Schema), `init.ts` (starter manifest template + exclusive
+  write), `cli.ts` (args + command dispatch + real wiring). `tasks.ts`, `browser.ts`, `http.ts`
+  are removed.
 - Unit tests live beside sources as `src/*.test.ts` (vitest; shared fakes in
   `src/__tests__/fakes.ts`). Rules:
   - **Never touch the real filesystem** in unit tests — use `memfs` via `createMemfsFs`;

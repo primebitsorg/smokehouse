@@ -70,13 +70,16 @@ export const COMPLETION_COMMAND = 'completion' as const;
 
 export const SCHEMA_COMMAND = 'schema' as const;
 
+export const INIT_COMMAND = 'init' as const;
+
 export const COMPLETION_SHELLS = ['bash', 'zsh', 'fish'] as const;
 
 export type CompletionShell = (typeof COMPLETION_SHELLS)[number];
 
 export type CliCommandName =
 	| typeof COMPLETION_COMMAND
-	| typeof SCHEMA_COMMAND;
+	| typeof SCHEMA_COMMAND
+	| typeof INIT_COMMAND;
 
 export type CliCommandSpec = {
 	name: CliCommandName;
@@ -90,6 +93,10 @@ export const CLI_COMMANDS: readonly CliCommandSpec[] = [
 		name: COMPLETION_COMMAND,
 		description: 'Print a shell completion script',
 		values: COMPLETION_SHELLS,
+	},
+	{
+		name: INIT_COMMAND,
+		description: 'Create a starter smokehouse.yml',
 	},
 	{
 		name: SCHEMA_COMMAND,

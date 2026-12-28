@@ -4,6 +4,7 @@ import { parseCliArgs } from './cli.js';
 import {
 	CLI_OPTIONS,
 	COMPLETION_COMMAND,
+	INIT_COMMAND,
 	SCHEMA_COMMAND,
 	optionFlag,
 	optionShortFlag,
@@ -21,6 +22,7 @@ describe('parseCliArgs', () => {
 			command: 'run',
 			completionShell: null,
 			configPath: '/repo/smokehouse.yml',
+			configSpecified: false,
 			srcDir: '/repo',
 			outDir: '/dist-out',
 			runsDir: '/tmp/runs',
@@ -54,6 +56,7 @@ describe('parseCliArgs', () => {
 		expect(options).toMatchObject({
 			command: 'run',
 			configPath: 'custom.yml',
+			configSpecified: true,
 			srcDir: '/src',
 			outDir: '/out',
 			runsDir: '/runs',
@@ -106,6 +109,30 @@ describe('parseCliArgs', () => {
 		expect(() =>
 			parseCliArgs([SCHEMA_COMMAND, 'schema.json'], {}),
 		).toThrowError('Unknown argument: schema.json');
+	});
+
+	it('parses the init command', () => {
+		expect(parseCliArgs([INIT_COMMAND], {})).toMatchObject({
+			command: 'init',
+			configSpecified: false,
+		});
+		expect(
+			parseCliArgs([INIT_COMMAND, '--config', 'nested/smokehouse.yml'], {}),
+		).toMatchObject({
+			command: 'init',
+			configPath: 'nested/smokehouse.yml',
+			configSpecified: true,
+		});
+		expect(parseCliArgs([INIT_COMMAND, '--help'], {})).toMatchObject({
+			command: 'init',
+			help: true,
+		});
+	});
+
+	it('rejects extra arguments after the init command', () => {
+		expect(() => parseCliArgs([INIT_COMMAND, 'extra'], {})).toThrowError(
+			'Unknown argument: extra',
+		);
 	});
 
 	it('rejects unknown positionals and flags', () => {

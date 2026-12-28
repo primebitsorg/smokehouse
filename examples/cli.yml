@@ -19,6 +19,7 @@ tasks:
           all:
             - contains: "Usage:"
             - contains: "completion <bash|zsh|fish>"
+            - contains: "smokehouse init"
             - contains: "smokehouse schema"
             - contains: "--config <path>"
             - contains: "--src <dir>"
@@ -105,6 +106,35 @@ tasks:
         expect:
           all:
             - contains: "Unknown argument: extra"
+            - contains: "exit:1"
+
+  # Starter manifest: created once, never overwritten, supports --config, and
+  # the generated file is valid per loadConfig.
+  - name: init
+    run:
+      - command: smokehouse init
+        expect:
+          contains: "Created smokehouse.yml"
+      - command: cat smokehouse.yml
+        expect:
+          all:
+            - contains: 'node: ["lts"]'
+            - contains: "pm: [npm, pnpm]"
+            - contains: "tasks:"
+      - command: "sh -c 'smokehouse init 2>&1; echo exit:$?'"
+        expect:
+          all:
+            - contains: "smokehouse.yml already exists"
+            - contains: "exit:1"
+      - command: "sh -c 'smokehouse init --config nested/starter.yml && test -f nested/starter.yml && echo nested-ok'"
+        expect:
+          contains: "nested-ok"
+      # Validation-only pass over the generated manifest: an invalid manifest
+      # would fail loadConfig before the task lookup reports the missing task.
+      - command: "sh -c 'smokehouse --config smokehouse.yml --src . --out out --runs runs --task missing 2>&1; echo exit:$?'"
+        expect:
+          all:
+            - contains: "No task named missing"
             - contains: "exit:1"
 
   # Runs the installed CLI against the nested fixture manifest (examples/cli),

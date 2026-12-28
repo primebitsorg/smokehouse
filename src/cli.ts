@@ -8,6 +8,7 @@ import type { CliCommandName } from './clioptions.js';
 import {
 	CLI_COMMANDS,
 	COMPLETION_COMMAND,
+	INIT_COMMAND,
 	SCHEMA_COMMAND,
 	renderHelp,
 } from './clioptions.js';
@@ -16,6 +17,7 @@ import { renderCompletion } from './completions.js';
 import { loadConfig } from './config.js';
 import { isEntrypointPath } from './entrypoint.js';
 import { createNodeFs } from './fs.js';
+import { MANIFEST_FILE_NAME, writeStarterManifest } from './init.js';
 import { createLogger } from './log.js';
 import {
 	fetchJson,
@@ -34,6 +36,7 @@ export type CliOptions = {
 	command: 'run' | CliCommandName;
 	completionShell: string | null;
 	configPath: string;
+	configSpecified: boolean;
 	srcDir: string;
 	outDir: string;
 	runsDir: string;
@@ -53,7 +56,8 @@ export function parseCliArgs(
 	const options: CliOptions = {
 		command: 'run',
 		completionShell: null,
-		configPath: path.posix.join(srcDir, 'smokehouse.yml'),
+		configPath: path.posix.join(srcDir, MANIFEST_FILE_NAME),
+		configSpecified: false,
 		srcDir,
 		outDir,
 		runsDir: env.SMOKE_RUNS ?? '/tmp/smokehouse',
@@ -73,6 +77,7 @@ export function parseCliArgs(
 				break;
 			case '--config':
 				options.configPath = argv[++index] ?? options.configPath;
+				options.configSpecified = true;
 				break;
 			case '--src':
 				options.srcDir = argv[++index] ?? options.srcDir;
@@ -138,6 +143,20 @@ export async function main(
 	}
 	if (options.command === SCHEMA_COMMAND) {
 		console.log(renderConfigSchema());
+		return 0;
+	}
+	if (options.command === INIT_COMMAND) {
+		const target = options.configSpecified
+			? options.configPath
+			: MANIFEST_FILE_NAME;
+		const created = await writeStarterManifest(createNodeFs(), target);
+		if (!created) {
+			throw new Error(`${target} already exists`);
+		}
+		console.log(`Created ${target}`);
+		console.log(
+			`Next: edit ${target} and run \`smokehouse --src . --out ./out\`.`,
+		);
 		return 0;
 	}
 

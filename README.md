@@ -134,6 +134,17 @@ runner in a realistic setup.
 
 ## Quick start
 
+Install the CLI and create a starter manifest in your project root:
+
+```sh
+npm install -g smokehouse     # or: npx smokehouse
+smokehouse init               # writes smokehouse.yml
+```
+
+`smokehouse init` writes a commented starter manifest — Node.js `lts` across `npm` and `pnpm`,
+with one placeholder task (`node --version`). It never overwrites an existing file; pass
+`--config <path>` to write the manifest somewhere else.
+
 Build your package and produce the archive you will publish:
 
 ```sh
@@ -141,7 +152,7 @@ npm pack                # → my-lib-1.2.3.tgz
 mkdir -p smoke/artifacts && mv my-lib-1.2.3.tgz smoke/artifacts/
 ```
 
-Put a manifest and your tests next to it:
+Put your tests next to the manifest:
 
 ```
 .
@@ -156,10 +167,9 @@ Put a manifest and your tests next to it:
 └── README.md                # reachable inside the container as $SMOKE_SRC/README.md
 ```
 
-Run the CLI from npm (or use the Docker image below, which needs no host prerequisites):
+Run the CLI (the Docker image below needs no host prerequisites):
 
 ```sh
-npm install -g smokehouse     # or: npx smokehouse --help
 smokehouse --src "$PWD" --out ./out --runs /tmp/smokehouse
 ```
 

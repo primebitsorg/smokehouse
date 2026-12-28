@@ -499,6 +499,7 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `--no-cache`                  | off                         | Do not attach container cache volumes                 |
 | `--flush-cache`               | off                         | Remove environment cache volumes first                |
 | `completion <shell>`          | —                           | Print a completion script for `bash`, `zsh` or `fish` |
+| `init`                        | —                           | Write a starter `smokehouse.yml` in cwd (`--config` selects the path, never overwrites) |
 | `schema`                      | —                           | Print a JSON Schema (draft-07) for `smokehouse.yml`   |
 | `-h`, `--help`                | —                           | Usage                                                 |
 | `FNM_DIR`                     | `/opt/fnm`                  | Node runtime cache                                    |
@@ -545,6 +546,7 @@ package path). There is no drift check: the published artifact is always generat
 | `clioptions.ts`       | CLI option spec (flags, placeholders, descriptions, completion hints), CLI commands, and `--help` rendering                                               |
 | `completions.ts`      | Render bash/zsh/fish completion scripts from the CLI option/command spec                                                                                  |
 | `schema.ts`           | Render the JSON Schema for `smokehouse.yml` from `configSchema` via `z.toJSONSchema`                                                                      |
+| `init.ts`             | Starter `smokehouse.yml` template and exclusive write (never overwrites)                                                                                  |
 | `cli.ts`              | Argument/env parsing, command dispatch, wiring real dependencies (`RunnerDeps`)                                                                           |
 | `log.ts`              | `Logger`                                                                                                                                                  |
 
