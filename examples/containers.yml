@@ -1,0 +1,30 @@
+# Backend-selection demo run in host mode inside the smokehouse Docker container
+# (`make e2e-containers`). Container backends (`type: container`) require a host or
+# CI-side CLI with a rootless container runtime and cannot run inside the
+# unprivileged smokehouse container; here Docker itself is the isolation boundary.
+backends:
+  local:
+    type: host
+policy:
+  backend: local
+
+tasks:
+  # CLI example: globally installed Prettier from the stub tarball checks a file.
+  - name: cli
+    dir: smoke/cli
+    packages:
+      - file: artifacts/prettier-3.10.3.tgz
+        install: global
+    run:
+      - prettier --version
+      - prettier --check input.md
+
+  # Express example: server + fetch client run inside the container workspace,
+  # with a task-level backend override.
+  - name: express
+    dir: smoke/express
+    overrides:
+      concurrency: 1
+    packages:
+      - artifacts/anylang-5.0.3.tgz
+    scripts: [test]

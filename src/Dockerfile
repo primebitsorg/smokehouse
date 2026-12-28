@@ -10,7 +10,11 @@ RUN npm ci --no-audit --no-fund
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 
-RUN npm run build
+# Build and pack the package; the runtime stage installs this tarball like a
+# consumer would, so the image exercises the published artifact layout and bin.
+RUN npm run build \
+	&& mkdir -p /tmp/pack \
+	&& npm pack --pack-destination /tmp/pack
 
 FROM mcr.microsoft.com/playwright:v1.52.0-noble AS runtime
 
@@ -32,9 +36,9 @@ ENV FNM_DIR=/opt/fnm \
 
 WORKDIR /app
 
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
+COPY --from=build /tmp/pack ./pack
+RUN npm install --global --no-audit --no-fund ./pack/smokehouse-*.tgz \
+	&& rm -rf /app/pack \
+	&& smokehouse --help | grep -q 'Usage:'
 
-COPY --from=build /app/dist ./dist
-
-ENTRYPOINT ["node", "/app/dist/cli.js"]
+ENTRYPOINT ["smokehouse"]

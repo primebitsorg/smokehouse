@@ -1,0 +1,17 @@
+# Nested manifest consumed by examples/cli.yml: the outer smokehouse installs the
+# packed CLI tarball globally and runs the installed `smokehouse` binary against
+# this fixture to document the real lifecycle end-to-end.
+node: 22
+
+tasks:
+  - name: echo
+    run:
+      - command: node -e "console.log('nested-' + process.env.SMOKE_NODE_VERSION)"
+        expect:
+          contains: 'nested-'
+
+  - name: second
+    run:
+      - command: echo second-ok
+        expect:
+          contains: 'second-ok'

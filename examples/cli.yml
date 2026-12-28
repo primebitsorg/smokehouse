@@ -1,0 +1,59 @@
+# Self-documenting CLI test: installs the packed smokehouse CLI tarball (built by
+# `make pack`, run via `make cli-test`) as a global stub package and asserts the
+# installed binary's user-facing behavior with expectations.
+node: 22
+
+packages:
+  - file: artifacts/smokehouse.tgz
+    install: global
+
+tasks:
+  # Installed bin and CLI help/flag surface.
+  - name: help
+    run:
+      - command: command -v smokehouse
+        expect:
+          contains: 'smokehouse'
+      - command: smokehouse --help
+        expect:
+          all:
+            - contains: 'Usage:'
+            - contains: '--config <path>'
+            - contains: '--src <dir>'
+            - contains: '--out <dir>'
+            - contains: '--runs <dir>'
+            - contains: '--task <name>'
+            - contains: '--keep'
+            - contains: '--no-cache'
+            - contains: '--flush-cache'
+            - contains: '-h, --help'
+
+  # Runs the installed CLI against the nested fixture manifest (examples/cli),
+  # documenting flags, task filtering, --keep and error/exit-code behavior.
+  - name: nested
+    dir: cli
+    run:
+      - command: smokehouse --config smoke.yml --src . --out out --runs runs
+        expect:
+          all:
+            - contains: '==> echo @ node v22'
+            - contains: '==> second @ node v22'
+            - contains: 'PASS echo @ node v22'
+            - contains: 'PASS second @ node v22'
+            - contains: 'Summary: 2 passed, 0 failed (of 2)'
+      - command: 'sh -c ''smokehouse --config smoke.yml --src . --out out --runs runs --task echo --keep --no-cache --flush-cache && ls runs'''
+        expect:
+          all:
+            - contains: 'PASS echo @ node v22'
+            - contains: 'Summary: 1 passed, 0 failed (of 1)'
+            - contains: 'echo@node'
+      - command: 'sh -c ''smokehouse --config smoke.yml --src . --out out --runs runs --task missing 2>&1; echo exit:$?'''
+        expect:
+          all:
+            - contains: 'No task named missing'
+            - contains: 'exit:1'
+      - command: 'sh -c ''smokehouse --bogus 2>&1; echo exit:$?'''
+        expect:
+          all:
+            - contains: 'Unknown argument: --bogus'
+            - contains: 'exit:1'

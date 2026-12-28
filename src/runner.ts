@@ -1,27 +1,23 @@
-import path from 'node:path';
-
 import {
 	mergeStubs,
 	resolvePackages,
 	type ResolvedPackage,
 } from './artifacts.js';
-import {
-	createTranscript,
-	evaluateExpect,
-	formatAssertionFailure,
-	normalizeOutput,
-} from './assertions.js';
-import { CANCELLED_EXIT_CODE } from './command.js';
+import type {
+	BackendFactoryContext,
+	BackendProvenance,
+	RunRequest,
+	RunnerBackend,
+} from './backend.js';
 import type {
 	PackageManagerSpec,
 	SmokeConfig,
 	StepSpec,
 	Task,
 } from './config.js';
-import type { RunContext, RunnerDeps } from './context.js';
+import type { RunnerDeps } from './context.js';
 import {
 	formatMatrixTag,
-	matrixPathSuffix,
 	resolveMatrixCombinations,
 	renderMatrixTemplate,
 	type MatrixValue,
@@ -33,9 +29,6 @@ import {
 } from './nodeversions.js';
 import {
 	createResolvedPackageManager,
-	packageManagerBinPath,
-	packageManagerPrefix,
-	packageManagerRegistrySpec,
 	resolvePackageManagerVersion,
 	type PackageManagerRegistryName,
 	type PackageManagerRelease,
@@ -43,22 +36,11 @@ import {
 } from './packagemanagers.js';
 import {
 	formatPeersLabel,
-	peerPathSuffix,
 	resolvePeerCombinations,
 	type ResolvedPeer,
 } from './peers.js';
-import {
-	cleanupWorkspace,
-	collectArtifacts,
-	copyExample,
-	createRunEnv,
-	injectStubManifest,
-	installDependencies,
-	installGlobalPackages,
-	runStep,
-	saveFailureLog,
-	slugify,
-} from './workspace.js';
+import { resolveEffectiveBackend, type EffectiveBackend } from './policy.js';
+import { formatRunSlug } from './runlifecycle.js';
 
 export type RunOutcome = {
 	taskName: string;
@@ -74,6 +56,7 @@ export type RunOutcome = {
 	skipReason: string | null;
 	durationMs: number;
 	error: string | null;
+	provenance: BackendProvenance | null;
 };
 
 const formatDuration = (durationMs: number): string =>
@@ -89,6 +72,36 @@ export const formatPackageManagerLabel = (
 	label: string,
 	version: string,
 ): string => `${name}@${version}${label === name ? '' : ` [${label}]`}`;
+
+export const formatProvenance = (provenance: BackendProvenance): string => {
+	const parts = [
+		`backend ${provenance.backend}`,
+		`kind ${provenance.kind}`,
+		`runtime ${provenance.runtime}`,
+		`config ${provenance.configKey}`,
+	];
+	if (provenance.image !== undefined) {
+		parts.push(`image ${provenance.image}`);
+	}
+	if (provenance.imageDigest !== undefined) {
+		parts.push(`digest ${provenance.imageDigest}`);
+	}
+	return parts.join(', ');
+};
+
+const resolveConcurrency = (
+	effective: EffectiveBackend,
+	runCount: number,
+	availableParallelism: () => number,
+): number => {
+	const configured = effective.config.concurrency;
+	const resolved =
+		configured === 'auto' ? availableParallelism() : configured;
+	const limit = Number.isFinite(resolved)
+		? Math.max(1, Math.floor(resolved))
+		: 1;
+	return Math.max(1, Math.min(limit, Math.max(1, runCount)));
+};
 
 const formatRunLabel = (
 	taskName: string,
@@ -222,24 +235,41 @@ export async function runSmoke(
 		return [];
 	}
 
-	type PlannedEntry =
-		| {
-				kind: 'run';
-				task: Task;
-				matrix: MatrixValue[];
-				scripts: StepSpec[];
-				run: StepSpec[];
-				node: ResolvedNodeVersion;
-				packageManager: ResolvedPackageManager;
-				peers: ResolvedPeer[];
-		  }
-		| {
-				kind: 'skip';
-				task: Task;
-				node: ResolvedNodeVersion;
-				target: PackageManagerSpec;
-				reason: string;
-		  };
+	const taskBackends = new Map<Task, EffectiveBackend>();
+	for (const task of config.tasks) {
+		taskBackends.set(
+			task,
+			resolveEffectiveBackend({
+				backends: config.backends,
+				policy: config.policy,
+				task: {
+					name: task.name,
+					backend: task.backend,
+					overrides: task.overrides,
+				},
+			}),
+		);
+	}
+	type PlannedRun = {
+		kind: 'run';
+		task: Task;
+		matrix: MatrixValue[];
+		scripts: StepSpec[];
+		run: StepSpec[];
+		node: ResolvedNodeVersion;
+		packageManager: ResolvedPackageManager;
+		peers: ResolvedPeer[];
+		effective: EffectiveBackend;
+		runSlug: string;
+	};
+	type PlannedSkip = {
+		kind: 'skip';
+		task: Task;
+		node: ResolvedNodeVersion;
+		target: PackageManagerSpec;
+		reason: string;
+	};
+	type PlannedEntry = PlannedRun | PlannedSkip;
 	const taskPeerCombinations = new Map<Task, ResolvedPeer[][]>();
 	for (const task of config.tasks) {
 		taskPeerCombinations.set(
@@ -257,6 +287,10 @@ export async function runSmoke(
 	const planned: PlannedEntry[] = [];
 	const skippedTargets = new Set<string>();
 	for (const task of config.tasks) {
+		const effective = taskBackends.get(task);
+		if (effective === undefined) {
+			throw new Error(`Missing backend resolution for task ${task.name}`);
+		}
 		const matrixCombinations = taskMatrixCombinations.get(task) ?? [[]];
 		const peerCombinations = taskPeerCombinations.get(task) ?? [[]];
 		for (const matrix of matrixCombinations) {
@@ -312,112 +346,20 @@ export async function runSmoke(
 								node,
 								packageManager,
 								peers,
+								effective,
+								runSlug: formatRunSlug(
+									task.name,
+									node.version,
+									packageManager.label,
+									peers,
+									matrix,
+								),
 							});
 						}
 					}
 				}
 			}
 		}
-	}
-
-	const uniqueVersions: string[] = [];
-	for (const entry of planned) {
-		if (!uniqueVersions.includes(entry.node.version)) {
-			uniqueVersions.push(entry.node.version);
-		}
-	}
-	for (const version of uniqueVersions) {
-		if (deps.signal?.aborted) {
-			return [];
-		}
-		try {
-			await deps.nodevm.ensure(version, { signal: deps.signal });
-		} catch (caught) {
-			if (deps.signal?.aborted) {
-				return [];
-			}
-			throw caught;
-		}
-	}
-	if (deps.signal?.aborted) {
-		return [];
-	}
-
-	const uniqueManagers = new Map<
-		string,
-		{ name: PackageManagerRegistryName; version: string }
-	>();
-	for (const entry of planned) {
-		if (entry.kind !== 'run' || entry.packageManager.name === 'npm') {
-			continue;
-		}
-		const key = `${entry.packageManager.name}@${entry.packageManager.version}`;
-		if (!uniqueManagers.has(key)) {
-			uniqueManagers.set(key, {
-				name: entry.packageManager.name,
-				version: entry.packageManager.version,
-			});
-		}
-	}
-	for (const manager of uniqueManagers.values()) {
-		if (deps.signal?.aborted) {
-			return [];
-		}
-		try {
-			const binPath = packageManagerBinPath(
-				deps.paths.pmDir,
-				manager.name,
-				manager.version,
-			);
-			if (await deps.fs.exists(binPath)) {
-				continue;
-			}
-			const nodeVersion = uniqueVersions[0];
-			if (nodeVersion === undefined) {
-				throw new Error(
-					'No Node.js version available to install package managers',
-				);
-			}
-			const prefix = packageManagerPrefix(
-				deps.paths.pmDir,
-				manager.name,
-				manager.version,
-			);
-			const result = await deps.nodevm.exec(
-				nodeVersion,
-				'npm',
-				[
-					'install',
-					'--prefix',
-					prefix,
-					packageManagerRegistrySpec(manager.name, manager.version),
-					'--no-audit',
-					'--no-fund',
-				],
-				{
-					cwd: '/',
-					env: deps.baseEnv,
-					timeoutMs: config.timeoutMs,
-					signal: deps.signal,
-				},
-			);
-			if (result.exitCode === CANCELLED_EXIT_CODE) {
-				return [];
-			}
-			if (result.exitCode !== 0) {
-				throw new Error(
-					`Failed to install ${manager.name}@${manager.version} (exit code ${result.exitCode})`,
-				);
-			}
-		} catch (caught) {
-			if (deps.signal?.aborted) {
-				return [];
-			}
-			throw caught;
-		}
-	}
-	if (deps.signal?.aborted) {
-		return [];
 	}
 
 	const globalPackages = await resolvePackages(
@@ -440,12 +382,118 @@ export async function runSmoke(
 	}
 	await deps.fs.mkdirp(deps.paths.outDir);
 
-	const outcomes: RunOutcome[] = [];
-	for (const entry of planned) {
-		if (deps.signal?.aborted) {
-			break;
-		}
+	if (deps.signal?.aborted) {
+		return [];
+	}
+	type ScheduledItem = {
+		index: number;
+		entry: PlannedRun;
+		request: RunRequest;
+		label: string;
+	};
+	type ScheduledGroup = {
+		effective: EffectiveBackend;
+		items: ScheduledItem[];
+		backend: RunnerBackend;
+	};
+	const explicitBackend =
+		Object.keys(config.backends).length > 0 ||
+		config.policy.backend !== null ||
+		config.policy.overrides !== null ||
+		config.tasks.some(
+			(task) => task.backend !== null || task.overrides !== null,
+		);
+	const grouped = new Map<
+		string,
+		{ effective: EffectiveBackend; items: ScheduledItem[] }
+	>();
+	const skipEntries: Array<{ index: number; entry: PlannedSkip }> = [];
+	for (const [index, entry] of planned.entries()) {
 		if (entry.kind === 'skip') {
+			skipEntries.push({ index, entry });
+			continue;
+		}
+		const request: RunRequest = {
+			runSlug: entry.runSlug,
+			task: entry.task,
+			matrix: entry.matrix,
+			scripts: entry.scripts,
+			run: entry.run,
+			node: entry.node,
+			packageManager: entry.packageManager,
+			peers: entry.peers,
+			packages: taskPackages.get(entry.task) ?? [],
+			timeoutMs: entry.task.timeoutMs,
+			environmentKey: entry.effective.configKey,
+		};
+		const label = formatRunLabel(
+			entry.task.name,
+			entry.matrix,
+			entry.node.version,
+			entry.node.codename,
+			{
+				packageManager: entry.packageManager.label,
+				packageManagerName: entry.packageManager.name,
+				packageManagerVersion: entry.packageManager.version,
+			},
+			entry.peers,
+		);
+		const key = entry.effective.configKey;
+		let group = grouped.get(key);
+		if (group === undefined) {
+			group = { effective: entry.effective, items: [] };
+			grouped.set(key, group);
+		}
+		group.items.push({ index, entry, request, label });
+	}
+	const backendContext: BackendFactoryContext = {
+		fs: deps.fs,
+		nodevm: deps.nodevm,
+		paths: deps.paths,
+		baseEnv: deps.baseEnv,
+		log: deps.log,
+		keepRuns: deps.keepRuns,
+		signal: deps.signal,
+		runner: deps.runner,
+		now: deps.now,
+		availableParallelism: deps.availableParallelism,
+		defaultTimeoutMs: config.timeoutMs,
+	};
+	const groups: ScheduledGroup[] = [];
+	for (const group of grouped.values()) {
+		groups.push({
+			...group,
+			backend: deps.backends.create(group.effective, backendContext),
+		});
+	}
+	const outcomes: Array<RunOutcome | undefined> = new Array(planned.length);
+	const onAbort = (): void => {
+		for (const group of groups) {
+			void group.backend.abort().catch(() => undefined);
+		}
+	};
+	deps.signal?.addEventListener('abort', onAbort, { once: true });
+	try {
+		for (const group of groups) {
+			if (deps.signal?.aborted) {
+				return [];
+			}
+			try {
+				await group.backend.prepare(
+					group.items.map((item) => item.request),
+					{ signal: deps.signal, log: deps.log },
+				);
+			} catch (caught) {
+				if (deps.signal?.aborted) {
+					return [];
+				}
+				throw caught;
+			}
+		}
+		for (const { index, entry } of skipEntries) {
+			if (deps.signal?.aborted) {
+				break;
+			}
 			const skippedOutcome: RunOutcome = {
 				taskName: entry.task.name,
 				nodeVersion: entry.node.version,
@@ -460,6 +508,7 @@ export async function runSmoke(
 				skipReason: entry.reason,
 				durationMs: 0,
 				error: null,
+				provenance: null,
 			};
 			const skipLabel = formatRunLabel(
 				skippedOutcome.taskName,
@@ -470,170 +519,88 @@ export async function runSmoke(
 				[],
 			);
 			deps.log.line(`SKIP ${skipLabel}: ${entry.reason}`);
-			outcomes.push(skippedOutcome);
-			continue;
+			outcomes[index] = skippedOutcome;
 		}
-		const packageManager = entry.packageManager;
-		const label = formatRunLabel(
-			entry.task.name,
-			entry.matrix,
-			entry.node.version,
-			entry.node.codename,
-			{
-				packageManager: packageManager.label,
-				packageManagerName: packageManager.name,
-				packageManagerVersion: packageManager.version,
-			},
-			entry.peers,
-		);
-		const started = deps.now();
-		deps.log.line(`\n==> ${label}`);
-		let error: string | null = null;
-		try {
-			await executeRun(
-				entry.task,
-				entry.matrix,
-				entry.scripts,
-				entry.run,
-				entry.node,
-				packageManager,
-				entry.peers,
-				taskPackages.get(entry.task) ?? [],
-				deps,
+		const executeItem = async (
+			group: ScheduledGroup,
+			item: ScheduledItem,
+		): Promise<void> => {
+			const started = deps.now();
+			deps.log.line(`\n==> ${item.label}`);
+			let error: string | null = null;
+			let provenance: BackendProvenance | null = null;
+			try {
+				const result = await group.backend.execute(item.request, {
+					signal: deps.signal,
+					log: deps.log,
+				});
+				error = result.error;
+				provenance = result.provenance;
+			} catch (caught) {
+				error =
+					caught instanceof Error ? caught.message : String(caught);
+			}
+			const durationMs = deps.now() - started;
+			if (explicitBackend && provenance !== null) {
+				deps.log.line(`backend: ${formatProvenance(provenance)}`);
+			}
+			const entry = item.entry;
+			outcomes[item.index] = {
+				taskName: entry.task.name,
+				nodeVersion: entry.node.version,
+				nodeCodename: entry.node.codename,
+				packageManager: entry.packageManager.label,
+				packageManagerName: entry.packageManager.name,
+				packageManagerVersion: entry.packageManager.version,
+				peers: entry.peers,
+				matrix: entry.matrix,
+				ok: error === null,
+				skipped: false,
+				skipReason: null,
+				durationMs,
+				error,
+				provenance,
+			};
+			deps.log.line(
+				error === null
+					? `PASS ${item.label} (${formatDuration(durationMs)})`
+					: `FAIL ${item.label} (${formatDuration(durationMs)}): ${error}`,
 			);
-		} catch (caught) {
-			error = caught instanceof Error ? caught.message : String(caught);
-		}
-		const durationMs = deps.now() - started;
-		outcomes.push({
-			taskName: entry.task.name,
-			nodeVersion: entry.node.version,
-			nodeCodename: entry.node.codename,
-			packageManager: packageManager.label,
-			packageManagerName: packageManager.name,
-			packageManagerVersion: packageManager.version,
-			peers: entry.peers,
-			matrix: entry.matrix,
-			ok: error === null,
-			skipped: false,
-			skipReason: null,
-			durationMs,
-			error,
-		});
-		deps.log.line(
-			error === null
-				? `PASS ${label} (${formatDuration(durationMs)})`
-				: `FAIL ${label} (${formatDuration(durationMs)}): ${error}`,
+		};
+		const runGroup = async (group: ScheduledGroup): Promise<void> => {
+			const limit = resolveConcurrency(
+				group.effective,
+				group.items.length,
+				deps.availableParallelism,
+			);
+			let cursor = 0;
+			const worker = async (): Promise<void> => {
+				while (!deps.signal?.aborted) {
+					const item = group.items[cursor] as ScheduledItem | undefined;
+					cursor += 1;
+					if (item === undefined) {
+						return;
+					}
+					await executeItem(group, item);
+				}
+			};
+			await Promise.all(
+				Array.from(
+					{ length: Math.min(limit, group.items.length) },
+					() => worker(),
+				),
+			);
+		};
+		await Promise.all(groups.map((group) => runGroup(group)));
+	} finally {
+		deps.signal?.removeEventListener('abort', onAbort);
+		await Promise.allSettled(
+			groups.map((group) => group.backend.dispose()),
 		);
 	}
-	return outcomes;
-}
-
-async function executeRun(
-	task: Task,
-	matrix: MatrixValue[],
-	scripts: StepSpec[],
-	run: StepSpec[],
-	node: ResolvedNodeVersion,
-	packageManager: ResolvedPackageManager,
-	peers: ResolvedPeer[],
-	packages: ResolvedPackage[],
-	deps: RunnerDeps,
-): Promise<void> {
-	const nodeVersion = node.version;
-	const runDir = path.posix.join(
-		deps.paths.runsDir,
-		`${slugify(task.name)}@node${nodeVersion}-${packageManager.label}${peerPathSuffix(peers)}${matrixPathSuffix(matrix)}`,
+	return outcomes.filter(
+		(outcome): outcome is RunOutcome => outcome !== undefined,
 	);
-	await deps.fs.rmrf(runDir);
-	await deps.fs.mkdirp(runDir);
-
-	const ctx: RunContext = {
-		deps,
-		task,
-		matrix,
-		transcript: createTranscript(),
-		nodeVersion,
-		packageManager,
-		peers,
-		runDir,
-		env: createRunEnv(deps, runDir, {
-			nodeVersion,
-			nodeCodename: node.codename,
-			packageManager,
-			peers,
-			matrix,
-		}),
-		log: deps.log,
-		packages,
-	};
-
-	let failure: unknown = null;
-	try {
-		await copyExample(ctx);
-		await injectStubManifest(ctx, packages);
-		await installGlobalPackages(ctx, packages);
-		await installDependencies(ctx);
-		const taskOutputs: string[] = [];
-		for (const [index, step] of scripts.entries()) {
-			const output = await runStep(ctx, step);
-			taskOutputs.push(output);
-			if (step.expect !== null) {
-				const assertion = evaluateExpect(
-					step.expect,
-					normalizeOutput(output),
-					ctx.env,
-					`scripts[${index}].expect`,
-				);
-				if (assertion !== null) {
-					throw new Error(formatAssertionFailure(assertion));
-				}
-			}
-		}
-		for (const [index, step] of run.entries()) {
-			const output = await runStep(ctx, step);
-			taskOutputs.push(output);
-			if (step.expect !== null) {
-				const assertion = evaluateExpect(
-					step.expect,
-					normalizeOutput(output),
-					ctx.env,
-					`run[${index}].expect`,
-				);
-				if (assertion !== null) {
-					throw new Error(formatAssertionFailure(assertion));
-				}
-			}
-		}
-		if (task.expect !== null) {
-			const assertion = evaluateExpect(
-				task.expect,
-				normalizeOutput(taskOutputs.join('')),
-				ctx.env,
-				'expect',
-			);
-			if (assertion !== null) {
-				throw new Error(formatAssertionFailure(assertion));
-			}
-		}
-	} catch (caught) {
-		failure = caught;
-	}
-
-	if (failure !== null) {
-		await saveFailureLog(ctx);
-	}
-
-	await collectArtifacts(ctx);
-	try {
-		await cleanupWorkspace(ctx);
-	} catch (caught) {
-		ctx.log.line(
-			`cleanup failed: ${caught instanceof Error ? caught.message : String(caught)}`,
-		);
-	}
-
-	if (failure !== null) {
-		throw failure;
-	}
 }
+
+

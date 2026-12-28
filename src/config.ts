@@ -2,12 +2,16 @@ import semver from 'semver';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 
+import { ConfigError } from './errors.js';
 import { matrixTemplateError } from './matrix.js';
+import { resolveEffectiveBackend, validateBackendConfig } from './policy.js';
 import {
 	envTemplateError,
 	envTemplateHasVariables,
 	renderEnvTemplate,
 } from './template.js';
+
+export { ConfigError };
 
 export type PackageInstallMode = 'local' | 'global';
 
@@ -36,6 +40,84 @@ export type PeerSpec = {
 export type MatrixSpec = {
 	name: string;
 	values: string[];
+};
+
+export type ContainerRuntime = 'podman' | 'docker' | 'auto';
+export type ContainerNetwork = 'pasta' | 'bridge' | 'none';
+
+export type ContainerEnvironment =
+	| { kind: 'image'; image: string }
+	| {
+			kind: 'containerfile';
+			containerfile: string;
+			context: string;
+			buildArgs: Record<string, string>;
+	  };
+
+export type ContainerLimits = {
+	memory: string | null;
+	cpus: number | null;
+	pids: number | null;
+};
+
+export type ContainerCachePaths = {
+	fnm: string;
+	pm: string;
+	npm: string;
+	xdg: string;
+	browsers: string;
+};
+
+export type ContainerCacheConfig = {
+	enabled: boolean;
+	paths: ContainerCachePaths;
+};
+
+export type ContainerMount =
+	| {
+			kind: 'volume';
+			volume: string;
+			path: string;
+			readOnly: boolean;
+	  }
+	| {
+			kind: 'host';
+			host: string;
+			path: string;
+			readOnly: boolean;
+	  };
+
+export type HostBackendConfig = {
+	type: 'host';
+	concurrency: 1;
+};
+
+export type ContainerBackendConfig = {
+	type: 'container';
+	runtime: ContainerRuntime;
+	concurrency: number | 'auto';
+	environment: ContainerEnvironment;
+	network: ContainerNetwork | null;
+	limits: ContainerLimits;
+	cache: ContainerCacheConfig;
+	mounts: ContainerMount[];
+};
+
+export type BackendConfig = HostBackendConfig | ContainerBackendConfig;
+
+export type BackendOverride = {
+	runtime?: ContainerRuntime;
+	concurrency?: number | 'auto';
+	environment?: ContainerEnvironment;
+	network?: ContainerNetwork;
+	limits?: ContainerLimits;
+	cache?: ContainerCacheConfig;
+	mounts?: ContainerMount[];
+};
+
+export type BackendPolicySpec = {
+	backend: string | null;
+	overrides: BackendOverride | null;
 };
 
 export type RegexSpec =
@@ -73,6 +155,8 @@ export type Task = {
 	artifacts: string[];
 	nodeVersions: string[];
 	timeoutMs: number;
+	backend: string | null;
+	overrides: BackendOverride | null;
 };
 
 export type SmokeConfig = {
@@ -82,18 +166,15 @@ export type SmokeConfig = {
 	packageManagers: PackageManagerSpec[];
 	peers: PeerSpec[];
 	matrix: MatrixSpec[];
+	backends: Record<string, BackendConfig>;
+	policy: BackendPolicySpec;
 	tasks: Task[];
 };
 
 export const DEFAULT_NODE_VERSION = '22';
 export const DEFAULT_TIMEOUT_MS = 120_000;
-
-export class ConfigError extends Error {
-	constructor(message: string) {
-		super(message);
-		this.name = 'ConfigError';
-	}
-}
+export const DEFAULT_CONTAINER_IMAGE =
+	'ghcr.io/primebitsorg/smokehouse:latest';
 
 const nodeSpecPattern = /^(?:v?\d+(?:\.\d+){0,2}|lts|latest)$/i;
 const nodeValueSchema = z.union([
@@ -227,6 +308,112 @@ const matrixSchema = z.record(
 	z.union([matrixScalarSchema, z.array(matrixScalarSchema).min(1)]),
 );
 
+const containerPathSchema = z
+	.string()
+	.min(1)
+	.refine(
+		(value) => {
+			if (!value.startsWith('/')) {
+				return false;
+			}
+			const segments = value.slice(1).split('/');
+			return segments.every(
+				(segment) =>
+					segment.length > 0 && segment !== '.' && segment !== '..',
+			);
+		},
+		{
+			message:
+				'must be an absolute container path without "." or ".." segments',
+		},
+	);
+const containerImageSchema = z
+	.string()
+	.trim()
+	.min(1)
+	.regex(/^\S+$/, { message: 'must not contain whitespace' });
+const containerEnvironmentSchema = z.union([
+	z.strictObject({ image: containerImageSchema }),
+	z.strictObject({
+		containerfile: relativePathSchema,
+		context: relativePathSchema,
+		buildArgs: z.record(z.string().min(1), z.string()).optional(),
+	}),
+]);
+const containerLimitsSchema = z.strictObject({
+	memory: z.string().trim().min(1).optional(),
+	cpus: z.number().positive().optional(),
+	pids: z.number().int().positive().optional(),
+});
+const containerCachePathsSchema = z.strictObject({
+	fnm: containerPathSchema.optional(),
+	pm: containerPathSchema.optional(),
+	npm: containerPathSchema.optional(),
+	xdg: containerPathSchema.optional(),
+	browsers: containerPathSchema.optional(),
+});
+const containerCacheSchema = z.union([
+	z.literal(false),
+	containerCachePathsSchema,
+]);
+const volumeNameSchema = z
+	.string()
+	.min(1)
+	.regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/, {
+		message: 'must be a valid volume name ([A-Za-z0-9][A-Za-z0-9_.-]*)',
+	});
+const containerMountSchema = z.union([
+	z.strictObject({
+		volume: volumeNameSchema,
+		path: containerPathSchema,
+		readOnly: z.boolean().optional(),
+	}),
+	z.strictObject({
+		host: relativePathSchema,
+		path: containerPathSchema,
+		readOnly: z.boolean().optional(),
+	}),
+]);
+const containerMountsSchema = z.array(containerMountSchema);
+const backendNameSchema = z
+	.string()
+	.min(1)
+	.regex(/^[A-Za-z0-9._-]+$/, {
+		message: 'must contain only letters, digits, ".", "_" and "-"',
+	})
+	.refine((value) => value !== '.' && value !== '..', {
+		message: 'must not be "." or ".."',
+	});
+const backendConcurrencySchema = z.union([
+	z.number().int().positive(),
+	z.literal('auto'),
+]);
+const containerBackendFields = {
+	runtime: z.enum(['podman', 'docker', 'auto']).optional(),
+	concurrency: backendConcurrencySchema.optional(),
+	environment: containerEnvironmentSchema.optional(),
+	network: z.enum(['pasta', 'bridge', 'none']).optional(),
+	limits: containerLimitsSchema.optional(),
+	cache: containerCacheSchema.optional(),
+	mounts: containerMountsSchema.optional(),
+};
+const backendDefinitionSchema = z.discriminatedUnion('type', [
+	z.strictObject({
+		type: z.literal('host'),
+		concurrency: z.number().int().optional(),
+	}),
+	z.strictObject({
+		type: z.literal('container'),
+		...containerBackendFields,
+	}),
+]);
+const backendOverrideSchema = z.strictObject(containerBackendFields);
+const backendPolicySchema = z.strictObject({
+	backend: backendNameSchema.optional(),
+	overrides: backendOverrideSchema.optional(),
+});
+const backendsSchema = z.record(backendNameSchema, backendDefinitionSchema);
+
 const taskSchema = z
 	.strictObject({
 		name: z.string().min(1),
@@ -241,6 +428,8 @@ const taskSchema = z
 		artifacts: z.array(artifactPathSchema).optional(),
 		node: nodeListSchema.optional(),
 		timeoutMs: z.number().int().positive().optional(),
+		backend: backendNameSchema.optional(),
+		overrides: backendOverrideSchema.optional(),
 	})
 	.refine((task) => task.scripts !== undefined || task.run !== undefined, {
 		message: 'a task must define at least one of "scripts" or "run"',
@@ -253,6 +442,8 @@ const configSchema = z.strictObject({
 	pm: packageManagerListSchema.optional(),
 	peers: peersSchema.optional(),
 	matrix: matrixSchema.optional(),
+	backends: backendsSchema.optional(),
+	policy: backendPolicySchema.optional(),
 	tasks: z.array(taskSchema).min(1),
 });
 
@@ -595,6 +786,138 @@ const normalizeMatrix = (
 		return { name, values };
 	});
 
+const DEFAULT_CACHE_PATHS: ContainerCachePaths = {
+	fnm: '/opt/fnm',
+	pm: '/opt/smokehouse/pm',
+	npm: '/root/.npm',
+	xdg: '/root/.cache',
+	browsers: '/ms-playwright',
+};
+
+type RawContainerEnvironment = z.infer<typeof containerEnvironmentSchema>;
+type RawContainerLimits = z.infer<typeof containerLimitsSchema>;
+type RawContainerCache = z.infer<typeof containerCacheSchema>;
+type RawContainerMount = z.infer<typeof containerMountSchema>;
+type RawBackendOverride = z.infer<typeof backendOverrideSchema>;
+type RawBackendDefinition = z.infer<typeof backendDefinitionSchema>;
+
+const normalizeContainerEnvironment = (
+	value: RawContainerEnvironment | undefined,
+): ContainerEnvironment => {
+	if (value === undefined) {
+		return { kind: 'image', image: DEFAULT_CONTAINER_IMAGE };
+	}
+	if ('image' in value) {
+		return { kind: 'image', image: value.image };
+	}
+	return {
+		kind: 'containerfile',
+		containerfile: value.containerfile,
+		context: value.context,
+		buildArgs: value.buildArgs ?? {},
+	};
+};
+
+const normalizeContainerLimits = (
+	value: RawContainerLimits | undefined,
+): ContainerLimits => ({
+	memory: value?.memory ?? null,
+	cpus: value?.cpus ?? null,
+	pids: value?.pids ?? null,
+});
+
+const normalizeContainerCache = (
+	value: RawContainerCache | undefined,
+): ContainerCacheConfig => {
+	if (value === false) {
+		return { enabled: false, paths: { ...DEFAULT_CACHE_PATHS } };
+	}
+	return {
+		enabled: true,
+		paths: {
+			fnm: value?.fnm ?? DEFAULT_CACHE_PATHS.fnm,
+			pm: value?.pm ?? DEFAULT_CACHE_PATHS.pm,
+			npm: value?.npm ?? DEFAULT_CACHE_PATHS.npm,
+			xdg: value?.xdg ?? DEFAULT_CACHE_PATHS.xdg,
+			browsers: value?.browsers ?? DEFAULT_CACHE_PATHS.browsers,
+		},
+	};
+};
+
+const normalizeContainerMount = (value: RawContainerMount): ContainerMount =>
+	'volume' in value
+		? {
+				kind: 'volume',
+				volume: value.volume,
+				path: value.path,
+				readOnly: value.readOnly ?? false,
+			}
+		: {
+				kind: 'host',
+				host: value.host,
+				path: value.path,
+				readOnly: value.readOnly ?? false,
+			};
+
+const normalizeContainerConfig = (
+	raw: Extract<RawBackendDefinition, { type: 'container' }>,
+): ContainerBackendConfig => ({
+	type: 'container',
+	runtime: raw.runtime ?? 'podman',
+	concurrency: raw.concurrency ?? 1,
+	environment: normalizeContainerEnvironment(raw.environment),
+	network: raw.network ?? null,
+	limits: normalizeContainerLimits(raw.limits),
+	cache: normalizeContainerCache(raw.cache),
+	mounts: (raw.mounts ?? []).map(normalizeContainerMount),
+});
+
+const normalizeBackendDefinition = (
+	name: string,
+	raw: RawBackendDefinition,
+): BackendConfig => {
+	const scope = `backend "${name}"`;
+	if (raw.type === 'host') {
+		if (raw.concurrency !== undefined && raw.concurrency !== 1) {
+			throw new ConfigError(
+				`${scope}: host backend is serial-only; concurrency must be 1`,
+			);
+		}
+		return { type: 'host', concurrency: 1 };
+	}
+	const config = normalizeContainerConfig(raw);
+	validateBackendConfig(config, scope);
+	return config;
+};
+
+const normalizeBackendOverride = (
+	raw: RawBackendOverride,
+): BackendOverride => {
+	const override: BackendOverride = {};
+	if (raw.runtime !== undefined) {
+		override.runtime = raw.runtime;
+	}
+	if (raw.concurrency !== undefined) {
+		override.concurrency = raw.concurrency;
+	}
+	if (raw.environment !== undefined) {
+		override.environment = normalizeContainerEnvironment(raw.environment);
+	}
+	if (raw.network !== undefined) {
+		override.network = raw.network;
+	}
+	if (raw.limits !== undefined) {
+		override.limits = normalizeContainerLimits(raw.limits);
+	}
+	if (raw.cache !== undefined) {
+		override.cache = normalizeContainerCache(raw.cache);
+	}
+	if (raw.mounts !== undefined) {
+		override.mounts = raw.mounts.map(normalizeContainerMount);
+	}
+	return override;
+};
+
 export function loadConfig(source: string): SmokeConfig {
 	let document: unknown;
 	try {
@@ -631,6 +954,24 @@ export function loadConfig(source: string): SmokeConfig {
 				);
 	const peers = raw.peers === undefined ? [] : normalizePeers(raw.peers);
 	const matrix = raw.matrix === undefined ? [] : normalizeMatrix(raw.matrix);
+	const rawBackends = raw.backends ?? {};
+	if (Object.hasOwn(rawBackends, 'host')) {
+		throw new ConfigError(
+			'backend "host" is reserved for the built-in host backend',
+		);
+	}
+	const backends: Record<string, BackendConfig> = {};
+	for (const [name, definition] of Object.entries(rawBackends)) {
+		backends[name] = normalizeBackendDefinition(name, definition);
+	}
+	const rawPolicy = raw.policy;
+	const policy: BackendPolicySpec = {
+		backend: rawPolicy?.backend ?? null,
+		overrides:
+			rawPolicy?.overrides === undefined
+				? null
+				: normalizeBackendOverride(rawPolicy.overrides),
+	};
 
 	const seen = new Set<string>();
 	const tasks: Task[] = raw.tasks.map((task) => {
@@ -684,16 +1025,35 @@ export function loadConfig(source: string): SmokeConfig {
 					? globalNodeVersions
 					: normalizeNodeVersions(task.node),
 			timeoutMs: task.timeoutMs ?? globalTimeoutMs,
+			backend: task.backend ?? null,
+			overrides:
+				task.overrides === undefined
+					? null
+					: normalizeBackendOverride(task.overrides),
 		};
 	});
 
-	return {
+	const config: SmokeConfig = {
 		nodeVersions: globalNodeVersions,
 		timeoutMs: globalTimeoutMs,
 		packages,
 		packageManagers,
 		peers,
 		matrix,
+		backends,
+		policy,
 		tasks,
 	};
+	for (const task of tasks) {
+		resolveEffectiveBackend({
+			backends,
+			policy,
+			task: {
+				name: task.name,
+				backend: task.backend,
+				overrides: task.overrides,
+			},
+		});
+	}
+	return config;
 }

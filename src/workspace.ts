@@ -6,18 +6,16 @@ import type { ResolvedPackage } from './artifacts.js';
 import { normalizeOutput } from './assertions.js';
 import { CANCELLED_EXIT_CODE, type CommandResult } from './command.js';
 import type { StepSpec } from './config.js';
-import type { RunContext, RunnerDeps } from './context.js';
+import type { RunContext, RunDeps, RunPaths } from './context.js';
 import { copyDir } from './fs.js';
 import type { Logger } from './log.js';
 import {
 	matrixEnv,
-	matrixPathSuffix,
 	type MatrixValue,
 } from './matrix.js';
 import type { ResolvedPackageManager } from './packagemanagers.js';
 import {
 	formatPeersLabel,
-	peerPathSuffix,
 	type ResolvedPeer,
 } from './peers.js';
 
@@ -33,39 +31,42 @@ export type RunEnvOptions = {
 };
 
 export function createRunEnv(
-	deps: RunnerDeps,
-	runDir: string,
+	deps: RunDeps,
+	paths: RunPaths,
 	options: RunEnvOptions,
 ): Record<string, string | undefined> {
 	const binDirs = [
-		path.posix.join(runDir, 'node_modules', '.bin'),
-		path.posix.join(runDir, 'global', 'bin'),
+		path.posix.join(paths.exec.workDir, 'node_modules', '.bin'),
+		path.posix.join(paths.exec.globalDir, 'bin'),
 		...(options.packageManager.binDir === null
 			? []
 			: [options.packageManager.binDir]),
 	];
 	const basePath = deps.baseEnv.PATH ?? '';
 	const home = deps.baseEnv.HOME ?? '/root';
+	const cacheBase =
+		deps.baseEnv.XDG_CACHE_HOME ?? path.posix.join(home, '.cache');
 	const managerEnv: Record<string, string> = {};
 	if (options.packageManager.name === 'yarn') {
 		managerEnv.YARN_NODE_LINKER = 'node-modules';
 		managerEnv.YARN_ENABLE_GLOBAL_CACHE = 'true';
-		managerEnv.YARN_GLOBAL_FOLDER = path.posix.join(home, '.cache', 'yarn');
+		managerEnv.YARN_GLOBAL_FOLDER = path.posix.join(cacheBase, 'yarn');
 		managerEnv.YARN_ENABLE_IMMUTABLE_INSTALLS = 'false';
 		if (options.packageManager.ignoreScripts) {
 			managerEnv.YARN_ENABLE_SCRIPTS = 'false';
 		}
 	}
 	if (options.packageManager.name === 'pnpm') {
-		managerEnv.XDG_DATA_HOME = path.posix.join(home, '.cache', 'pnpm-data');
+		managerEnv.XDG_DATA_HOME = path.posix.join(cacheBase, 'pnpm-data');
 	}
 	return {
 		...deps.baseEnv,
 		...managerEnv,
+		npm_config_prefix: paths.exec.globalDir,
 		PATH: [...binDirs, basePath].filter((part) => part.length > 0).join(':'),
-		SMOKE_SRC: deps.paths.srcDir,
-		SMOKE_WORK: runDir,
-		SMOKE_OUT: deps.paths.outDir,
+		SMOKE_SRC: paths.exec.srcDir,
+		SMOKE_WORK: paths.exec.workDir,
+		SMOKE_OUT: paths.exec.outDir,
 		SMOKE_NODE_VERSION: options.nodeVersion,
 		SMOKE_PM: options.packageManager.name,
 		SMOKE_PM_VERSION: options.packageManager.version,
@@ -74,6 +75,19 @@ export function createRunEnv(
 		...matrixEnv(options.matrix),
 	};
 }
+
+export const stubRelativePath = (pkg: ResolvedPackage): string =>
+	path.posix.join(pkg.name, `${pkg.version}.tgz`);
+
+export const hostStubPath = (
+	paths: RunPaths,
+	pkg: ResolvedPackage,
+): string => path.posix.join(paths.stubsDir, stubRelativePath(pkg));
+
+export const execStubPath = (
+	paths: RunPaths,
+	pkg: ResolvedPackage,
+): string => path.posix.join(paths.exec.stubsDir, stubRelativePath(pkg));
 
 const outputCapture = (
 	log: Logger,
@@ -125,7 +139,7 @@ export async function runTool(
 ): Promise<string> {
 	const capture = outputCapture(ctx.log);
 	const result = await ctx.deps.nodevm.exec(ctx.nodeVersion, command, args, {
-		cwd: ctx.runDir,
+		cwd: ctx.paths.exec.workDir,
 		env: ctx.env,
 		timeoutMs: ctx.task.timeoutMs,
 		onOutput: capture.onOutput,
@@ -198,7 +212,18 @@ export async function copyExample(ctx: RunContext): Promise<void> {
 	if (!(await ctx.deps.fs.exists(source))) {
 		throw new Error(`Example directory not found: ${source}`);
 	}
-	await copyDir(ctx.deps.fs, source, ctx.runDir);
+	await copyDir(ctx.deps.fs, source, ctx.paths.workDir);
+}
+
+export async function materializeStubs(
+	ctx: RunContext,
+	packages: ResolvedPackage[],
+): Promise<void> {
+	for (const pkg of packages) {
+		const target = hostStubPath(ctx.paths, pkg);
+		await ctx.deps.fs.mkdirp(path.posix.dirname(target));
+		await ctx.deps.fs.writeBytes(target, await ctx.deps.fs.readBytes(pkg.path));
+	}
 }
 
 export async function injectStubManifest(
@@ -208,12 +233,12 @@ export async function injectStubManifest(
 	const localPackages = packages.filter((pkg) => pkg.install === 'local');
 	const pins = new Map<string, string>();
 	for (const pkg of localPackages) {
-		pins.set(pkg.name, `file:${pkg.path}`);
+		pins.set(pkg.name, `file:${execStubPath(ctx.paths, pkg)}`);
 	}
 	for (const peer of ctx.peers) {
 		pins.set(peer.name, peer.version);
 	}
-	const manifestPath = path.posix.join(ctx.runDir, 'package.json');
+	const manifestPath = path.posix.join(ctx.paths.workDir, 'package.json');
 	const hasManifest = await ctx.deps.fs.exists(manifestPath);
 	let manifest: Record<string, unknown> = {
 		name: 'smokehouse-run',
@@ -293,7 +318,10 @@ const injectPnpmWorkspaceOverrides = async (
 	ctx: RunContext,
 	pins: Map<string, string>,
 ): Promise<void> => {
-	const workspacePath = path.posix.join(ctx.runDir, 'pnpm-workspace.yaml');
+	const workspacePath = path.posix.join(
+		ctx.paths.workDir,
+		'pnpm-workspace.yaml',
+	);
 	let document: Record<string, unknown> = {};
 	if (await ctx.deps.fs.exists(workspacePath)) {
 		let parsed: unknown;
@@ -330,14 +358,14 @@ export async function installGlobalPackages(
 		if (ctx.packageManager.ignoreScripts) {
 			args.push('--ignore-scripts');
 		}
-		args.push(pkg.path);
+		args.push(execStubPath(ctx.paths, pkg));
 		await runNpm(
 			ctx,
 			args,
-			ctx.runDir,
+			ctx.paths.exec.workDir,
 			{
 				...ctx.env,
-				npm_config_prefix: path.posix.join(ctx.runDir, 'global'),
+				npm_config_prefix: ctx.paths.exec.globalDir,
 			},
 			`Global install of ${pkg.name} failed`,
 		);
@@ -345,7 +373,7 @@ export async function installGlobalPackages(
 }
 
 export async function installDependencies(ctx: RunContext): Promise<void> {
-	const manifestPath = path.posix.join(ctx.runDir, 'package.json');
+	const manifestPath = path.posix.join(ctx.paths.workDir, 'package.json');
 	if (!(await ctx.deps.fs.exists(manifestPath))) {
 		return;
 	}
@@ -377,7 +405,7 @@ export async function runStep(
 			ctx.packageManager.bin,
 			['run', step.value],
 			{
-				cwd: ctx.runDir,
+				cwd: ctx.paths.exec.workDir,
 				env: ctx.env,
 				timeoutMs: ctx.task.timeoutMs,
 				onOutput: capture.onOutput,
@@ -397,7 +425,7 @@ export async function runStep(
 		return output;
 	}
 	ctx.log.line(`$ ${step.value}`);
-	return runShell(ctx, step.value, ctx.runDir);
+	return runShell(ctx, step.value, ctx.paths.exec.workDir);
 }
 
 const copyEntry = async (
@@ -415,16 +443,14 @@ const copyEntry = async (
 };
 
 export const runArtifactRoot = (ctx: RunContext): string =>
-	path.posix.join(
-		ctx.deps.paths.outDir,
-		`${slugify(ctx.task.name)}@node${ctx.nodeVersion}-${ctx.packageManager.label}${peerPathSuffix(ctx.peers)}${matrixPathSuffix(ctx.matrix)}`,
-	);
+	ctx.paths.artifactRoot;
 
 export async function saveFailureLog(ctx: RunContext): Promise<void> {
 	const text = normalizeOutput(ctx.transcript.text());
-	const runLogPath = path.posix.join(ctx.runDir, 'smokehouse.log');
+	const runLogPath = path.posix.join(ctx.paths.logsDir, 'smokehouse.log');
 	const outLogPath = path.posix.join(runArtifactRoot(ctx), 'smokehouse.log');
 	try {
+		await ctx.deps.fs.mkdirp(ctx.paths.logsDir);
 		await ctx.deps.fs.writeText(runLogPath, text);
 		await ctx.deps.fs.mkdirp(path.posix.dirname(outLogPath));
 		await ctx.deps.fs.writeText(outLogPath, text);
@@ -439,7 +465,7 @@ export async function saveFailureLog(ctx: RunContext): Promise<void> {
 export async function collectArtifacts(ctx: RunContext): Promise<void> {
 	const targetRoot = runArtifactRoot(ctx);
 	for (const relative of ctx.task.artifacts) {
-		const source = path.posix.join(ctx.runDir, relative);
+		const source = path.posix.join(ctx.paths.workDir, relative);
 		try {
 			const stat = await ctx.deps.fs.stat(source);
 			if (stat === null) {
@@ -461,5 +487,5 @@ export async function cleanupWorkspace(ctx: RunContext): Promise<void> {
 	if (ctx.deps.keepRuns) {
 		return;
 	}
-	await ctx.deps.fs.rmrf(ctx.runDir);
+	await ctx.deps.fs.rmrf(ctx.paths.runDir);
 }

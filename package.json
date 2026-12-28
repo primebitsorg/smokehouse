@@ -1,16 +1,63 @@
 {
 	"name": "smokehouse",
-	"version": "0.0.1",
-	"private": true,
-	"description": "Clean-room smoke tests for npm packages before publishing: installs packed tarballs into a fresh consumer workspace and runs tasks on a Node.js version matrix.",
+	"version": "0.0.2",
+	"description": "Clean-room smoke tests for npm packages before publish: install your packed tarball into a fresh consumer project and run real scenarios across Node.js versions, package managers, peer dependency ranges and isolated containers.",
+	"keywords": [
+		"npm",
+		"npm-package",
+		"smoke-test",
+		"smoke-tests",
+		"clean-room",
+		"tarball",
+		"npm-pack",
+		"pre-publish",
+		"release-gate",
+		"package-testing",
+		"consumer-testing",
+		"node",
+		"nodejs",
+		"version-matrix",
+		"pnpm",
+		"yarn",
+		"peer-dependencies",
+		"playwright",
+		"browser-testing",
+		"container",
+		"podman",
+		"docker",
+		"cli"
+	],
+	"author": "Robert Vitonsky <robert@vitonsky.net>",
+	"license": "Apache-2.0",
+	"homepage": "https://github.com/primebitsorg/smokehouse#readme",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/primebitsorg/smokehouse.git"
+	},
+	"bugs": {
+		"url": "https://github.com/primebitsorg/smokehouse/issues"
+	},
 	"type": "module",
+	"bin": {
+		"smokehouse": "./dist/cli.js"
+	},
+	"files": [
+		"dist",
+		"LICENSE",
+		"README.md"
+	],
 	"engines": {
 		"node": ">=22"
+	},
+	"publishConfig": {
+		"access": "public"
 	},
 	"scripts": {
 		"build": "tsc -p tsconfig.build.json",
 		"typecheck": "tsc -p tsconfig.json --noEmit",
-		"test": "vitest run"
+		"test": "vitest run",
+		"prepack": "npm run build",
+		"release": "npm run typecheck && npm test && npm run build && make cli-test && npm publish"
 	},
 	"dependencies": {
 		"mustache": "^4.2.0",

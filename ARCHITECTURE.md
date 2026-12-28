@@ -63,6 +63,30 @@ matrix: # optional custom matrix dimensions, default {}
   bundler: [vite, esbuild, webpack]
   db: [sqlite, postgres]
 
+backends: # optional named execution backends; built-in default is host
+  local: { type: host }
+  containers:
+    type: container
+    runtime: podman # podman (default) | docker | auto
+    concurrency: 4 # number >= 1 | auto (default 1)
+    environment: # optional; default image is DEFAULT_CONTAINER_IMAGE
+      image: ghcr.io/primebitsorg/smokehouse:latest
+    # or: { containerfile, context, buildArgs }
+    network: pasta # podman: pasta | none; docker: bridge | none
+    limits: { memory: 4g, cpus: 2, pids: 512 }
+    cache: # optional; default caches everything (container paths)
+      fnm: /opt/fnm
+      pm: /opt/smokehouse/pm
+      npm: /root/.npm
+      xdg: /root/.cache
+      browsers: /ms-playwright
+    # cache: false
+    mounts: [] # optional extra volume/host mounts
+
+policy: # optional global execution policy
+  backend: local
+  overrides: {} # partial backend config (shallow top-level replacement)
+
 tasks: # non-empty; declaration order is run order
   - name: fullstack # unique non-empty name
     dir: smoke/fullstack # optional example project, path relative to /src
@@ -79,6 +103,8 @@ tasks: # non-empty; declaration order is run order
     matrix: # optional per-task custom matrix override (replaces global; {} clears)
       bundler: [vite]
     timeoutMs: 60000 # optional per-task timeout override
+    backend: containers # optional backend selection
+    overrides: {} # optional partial backend config (shallow top-level replacement)
 ```
 
 ### Validation rules
@@ -110,6 +136,20 @@ tasks: # non-empty; declaration order is run order
   without leading `/`; `artifacts` entries cannot be `.`.
 - `timeoutMs` is a positive integer; `install` is `'local' | 'global'`.
 - Package strings are a shorthand for `{ file, install: 'local' }`.
+- `backends` maps backend names (`[A-Za-z0-9._-]+`, not `.`/`..`; `host` is reserved for
+  the built-in host backend) to `{ type: host }` or `{ type: container, runtime?,
+  concurrency?, environment?, network?, limits?, cache?, mounts? }`; unknown keys are
+  rejected. `policy` is `{ backend?, overrides? }`; task `backend` selects a backend name
+  and task `overrides` is a partial backend config (no `type` key).
+- Overrides replace top-level backend config keys shallowly (nested objects such as
+  `environment`, `limits`, `cache` are replaced wholesale). Naming a different `backend`
+  at a scope starts from that definition and drops inherited overrides; naming the same
+  backend keeps them. Effective config is validated per scope: host rejects container
+  options and `concurrency > 1`; `podman` rejects `network: bridge`, `docker` rejects
+  `network: pasta`; cache and mount paths must be distinct absolute container paths.
+- Container defaults: `runtime: podman`, `concurrency: 1`, environment image
+  `DEFAULT_CONTAINER_IMAGE` (`ghcr.io/primebitsorg/smokehouse:latest`), runtime-default
+  network, null limits, cache enabled with the paths above, empty mounts.
 
 ### Package manager targets (`pm`)
 
@@ -213,6 +253,70 @@ tasks:
   `SMOKE_MATRIX_<name>` exports each value to the run and `RunOutcome.matrix` records the
   combination.
 
+### Execution backends (`backends`, `policy`)
+
+The runner plans runs exactly as before (`task → matrix → node → pm → peers`) and then
+executes each run through a `RunnerBackend` selected per task:
+
+- Resolution scopes are built-in default (`host`) → global `policy` → task `backend` /
+  `overrides`. Overrides shallow-replace top-level keys; a backend switch resets inherited
+  overrides. Every scope is validated, so an invalid policy override fails even when tasks
+  switch away. The effective backend is identified by a config key derived from its name
+  and normalized config.
+- `host` executes in the CLI environment (current lifecycle), is serial-only
+  (`concurrency: 1`), and rejects container-only options.
+- `container` executes each run in one ephemeral rootless container (own network
+  namespace, filesystem, PID/IPC/UTS; fixed ports never collide):
+  - Runtime: `podman` (default; requires rootless) / `docker` / `auto` (probes podman then
+    docker for real usability via `info --format json`; never falls back to host). Podman
+    ignores `network: bridge`, Docker ignores `network: pasta`; defaults are `pasta`
+    (podman) / `bridge` (docker).
+  - Environment: `environment.image` (pulled via the runtime if missing) or
+    `containerfile` + `context` + `buildArgs` (built once per effective config into a local
+    `smokehouse-env:<configKey>` tag); resolved image id/digest go into provenance.
+  - Per-run flow: stage `workdir/` + `stubs/` on the host (as for host runs, with `file:`
+    refs pointing at container paths), create a container (`sleep infinity`, read-write
+    ephemeral layer, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `shm-size 1g`,
+    limits, labels), copy staged files into `/workdir` and `/stubs` before start, start it,
+    run the lifecycle steps through `exec` (`fnm exec --using=<node> -- <cmd>`) with a
+    constructed container env allowlist (`PATH`, `HOME=/root`, `FNM_DIR`, `XDG_CACHE_HOME`,
+    `npm_config_cache`, `PLAYWRIGHT_BROWSERS_PATH`, manager vars, `SMOKE_*`; `SMOKE_WORK` =
+    `SMOKE_SRC` = `/workdir`, `SMOKE_OUT` = `/out`), stream output into the host transcript
+    and evaluate `expect` on the host, write the failure log on the host, copy declared
+    artifacts out of the container (missing skipped, copy errors warn), and always remove
+    the container (`stop --time 5` → `kill` → `rm -f`). `network: none` / `cache: false`
+    follow the config.
+  - Mounts: only the per-run host artifact dir at `/out`, named cache volumes at their
+    configured container paths, and user `mounts` (named volume or `--src`-relative host
+    bind, optional `readOnly`). No source/workspace/CLI/socket/host-home mounts.
+  - Cache: named runtime volumes (not host dirs), labeled
+    `io.smokehouse.cache*`/`managed`, named from the effective config key + resolved image
+    key per cache kind (`fnm`, `pm`, `npm`, `xdg`, `browsers`). Default on; `cache: false`
+    disables; `--no-cache` disables for an invocation; `--flush-cache` removes the
+    environment's labeled cache volumes first. With cache enabled a short-lived
+    provisioning container runs `fnm install <version>` per unique Node version and
+    pnpm/Yarn prefix installs into the cache volumes once per group before runs; with cache
+    disabled each run container provisions its own toolchain.
+  - Lifecycle/safety: per-invocation session UUID, `0700` session dir under
+    `$XDG_RUNTIME_DIR/smokehouse-sessions` (or tmpdir) with exclusive lock and atomically
+    rewritten journal; container names/labels carry session/owner pid/boot id/run slug;
+    startup GC removes only smokehouse-labeled containers from dead/rebooted/lockless
+    sessions; a detached reaper process cleans session containers if the parent dies;
+    abort kills and removes active containers; `--keep` exports the container workdir to
+    the host run temp dir before the container is removed; containers are never kept.
+    Container backends require a host/CI-side CLI with a rootless runtime; the compose
+    `make e2e-containers` target runs a host-mode backend-selection config inside the
+    smokehouse container instead (Docker is the isolation boundary there).
+- Runs are grouped by effective backend config; each group's `prepare` runs once before
+  any of its runs (host: Node `fnm install` dedup + pnpm/Yarn prefix provisioning), then a
+  worker pool bounded by that config's `concurrency` executes the group. Auto concurrency
+  is `availableParallelism()`. Outcomes are stored at their planned index, so summary
+  order stays declaration order regardless of completion order; a failed run never stops
+  others. Abort broadcasts to all backends and dispose always runs.
+- Backend provenance (name, kind, runtime, config key, and image data for containers) is
+  recorded on `RunOutcome.provenance`; a `backend: …` log line is emitted only when
+  explicit backend config is used, keeping default logs unchanged.
+
 ### Output assertions (`expect`)
 
 `expect` is available at task level (combined output of declared `scripts` then `run` steps)
@@ -305,26 +409,27 @@ Duplicate names inside one list are an error.
    skipped targets become `SKIP` outcomes.
 3. Resolve peer ranges per task (see *Peer dependency matrix (`peers`)*) into concrete
    combinations.
-4. Ensure every resolved Node version once, deduplicated across tasks, before any run
-   (`fnm install <version>`), then provision each required pnpm/Yarn version once into the
-   PM prefix directory.
+4. Backend preparation per effective backend config (host backend): ensure every resolved
+   Node version once, deduplicated across that group's runs (`fnm install <version>`), then
+   provision each required pnpm/Yarn version once into the PM prefix directory.
 5. Resolve the global stub packages: read identity (`tar -xOzf <tgz> package/package.json` →
    `name`, `version`), fail on missing/invalid tarballs.
 6. For each run, in matrix order:
-   1. **Fresh workspace** — `<runsDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]` is `rm -rf`'d and
-      created.
-   2. **Copy example** — if `task.dir` is set, its contents are copied into the workspace root.
+   1. **Fresh run temp directory** — `<runsDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]` is `rm -rf`'d and created with its `workdir/`; `stubs/`, `global/` and `logs/` are created as needed. `workdir/` is the copy of the target; `packages[].file` is an abstract source materialized into `stubs/`; the whole directory is removed after the run unless `--keep`.
+   2. **Copy example** — if `task.dir` is set, its contents are copied into `workdir/`.
    3. **Resolve stubs** — merge global + task stubs.
-   4. **Inject stubs** —
-      - _local_ stubs: write `dependencies[<name>] = "file:<abs tarball>"` and
-        `overrides[<name>] = "file:<abs tarball>"` into the workspace `package.json`. The
+   4. **Materialize and inject stubs** —
+      - stub tarballs are copied to `<runDir>/stubs/<name>/<version>.tgz` (the execution
+        path may be remapped by the backend);
+      - _local_ stubs: write `dependencies[<name>] = "file:<exec stubs>/<name>/<version>.tgz"`
+        and the manager override field to the same spec in `workdir/package.json`. The
         example's own `package.json` is parsed and patched; if the example has none and local
         stubs exist, a minimal `{ name: "smokehouse-run", private: true }` manifest is generated.
         The package is added if the example does not declare it.
-      - _global_ stubs: `npm install -g --no-audit --no-fund <abs tarball>` with
-        `npm_config_prefix=<workspace>/global`; its `bin` lands on `PATH`, the package is not
-        importable from the project.
-   5. **Install** — if the workspace has a `package.json`, run
+      - _global_ stubs: `npm install -g --no-audit --no-fund <exec stubs>/<name>/<version>.tgz`
+        with `npm_config_prefix=<exec global dir>`; its `bin` lands on `PATH`, the package is
+        not importable from the project.
+   5. **Install** — if `workdir/` has a `package.json`, run
       `npm install --no-audit --no-fund` (with the task's Node). Plain `install` is used so
       stub overrides apply even if the example ships a lockfile in the copy.
    6. **Scripts** — for each `scripts` entry, `npm run <name>` in the workspace root. A
@@ -336,16 +441,17 @@ Duplicate names inside one list are an error.
    8. **Task expectation** — after every declared step succeeded, evaluate task `expect` (if
       any) against the combined normalized output of the declared steps.
    9. **Preserve failure log** — on failure, write the complete normalized transcript to
-      `<runDir>/smokehouse.log` and
+      `<runDir>/logs/smokehouse.log` and
       `<outDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]/smokehouse.log`
       before cleanup, regardless of `--keep`, and log the saved path.
-   10. **Collect artifacts** — for each `artifacts` entry that exists, copy it to
+   10. **Collect artifacts** — for each `artifacts` entry that exists in the execution
+       workdir, copy it to
        `<outDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]/<entry>` (structure preserved). Missing
        paths are skipped with a log line; copy errors are warnings and never change the run
        result.
        Collection happens on success **and** failure, **before** cleanup.
-   11. **Teardown & cleanup** — kill the run's process group, then delete the workspace unless
-       `--keep`.
+   11. **Teardown & cleanup** — kill the run's process group, then delete the run temp
+       directory unless `--keep`.
 
 7. Print the summary in matrix order; exit `0` only if every run passed.
 
@@ -358,9 +464,11 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 - Every child process receives the **full ambient environment** of the CLI process plus its
   overrides — never a partial env (a child env without `PATH` cannot resolve `fnm`).
 - Per-run environment adds:
-  - `PATH` prefixed with `<workspace>/node_modules/.bin`, `<workspace>/global/bin` and the
+  - `PATH` prefixed with `<exec workdir>/node_modules/.bin`, `<exec global dir>/bin` and the
     selected manager's bin dir (pnpm/Yarn targets);
-  - `SMOKE_SRC` (read-only source mount), `SMOKE_WORK` (workspace path), `SMOKE_OUT` (output dir),
+  - `npm_config_prefix=<exec global dir>` for every command, so global installs stay inside
+    the run temp directory (host) or container;
+  - `SMOKE_SRC` (read-only source mount), `SMOKE_WORK` (exec workdir), `SMOKE_OUT` (output dir),
     `SMOKE_NODE_VERSION` (concrete), `SMOKE_PM` (name), `SMOKE_PM_VERSION` (concrete),
     `SMOKE_PM_BIN` (manager binary path or `npm`), `SMOKE_PEERS` (space-separated
     `name@version` list), `SMOKE_MATRIX_<name>` (one var per declared custom matrix
@@ -388,6 +496,8 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `--runs <dir>` / `SMOKE_RUNS` | `/tmp/smokehouse`      | Workspace root                        |
 | `--keep`                      | off                    | Keep workspaces after runs            |
 | `--task <name>`               | all                    | Run only this task                    |
+| `--no-cache`                  | off                    | Do not attach container cache volumes |
+| `--flush-cache`               | off                    | Remove environment cache volumes first |
 | `-h`, `--help`                | —                      | Usage                                 |
 | `FNM_DIR`                     | `/opt/fnm`             | Node runtime cache                    |
 
@@ -399,7 +509,17 @@ a summary (`N passed, M failed (of T)`).
 
 | Module         | Responsibility                                                                                                               |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `config.ts`    | Parse YAML, validate/normalize with zod                                                                                      |
+| `errors.ts`    | `ConfigError`                                                                                                                |
+| `config.ts`    | Parse YAML, validate/normalize with zod (incl. `backends`/`policy`/task backend+overrides)                                   |
+| `policy.ts`    | Effective backend resolution (policy/task scopes, shallow override, switch reset), validation, config keys                    |
+| `backend.ts`   | `RunnerBackend` contract, capabilities, `RunRequest`/`RunResult`, provenance, backend factory types                         |
+| `backendfactory.ts` | Build backends from effective config (host or container with injected runtime/reaper options)                            |
+| `hostbackend.ts` | Host backend: prepare (Node/pm provisioning) and execute (shared lifecycle, artifacts, cleanup)                            |
+| `containerruntime.ts` | `ContainerRuntime` contract + Podman/Docker CLI adapter (probe, images, volumes, containers, exec, copy, labels)       |
+| `containerbackend.ts` | Container backend: runtime/image/cache/provisioning in `prepare`, per-run container execution, artifacts, `--keep`, abort |
+| `session.ts` | Container session (UUID, lock, atomic journal, labels), stale session GC                                                   |
+| `reaper.ts` | Detached parent-death reaper process/launcher for session containers                                                       |
+| `runlifecycle.ts` | Run temp layout (`workdir`/`stubs`/`global`/`logs`), run context/env creation, staged-file + step lifecycle helpers       |
 | `nodeversions.ts` | Fetch Node release index/schedule; resolve `lts`/`latest`/numeric specs to concrete versions with dedupe                   |
 | `packagemanagers.ts` | Fetch pnpm/Yarn registry metadata; resolve PM versions per Node against `engines.node`; binary paths                      |
 | `peers.ts`     | Fetch peer package versions; resolve ranges into peer combinations; labels/slugs                                             |
@@ -410,16 +530,17 @@ a summary (`N passed, M failed (of T)`).
 | `nodevm.ts`    | fnm wrapper: `ensure(version)` (deduped installs), `exec(version, cmd, args, opts)`                                          |
 | `command.ts`   | `SpawnCommandRunner`: process-group spawn, timeout kill, output streaming                                                    |
 | `fs.ts`        | `WorkspaceFs` adapter over `node:fs` (+ `copyDir`)                                                                           |
-| `workspace.ts` | Run env construction, stub injection into `package.json`, `npm install`/script/command runners, artifact collection, cleanup |
-| `runner.ts`    | Orchestration: ensure Nodes, resolve stubs, iterate runs, collect outcomes, format summary                                   |
+| `workspace.ts` | Run env construction, stub materialization/injection into `package.json`, `npm install`/script/command runners, failure log, artifact collection, cleanup |
+| `runner.ts`    | Orchestration: resolve stubs, resolve effective backends, group/prepare/schedule runs with concurrency, collect outcomes, provenance, summary |
 | `cli.ts`       | Argument/env parsing, wiring real dependencies (`RunnerDeps`)                                                                |
 | `log.ts`       | `Logger`                                                                                                                     |
 
 All external effects are injected through `RunnerDeps`: `WorkspaceFs`, `CommandRunner`,
 `NodeVersionManager`, `NodeReleaseIndex`, `PackageManagerVersionIndex`, `PeerVersionIndex`,
-`Logger`, `now`, `paths`, `baseEnv`, `keepRuns`. Real implementations are wired in `cli.ts`;
-unit tests use `memfs`, fake runners, fake release/package-manager/peer indexes and scripted
-results, never the real filesystem, network, real spawns, or a real browser.
+`BackendFactory`, `availableParallelism`, `Logger`, `now`, `paths`, `baseEnv`, `keepRuns`.
+Real implementations are wired in `cli.ts`; unit tests use `memfs`, fake runners, fake
+backends, fake release/package-manager/peer indexes and scripted results, never the real
+filesystem, network, real spawns, or a real browser.
 
 Removed with this model: the `command`/`project`/`page` task types and their per-type
 lifecycles, the page contract (`smoke.done()`/`smoke.fail()`, static server, `build`/`serve`/
@@ -428,13 +549,18 @@ keeps the browsers for examples).
 
 ## Invariants
 
-- `/src` is never written; the workspace is the only writable location and is deleted after the
-  run unless `--keep`.
-- Stubs are injected only into the copied example, never into `/src`.
+- `/src` is never written; the run temp directory is the only writable location and is deleted
+  after the run unless `--keep`.
+- Stub tarballs are materialized into `<runDir>/stubs` (`file:` refs never point at `--src`);
+  injected only into the copied example, never into `/src`.
 - Every spawned process gets the full ambient env + overrides; never a partial env.
-- Every run starts from an empty workspace; no state leaks between runs or Node versions.
+- Every run starts from an empty run temp directory; no state leaks between runs or Node versions.
 - Run order and summary order are deterministic (declaration order); one failed run never stops
-  the others.
+  the others, including under per-backend concurrency.
+- Effective backend selection/overrides are validated at load; overrides shallow-replace
+  top-level keys and a backend switch resets inherited overrides.
+- Backend provenance is recorded for every executed run; default (implicit host) logs stay
+  unchanged.
 - Artifacts are collected before cleanup and never affect the run result.
 - Unknown manifest keys are rejected; a typo fails loudly instead of producing a false green.
 
@@ -443,6 +569,11 @@ keeps the browsers for examples).
 - Unit tests beside sources (`src/*.test.ts`, Vitest): `memfs` filesystem, fake command runner
   and node version manager, scripted outputs — no real FS, no real spawns.
 - End-to-end: the compose stack (`make e2e`) runs the demo `examples/` through the built image.
+- CLI self-test (`make cli-test`): `make pack` builds and packs the smokehouse tarball into
+  `examples/artifacts/smokehouse.tgz`; compose runs `examples/cli.yml` inside the smokehouse
+  container, installs that tarball as a global stub, and asserts the installed binary's help,
+  flags, nested run lifecycle, task filtering, `--keep` and error/exit-code behavior with
+  `expect`. It runs in CI before publish.
 
 ## Out of scope / planned
 

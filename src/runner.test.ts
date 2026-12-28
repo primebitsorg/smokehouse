@@ -11,6 +11,13 @@ import {
 	type RecordedOutputChunk,
 	type RecordedRun,
 } from './__tests__/fakes.js';
+import type {
+	BackendFactory,
+	BackendProvenance,
+	RunRequest,
+	RunnerBackend,
+} from './backend.js';
+import { createBackendFactory } from './backendfactory.js';
 import type { CommandResult } from './command.js';
 import { loadConfig } from './config.js';
 import type { RunnerDeps } from './context.js';
@@ -20,7 +27,100 @@ import type {
 	PackageManagerRegistryName,
 	PackageManagerRelease,
 } from './packagemanagers.js';
+import type { EffectiveBackend } from './policy.js';
 import { formatSummary, runSmoke } from './runner.js';
+
+const createFakeBackendFactory = (options: {
+	prepare?: (
+		runs: readonly RunRequest[],
+		effective: EffectiveBackend,
+	) => Promise<void>;
+	execute?: (
+		request: RunRequest,
+		effective: EffectiveBackend,
+	) => Promise<{ ok: boolean; error: string | null }>;
+} = {}) => {
+	const records = {
+		prepared: [] as Array<{ effective: EffectiveBackend; runSlugs: string[] }>,
+		executed: [] as string[],
+		aborted: 0,
+		disposed: 0,
+		active: 0,
+		maxActive: 0,
+	};
+	const factory: BackendFactory = {
+		create(effective) {
+			const runtime = effective.config.type === 'host' ? 'host' : 'podman';
+			const provenance: BackendProvenance = {
+				backend: effective.name,
+				kind: effective.config.type,
+				runtime,
+				configKey: effective.configKey,
+			};
+			const backend: RunnerBackend = {
+				capabilities: {
+					kind: effective.config.type,
+					runtime,
+					isolatesNetwork: false,
+					isolatesFilesystem: false,
+					isolatesProcesses: false,
+					safeConcurrency: false,
+					supportsCustomEnvironment: false,
+					supportsResourceLimits: false,
+				},
+				prepare: async (runs) => {
+					records.prepared.push({
+						effective,
+						runSlugs: runs.map((run) => run.runSlug),
+					});
+					if (options.prepare !== undefined) {
+						await options.prepare(runs, effective);
+					}
+				},
+				execute: async (request) => {
+					records.executed.push(request.runSlug);
+					records.active += 1;
+					records.maxActive = Math.max(records.maxActive, records.active);
+					try {
+						const result =
+							options.execute === undefined
+								? { ok: true, error: null }
+								: await options.execute(request, effective);
+						return { ...result, provenance };
+					} finally {
+						records.active -= 1;
+					}
+				},
+				abort: async () => {
+					records.aborted += 1;
+				},
+				dispose: async () => {
+					records.disposed += 1;
+				},
+			};
+			return backend;
+		},
+	};
+	return { factory, records };
+};
+
+const createDeferred = <T,>() => {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((res) => {
+		resolve = res;
+	});
+	return { promise, resolve };
+};
+
+const waitFor = async (predicate: () => boolean): Promise<void> => {
+	for (let index = 0; index < 1000; index += 1) {
+		if (predicate()) {
+			return;
+		}
+		await Promise.resolve();
+	}
+	throw new Error('condition not reached');
+};
 
 const DEMO_TARBALL = '/src/artifacts/demo-1.0.0.tgz';
 const OTHER_TARBALL = '/src/artifacts/demo-2.0.0.tgz';
@@ -69,6 +169,8 @@ const createHarness = (
 			Record<PackageManagerRegistryName, PackageManagerRelease[]>
 		>;
 		peerVersions?: Record<string, string[]>;
+		backends?: BackendFactory;
+		availableParallelism?: () => number;
 	} = {},
 ) => {
 	const memfs = createMemfsFs(files);
@@ -102,6 +204,8 @@ const createHarness = (
 			options.packageManagers ?? {},
 		),
 		peerVersions: createFakePeerVersionIndex(options.peerVersions ?? {}),
+		backends: options.backends ?? createBackendFactory(),
+		availableParallelism: options.availableParallelism ?? (() => 8),
 		paths: { srcDir: '/src', outDir: '/out', runsDir: '/runs', pmDir: '/pm' },
 		baseEnv: { PATH: '/usr/bin' },
 		log: createLogger((line) => {
@@ -144,6 +248,12 @@ tasks:
 				skipReason: null,
 				durationMs: 1000,
 				error: null,
+				provenance: {
+					backend: 'host',
+					kind: 'host',
+					runtime: 'host',
+					configKey: expect.any(String),
+				},
 			},
 		]);
 		expect(nodevm.ensured).toEqual(['22.20.0']);
@@ -156,29 +266,39 @@ tasks:
 		]);
 		for (const exec of nodevm.execs) {
 			expect(exec.version).toBe('22.20.0');
-			expect(exec.options.cwd).toBe('/runs/esm@node22.20.0-npm');
+			expect(exec.options.cwd).toBe('/runs/esm@node22.20.0-npm/workdir');
 		}
 
 		const env = nodevm.execs[1]?.options.env;
 		expect(env?.SMOKE_SRC).toBe('/src');
-		expect(env?.SMOKE_WORK).toBe('/runs/esm@node22.20.0-npm');
+		expect(env?.SMOKE_WORK).toBe('/runs/esm@node22.20.0-npm/workdir');
 		expect(env?.SMOKE_OUT).toBe('/out');
 		expect(env?.SMOKE_NODE_VERSION).toBe('22.20.0');
 		expect(env?.SMOKE_PM).toBe('npm');
 		expect(env?.SMOKE_PM_VERSION).toBe('10.9.2');
 		expect(env?.SMOKE_PM_BIN).toBe('npm');
+		expect(env?.npm_config_prefix).toBe('/runs/esm@node22.20.0-npm/global');
 		expect(env?.PATH).toBe(
-			'/runs/esm@node22.20.0-npm/node_modules/.bin:/runs/esm@node22.20.0-npm/global/bin:/usr/bin',
+			'/runs/esm@node22.20.0-npm/workdir/node_modules/.bin:/runs/esm@node22.20.0-npm/global/bin:/usr/bin',
 		);
 
 		expect(
-			JSON.parse(memfs.readText('/runs/esm@node22.20.0-npm/package.json')),
+			JSON.parse(
+				memfs.readText('/runs/esm@node22.20.0-npm/workdir/package.json'),
+			),
 		).toEqual({
 			name: 'smokehouse-run',
 			private: true,
-			dependencies: { demo: 'file:/src/artifacts/demo-1.0.0.tgz' },
-			overrides: { demo: 'file:/src/artifacts/demo-1.0.0.tgz' },
+			dependencies: {
+				demo: 'file:/runs/esm@node22.20.0-npm/stubs/demo/1.0.0.tgz',
+			},
+			overrides: {
+				demo: 'file:/runs/esm@node22.20.0-npm/stubs/demo/1.0.0.tgz',
+			},
 		});
+		expect(
+			memfs.readText('/runs/esm@node22.20.0-npm/stubs/demo/1.0.0.tgz'),
+		).toBe('');
 	});
 
 	it('copies the example and injects stubs into its package.json', async () => {
@@ -217,22 +337,26 @@ tasks:
 			'bash -c echo done',
 		]);
 		for (const exec of nodevm.execs) {
-			expect(exec.options.cwd).toBe('/runs/app@node22.20.0-npm');
+			expect(exec.options.cwd).toBe('/runs/app@node22.20.0-npm/workdir');
 		}
 		expect(
-			JSON.parse(memfs.readText('/runs/app@node22.20.0-npm/package.json')),
+			JSON.parse(
+				memfs.readText('/runs/app@node22.20.0-npm/workdir/package.json'),
+			),
 		).toEqual({
 			name: 'fixture',
 			dependencies: {
 				react: '^18',
-				demo: 'file:/src/artifacts/demo-1.0.0.tgz',
+				demo: 'file:/runs/app@node22.20.0-npm/stubs/demo/1.0.0.tgz',
 			},
 			scripts: { build: 'vite build', test: 'playwright test' },
-			overrides: { demo: 'file:/src/artifacts/demo-1.0.0.tgz' },
+			overrides: {
+				demo: 'file:/runs/app@node22.20.0-npm/stubs/demo/1.0.0.tgz',
+			},
 		});
-		expect(memfs.readText('/runs/app@node22.20.0-npm/index.html')).toBe(
-			'<h1>app</h1>',
-		);
+		expect(
+			memfs.readText('/runs/app@node22.20.0-npm/workdir/index.html'),
+		).toBe('<h1>app</h1>');
 		expect(memfs.readText('/src/smoke/app/package.json')).toBe(sourceManifest);
 	});
 });
@@ -254,7 +378,9 @@ describe('runSmoke — commands and artifacts', () => {
 		expect(
 			nodevm.execs.map((exec) => `${exec.command} ${exec.args.join(' ')}`),
 		).toEqual(['bash -c cat input.txt']);
-		expect(memfs.readText('/runs/files@node22.20.0-npm/input.txt')).toBe('data');
+		expect(
+			memfs.readText('/runs/files@node22.20.0-npm/workdir/input.txt'),
+		).toBe('data');
 	});
 
 	it('fails when the example directory is missing', async () => {
@@ -496,7 +622,7 @@ tasks:
 		expect(
 			nodevm.execs.map((exec) => `${exec.command} ${exec.args.join(' ')}`),
 		).toEqual([
-			`npm install -g --no-audit --no-fund ${DEMO_TARBALL}`,
+			'npm install -g --no-audit --no-fund /runs/cli@node22.20.0-npm/stubs/demo/1.0.0.tgz',
 			'bash -c demo --help',
 		]);
 		expect(nodevm.execs[0]?.options.env.npm_config_prefix).toBe(
@@ -528,13 +654,17 @@ tasks:
 
 		expect(outcomes.map((outcome) => outcome.ok)).toEqual([true, true]);
 		expect(
-			JSON.parse(memfs.readText('/runs/overridden@node22.20.0-npm/package.json'))
-				.dependencies.demo,
-		).toBe(`file:${OTHER_TARBALL}`);
+			JSON.parse(
+				memfs.readText('/runs/overridden@node22.20.0-npm/workdir/package.json'),
+			).dependencies.demo,
+		).toBe(
+			'file:/runs/overridden@node22.20.0-npm/stubs/demo/2.0.0.tgz',
+		);
 		expect(
-			JSON.parse(memfs.readText('/runs/inherited@node22.20.0-npm/package.json'))
-				.dependencies.demo,
-		).toBe(`file:${DEMO_TARBALL}`);
+			JSON.parse(
+				memfs.readText('/runs/inherited@node22.20.0-npm/workdir/package.json'),
+			).dependencies.demo,
+		).toBe('file:/runs/inherited@node22.20.0-npm/stubs/demo/1.0.0.tgz');
 		expect(
 			commandRunner.calls.filter((call) => call.command === 'tar'),
 		).toHaveLength(2);
@@ -567,7 +697,7 @@ tasks:
 		expect(
 			nodevm.execs.map((exec) => `${exec.command} ${exec.args.join(' ')}`),
 		).toEqual([
-			`npm install -g --no-audit --no-fund ${DEMO_TARBALL}`,
+			'npm install -g --no-audit --no-fund /runs/order@node22.20.0-npm/stubs/demo/1.0.0.tgz',
 			'npm install --no-audit --no-fund',
 			'npm run build',
 			'npm run test',
@@ -575,9 +705,13 @@ tasks:
 			'bash -c echo two',
 		]);
 		expect(
-			(JSON.parse(memfs.readText('/runs/order@node22.20.0-npm/package.json')) as {
-				name: string;
-			}).name,
+			(
+				JSON.parse(
+					memfs.readText('/runs/order@node22.20.0-npm/workdir/package.json'),
+				) as {
+					name: string;
+				}
+			).name,
 		).toBe('app');
 	});
 
@@ -753,7 +887,8 @@ tasks:
 		expect(nodevm.ensured).toEqual(['26.4.1', '24.12.0', '22.20.0']);
 		expect(
 			nodevm.execs.some(
-				(exec) => exec.options.cwd === '/runs/dedup@node26.4.1-npm',
+				(exec) =>
+					exec.options.cwd === '/runs/dedup@node26.4.1-npm/workdir',
 			),
 		).toBe(true);
 	});
@@ -873,7 +1008,7 @@ tasks:
 				exec.args[0] === 'run',
 		);
 		expect(pnpmExec?.args).toEqual(['run', 'test']);
-		expect(pnpmExec?.options.cwd).toBe('/runs/app@node22.20.0-pnpm');
+		expect(pnpmExec?.options.cwd).toBe('/runs/app@node22.20.0-pnpm/workdir');
 		expect(pnpmExec?.options.env.SMOKE_PM).toBe('pnpm');
 		expect(pnpmExec?.options.env.SMOKE_PM_VERSION).toBe('12.31.0');
 		expect(pnpmExec?.options.env.SMOKE_PM_BIN).toBe(
@@ -1005,36 +1140,44 @@ tasks:
 		await runSmoke(config, deps);
 
 		const npmManifest = JSON.parse(
-			memfs.readText('/runs/inject@node22.20.0-npm/package.json'),
+			memfs.readText('/runs/inject@node22.20.0-npm/workdir/package.json'),
 		) as {
 			packageManager?: string;
 			dependencies: Record<string, string>;
 			overrides?: Record<string, string>;
 		};
 		expect(npmManifest.packageManager).toBeUndefined();
-		expect(npmManifest.dependencies.demo).toBe(`file:${DEMO_TARBALL}`);
-		expect(npmManifest.overrides?.demo).toBe(`file:${DEMO_TARBALL}`);
+		expect(npmManifest.dependencies.demo).toBe(
+			'file:/runs/inject@node22.20.0-npm/stubs/demo/1.0.0.tgz',
+		);
+		expect(npmManifest.overrides?.demo).toBe(
+			'file:/runs/inject@node22.20.0-npm/stubs/demo/1.0.0.tgz',
+		);
 
 		const pnpmManifest = JSON.parse(
-			memfs.readText('/runs/inject@node22.20.0-pnpm/package.json'),
+			memfs.readText('/runs/inject@node22.20.0-pnpm/workdir/package.json'),
 		) as {
 			packageManager?: string;
 			pnpm?: { overrides?: Record<string, string> };
 			overrides?: Record<string, string>;
 		};
 		expect(pnpmManifest.packageManager).toBeUndefined();
-		expect(pnpmManifest.pnpm?.overrides?.demo).toBe(`file:${DEMO_TARBALL}`);
+		expect(pnpmManifest.pnpm?.overrides?.demo).toBe(
+			'file:/runs/inject@node22.20.0-pnpm/stubs/demo/1.0.0.tgz',
+		);
 		expect(pnpmManifest.overrides).toBeUndefined();
 		const workspace = memfs.readText(
-			'/runs/inject@node22.20.0-pnpm/pnpm-workspace.yaml',
+			'/runs/inject@node22.20.0-pnpm/workdir/pnpm-workspace.yaml',
 		);
 		expect(workspace).toContain('demo');
-		expect(workspace).toContain(`file:${DEMO_TARBALL}`);
+		expect(workspace).toContain('file:/runs/inject@node22.20.0-pnpm/stubs/demo/1.0.0.tgz');
 
 		const yarnManifest = JSON.parse(
-			memfs.readText('/runs/inject@node22.20.0-yarn/package.json'),
+			memfs.readText('/runs/inject@node22.20.0-yarn/workdir/package.json'),
 		) as { resolutions?: Record<string, string> };
-		expect(yarnManifest.resolutions?.demo).toBe(`file:${DEMO_TARBALL}`);
+		expect(yarnManifest.resolutions?.demo).toBe(
+			'file:/runs/inject@node22.20.0-yarn/stubs/demo/1.0.0.tgz',
+		);
 	});
 
 	it('installs global stubs with npm even when the task uses pnpm', async () => {
@@ -1303,17 +1446,19 @@ tasks:
 		await runSmoke(config, deps);
 
 		const manifest = JSON.parse(
-			memfs.readText('/runs/merge@node22.20.0-npm/package.json'),
+			memfs.readText('/runs/merge@node22.20.0-npm/workdir/package.json'),
 		) as Record<string, unknown>;
+		const demoSpec =
+			'file:/runs/merge@node22.20.0-npm/stubs/demo/1.0.0.tgz';
 		expect(manifest.packageManager).toBeUndefined();
 		expect(manifest.custom).toEqual({ keep: true });
 		expect(manifest.dependencies).toEqual({
-			demo: `file:${DEMO_TARBALL}`,
+			demo: demoSpec,
 			react: '^19.0.0',
 		});
 		expect(manifest.overrides).toEqual({
 			other: '2.0.0',
-			demo: `file:${DEMO_TARBALL}`,
+			demo: demoSpec,
 		});
 	});
 
@@ -1334,9 +1479,9 @@ tasks:
 
 		await runSmoke(config, deps);
 
-		expect(memfs.readText('/runs/unchanged@node22.20.0-npm/package.json')).toBe(
-			sourceManifest,
-		);
+		expect(
+			memfs.readText('/runs/unchanged@node22.20.0-npm/workdir/package.json'),
+		).toBe(sourceManifest);
 	});
 
 	it('merges pnpm overrides and preserves pnpm-workspace.yaml content', async () => {
@@ -1369,20 +1514,24 @@ tasks:
 		await runSmoke(config, deps);
 
 		const manifest = JSON.parse(
-			memfs.readText('/runs/pnpm-merge@node22.20.0-pnpm/package.json'),
+			memfs.readText(
+				'/runs/pnpm-merge@node22.20.0-pnpm/workdir/package.json',
+			),
 		) as { pnpm?: { overrides?: Record<string, string> } };
+		const demoSpec =
+			'file:/runs/pnpm-merge@node22.20.0-pnpm/stubs/demo/1.0.0.tgz';
 		expect(manifest.pnpm?.overrides).toEqual({
 			keep: '1.0.0',
-			demo: `file:${DEMO_TARBALL}`,
+			demo: demoSpec,
 		});
 		const workspace = memfs.readText(
-			'/runs/pnpm-merge@node22.20.0-pnpm/pnpm-workspace.yaml',
+			'/runs/pnpm-merge@node22.20.0-pnpm/workdir/pnpm-workspace.yaml',
 		);
 		expect(workspace).toContain('apps/*');
 		expect(workspace).toContain('extra');
 		expect(workspace).toContain('3.0.0');
 		expect(workspace).toContain('demo');
-		expect(workspace).toContain(`file:${DEMO_TARBALL}`);
+		expect(workspace).toContain(demoSpec);
 	});
 });
 
@@ -1423,8 +1572,8 @@ tasks:
 			(exec) => exec.command === 'npm' && exec.args[0] === 'install',
 		);
 		expect(installs.map((exec) => exec.options.cwd)).toEqual([
-			'/runs/peer@node22.20.0-npm-ms-1.0.0',
-			'/runs/peer@node22.20.0-npm-ms-2.1.3',
+			'/runs/peer@node22.20.0-npm-ms-1.0.0/workdir',
+			'/runs/peer@node22.20.0-npm-ms-2.1.3/workdir',
 		]);
 		const manifests = installs.map(
 			(exec) =>
@@ -1497,7 +1646,9 @@ tasks:
 		]);
 		expect(nodevm.ensured).toEqual(['22.20.0', '24.12.0']);
 		const generated = JSON.parse(
-			memfs.readText('/runs/matrix@node22.20.0-pnpm-ms-1.0.0/package.json'),
+			memfs.readText(
+				'/runs/matrix@node22.20.0-pnpm-ms-1.0.0/workdir/package.json',
+			),
 		) as { pnpm?: { overrides?: Record<string, string> } };
 		expect(generated.pnpm?.overrides?.ms).toBe('1.0.0');
 	});
@@ -1543,17 +1694,20 @@ tasks:
 		await runSmoke(config, deps);
 
 		const manifest = JSON.parse(
-			memfs.readText('/runs/both@node22.20.0-npm-ms-1.0.0/package.json'),
+			memfs.readText(
+				'/runs/both@node22.20.0-npm-ms-1.0.0/workdir/package.json',
+			),
 		) as {
 			dependencies: Record<string, string>;
 			overrides: Record<string, string>;
 		};
+		const materialized = 'file:/runs/both@node22.20.0-npm-ms-1.0.0/stubs/demo/1.0.0.tgz';
 		expect(manifest.dependencies).toEqual({
-			demo: `file:${DEMO_TARBALL}`,
+			demo: materialized,
 			ms: '1.0.0',
 		});
 		expect(manifest.overrides).toEqual({
-			demo: `file:${DEMO_TARBALL}`,
+			demo: materialized,
 			ms: '1.0.0',
 		});
 	});
@@ -1613,10 +1767,14 @@ tasks:
 		);
 		expect(cwds.size).toBe(16);
 		expect(
-			cwds.has('/runs/bundle@node22.20.0-npm-bundler-vite_db-sqlite'),
+			cwds.has(
+				'/runs/bundle@node22.20.0-npm-bundler-vite_db-sqlite/workdir',
+			),
 		).toBe(true);
 		expect(
-			cwds.has('/runs/bundle@node22.20.0-pnpm-bundler-webpack_db-postgres'),
+			cwds.has(
+				'/runs/bundle@node22.20.0-pnpm-bundler-webpack_db-postgres/workdir',
+			),
 		).toBe(true);
 	});
 
@@ -1654,7 +1812,7 @@ tasks:
 			nodevm.execs.some(
 				(exec) =>
 					exec.options.cwd ===
-					'/runs/combo@node22.20.0-npm-ms-1.0.0-flavor-alpha',
+					'/runs/combo@node22.20.0-npm-ms-1.0.0-flavor-alpha/workdir',
 			),
 		).toBe(true);
 	});
@@ -1701,7 +1859,8 @@ tasks:
 		]);
 		const alphaExecs = nodevm.execs.filter(
 			(exec) =>
-				exec.options.cwd === '/runs/custom@node22.20.0-npm-flavor-alpha',
+				exec.options.cwd ===
+				'/runs/custom@node22.20.0-npm-flavor-alpha/workdir',
 		);
 		expect(alphaExecs).toHaveLength(4);
 		for (const exec of alphaExecs) {
@@ -1709,7 +1868,8 @@ tasks:
 		}
 		const betaExecs = nodevm.execs.filter(
 			(exec) =>
-				exec.options.cwd === '/runs/custom@node22.20.0-npm-flavor-beta',
+				exec.options.cwd ===
+				'/runs/custom@node22.20.0-npm-flavor-beta/workdir',
 		);
 		expect(betaExecs).toHaveLength(4);
 		for (const exec of betaExecs) {
@@ -1791,7 +1951,9 @@ tasks:
 						.join(',')}`,
 			),
 		).toEqual(['plain:', 'inherited:alpha', 'inherited:beta']);
-		expect(nodevm.execs[0]?.options.cwd).toBe('/runs/plain@node22.20.0-npm');
+		expect(nodevm.execs[0]?.options.cwd).toBe(
+			'/runs/plain@node22.20.0-npm/workdir',
+		);
 		expect(nodevm.execs[0]?.options.env.SMOKE_MATRIX_flavor).toBeUndefined();
 		expect(
 			lines.some((line) => line.includes('==> plain @ node v22.20.0 (Jod)')),
@@ -1905,9 +2067,11 @@ tasks:
 		const logPath =
 			'/out/failing-step@node22.20.0-npm/smokehouse.log';
 		expect(memfs.readText(logPath)).toBe('output of echo first\n');
-		expect(memfs.readText('/runs/failing-step@node22.20.0-npm/smokehouse.log')).toBe(
-			'output of echo first\n',
-		);
+		expect(
+			memfs.readText(
+				'/runs/failing-step@node22.20.0-npm/logs/smokehouse.log',
+			),
+		).toBe('output of echo first\n');
 		expect(lines).toContain(`transcript: saved to ${logPath}`);
 	});
 
@@ -2122,6 +2286,7 @@ describe('formatSummary', () => {
 				skipReason: null,
 				durationMs: 1,
 				error: null,
+				provenance: null,
 			},
 			{
 				taskName: 'b',
@@ -2137,6 +2302,7 @@ describe('formatSummary', () => {
 				skipReason: null,
 				durationMs: 2,
 				error: 'boom',
+				provenance: null,
 			},
 		]);
 		expect(summary).toBe(
@@ -2160,6 +2326,7 @@ describe('formatSummary', () => {
 				skipReason: 'no release supports Node 22',
 				durationMs: 0,
 				error: null,
+				provenance: null,
 			},
 			{
 				taskName: 'a',
@@ -2175,6 +2342,7 @@ describe('formatSummary', () => {
 				skipReason: null,
 				durationMs: 1,
 				error: null,
+				provenance: null,
 			},
 		]);
 		expect(summary).toBe('Summary: 1 passed, 0 failed, 1 skipped (of 2)');
@@ -2199,11 +2367,256 @@ describe('formatSummary', () => {
 				skipReason: null,
 				durationMs: 1,
 				error: 'boom',
+				provenance: null,
 			},
 		]);
 		expect(summary).toBe(
 			'  FAIL bundle[bundler=vite, db=sqlite] @ node v22.20.0 (Jod) · npm@10.9.2: boom\nSummary: 0 passed, 1 failed (of 1)',
 		);
+	});
+});
+
+describe('runSmoke — backend scheduling', () => {
+	it('groups runs by effective backend and prepares each group once', async () => {
+		const fake = createFakeBackendFactory();
+		const { deps } = createHarness({}, { backends: fake.factory });
+		const config = loadConfig(`backends:
+  containers:
+    type: container
+    concurrency: 2
+tasks:
+  - name: host-task
+    run: echo host
+  - name: container-task
+    backend: containers
+    matrix:
+      flavor: [alpha, beta]
+    run: echo \${{ matrix.flavor }}
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes.map((outcome) => outcome.ok)).toEqual([true, true, true]);
+		expect(fake.records.prepared).toHaveLength(2);
+		const hostGroup = fake.records.prepared.find(
+			(group) => group.effective.config.type === 'host',
+		);
+		const containerGroup = fake.records.prepared.find(
+			(group) => group.effective.config.type === 'container',
+		);
+		expect(hostGroup?.runSlugs).toEqual(['host-task@node22.20.0-npm']);
+		expect(containerGroup?.runSlugs).toEqual([
+			'container-task@node22.20.0-npm-flavor-alpha',
+			'container-task@node22.20.0-npm-flavor-beta',
+		]);
+		expect(fake.records.executed).toHaveLength(3);
+		expect(fake.records.disposed).toBe(2);
+	});
+
+	it('limits concurrent executions and keeps plan-order outcomes', async () => {
+		const deferreds: Array<{
+			resolve: (value: { ok: boolean; error: string | null }) => void;
+		}> = [];
+		const started: string[] = [];
+		const fake = createFakeBackendFactory({
+			execute: (request) => {
+				const deferred = createDeferred<{
+					ok: boolean;
+					error: string | null;
+				}>();
+				deferreds.push({ resolve: deferred.resolve });
+				started.push(request.runSlug);
+				return deferred.promise;
+			},
+		});
+		const { deps } = createHarness({}, { backends: fake.factory });
+		const config = loadConfig(`backends:
+  containers:
+    type: container
+    concurrency: 2
+tasks:
+  - name: task
+    backend: containers
+    matrix:
+      index: [one, two, three, four]
+    run: echo \${{ matrix.index }}
+`);
+
+		const runPromise = runSmoke(config, deps);
+		await waitFor(() => started.length === 2);
+		expect(fake.records.maxActive).toBe(2);
+		expect(started).toEqual([
+			'task@node22.20.0-npm-index-one',
+			'task@node22.20.0-npm-index-two',
+		]);
+		deferreds[1]?.resolve({ ok: true, error: null });
+		await waitFor(() => started.length === 3);
+		expect(fake.records.maxActive).toBe(2);
+		deferreds[0]?.resolve({ ok: false, error: 'first failed' });
+		await waitFor(() => started.length === 4);
+		deferreds[2]?.resolve({ ok: true, error: null });
+		deferreds[3]?.resolve({ ok: true, error: null });
+
+		const outcomes = await runPromise;
+
+		expect(fake.records.maxActive).toBe(2);
+		expect(
+			outcomes.map((outcome) => `${outcome.matrix[0]?.value}:${outcome.ok}`),
+		).toEqual(['one:false', 'two:true', 'three:true', 'four:true']);
+		expect(outcomes[0]?.error).toBe('first failed');
+	});
+
+	it('resolves auto concurrency from availableParallelism', async () => {
+		const deferreds: Array<{
+			resolve: (value: { ok: boolean; error: string | null }) => void;
+		}> = [];
+		const fake = createFakeBackendFactory({
+			execute: () => {
+				const deferred = createDeferred<{
+					ok: boolean;
+					error: string | null;
+				}>();
+				deferreds.push({ resolve: deferred.resolve });
+				return deferred.promise;
+			},
+		});
+		const { deps } = createHarness(
+			{},
+			{
+				backends: fake.factory,
+				availableParallelism: () => 3,
+			},
+		);
+		const config = loadConfig(`backends:
+  containers:
+    type: container
+    concurrency: auto
+tasks:
+  - name: task
+    backend: containers
+    matrix:
+      index: [1, 2, 3, 4, 5]
+    run: echo \${{ matrix.index }}
+`);
+
+		const runPromise = runSmoke(config, deps);
+		await waitFor(() => fake.records.executed.length === 3);
+		expect(fake.records.maxActive).toBe(3);
+		for (const deferred of deferreds) {
+			deferred.resolve({ ok: true, error: null });
+		}
+		await waitFor(() => deferreds.length === 5);
+		for (const deferred of deferreds) {
+			deferred.resolve({ ok: true, error: null });
+		}
+
+		const outcomes = await runPromise;
+
+		expect(outcomes).toHaveLength(5);
+		expect(fake.records.maxActive).toBe(3);
+	});
+
+	it('logs and records provenance only when backend config is explicit', async () => {
+		const defaultFake = createFakeBackendFactory();
+		const defaultHarness = createHarness({}, { backends: defaultFake.factory });
+		const defaultConfig = loadConfig(`tasks:
+  - name: plain
+    run: echo hi
+`);
+
+		const defaultOutcomes = await runSmoke(defaultConfig, defaultHarness.deps);
+
+		expect(defaultOutcomes[0]?.provenance?.backend).toBe('host');
+		expect(
+			defaultHarness.lines.some((line) => line.startsWith('backend: ')),
+		).toBe(false);
+
+		const explicitFake = createFakeBackendFactory();
+		const explicitHarness = createHarness(
+			{},
+			{ backends: explicitFake.factory },
+		);
+		const explicitConfig = loadConfig(`backends:
+  containers:
+    type: container
+tasks:
+  - name: boxed
+    backend: containers
+    run: echo hi
+`);
+
+		const explicitOutcomes = await runSmoke(
+			explicitConfig,
+			explicitHarness.deps,
+		);
+
+		expect(explicitOutcomes[0]?.provenance).toEqual({
+			backend: 'containers',
+			kind: 'container',
+			runtime: 'podman',
+			configKey: expect.any(String),
+		});
+		expect(
+			explicitHarness.lines.some((line) =>
+				line.startsWith('backend: backend containers, kind container'),
+			),
+		).toBe(true);
+	});
+
+	it('broadcasts abort and disposes every backend on cancellation', async () => {
+		const controller = new AbortController();
+		const fake = createFakeBackendFactory({
+			execute: () => {
+				controller.abort();
+				return Promise.resolve({ ok: false, error: 'cancelled' });
+			},
+		});
+		const { deps } = createHarness(
+			{},
+			{ backends: fake.factory, signal: controller.signal },
+		);
+		const config = loadConfig(`backends:
+  first:
+    type: container
+  second:
+    type: container
+tasks:
+  - name: one
+    backend: first
+    run: echo one
+  - name: two
+    backend: second
+    run: echo two
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes).toHaveLength(1);
+		expect(outcomes[0]?.error).toBe('cancelled');
+		expect(fake.records.aborted).toBe(2);
+		expect(fake.records.disposed).toBe(2);
+		expect(fake.records.executed).toHaveLength(1);
+	});
+
+	it('fails fast when prepare fails and disposes created backends', async () => {
+		const fake = createFakeBackendFactory({
+			prepare: () => Promise.reject(new Error('image build failed')),
+		});
+		const { deps } = createHarness({}, { backends: fake.factory });
+		const config = loadConfig(`backends:
+  containers:
+    type: container
+tasks:
+  - name: broken
+    backend: containers
+    run: echo hi
+`);
+
+		await expect(runSmoke(config, deps)).rejects.toThrow(
+			'image build failed',
+		);
+		expect(fake.records.executed).toEqual([]);
+		expect(fake.records.disposed).toBe(1);
 	});
 });
 

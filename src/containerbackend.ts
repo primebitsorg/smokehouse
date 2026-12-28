@@ -1,0 +1,1004 @@
+import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import type {
+	BackendCapabilities,
+	BackendExecuteOptions,
+	BackendFactoryContext,
+	BackendPrepareOptions,
+	BackendProvenance,
+	RunRequest,
+	RunResult,
+	RunnerBackend,
+} from './backend.js';
+import type { ContainerBackendConfig } from './config.js';
+import type { RunContext, RunDeps, RunPaths, RunnerPaths } from './context.js';
+import {
+	createCliContainerRuntime,
+	type ContainerCreateSpec,
+	type ContainerMountSpec,
+	type ContainerOperationOptions,
+	type ContainerRuntime,
+	type ContainerRuntimeFactory,
+	type ContainerRuntimeName,
+	type ImageInfo,
+	type RuntimeProbe,
+} from './containerruntime.js';
+import type { NodeVersionManager } from './nodevm.js';
+import {
+	packageManagerRegistrySpec,
+	type PackageManagerRegistryName,
+} from './packagemanagers.js';
+import type { EffectiveBackend } from './policy.js';
+import { launchReaper, type ReaperFactory, type ReaperHandle } from './reaper.js';
+import {
+	cleanupRunWorkspace,
+	createHostRunPaths,
+	createRunContext,
+	prepareRunWorkspace,
+	runSteps,
+	stageRunFiles,
+} from './runlifecycle.js';
+import {
+	CACHE_ENV_LABEL,
+	CACHE_KIND_LABEL,
+	CACHE_LABEL,
+	ContainerSession,
+	MANAGED_LABEL,
+	RUN_LABEL,
+	cleanupStaleContainers,
+	defaultIsProcessAlive,
+} from './session.js';
+import { saveFailureLog, slugify } from './workspace.js';
+
+export type BackendFactoryOptions = {
+	createContainerRuntime?: ContainerRuntimeFactory;
+	reaperFactory?: ReaperFactory;
+	isProcessAlive?: (pid: number) => boolean;
+	noCache?: boolean;
+	flushCache?: boolean;
+};
+
+const CONTAINER_WORK_DIR = '/workdir';
+const CONTAINER_STUBS_DIR = '/stubs';
+const CONTAINER_GLOBAL_DIR = '/global';
+const CONTAINER_OUT_DIR = '/out';
+const CONTAINER_SRC_DIR = '/workdir';
+const CONTAINER_HOME = '/root';
+const CONTAINER_PATH =
+	'/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+const CONTAINER_SHM_SIZE = '1g';
+const PROVISION_TIMEOUT_MS = 600_000;
+const IMAGE_PULL_TIMEOUT_MS = 600_000;
+const IMAGE_BUILD_TIMEOUT_MS = 900_000;
+const CACHE_KINDS = ['fnm', 'pm', 'npm', 'xdg', 'browsers'] as const;
+type CacheKind = (typeof CACHE_KINDS)[number];
+const RESERVED_CONTAINER_PATHS = new Set([
+	CONTAINER_WORK_DIR,
+	CONTAINER_STUBS_DIR,
+	CONTAINER_GLOBAL_DIR,
+	CONTAINER_OUT_DIR,
+]);
+
+const createContainerRunPaths = (
+	paths: RunnerPaths,
+	runSlug: string,
+): RunPaths => {
+	const host = createHostRunPaths(paths, runSlug);
+	return {
+		...host,
+		exec: {
+			workDir: CONTAINER_WORK_DIR,
+			stubsDir: CONTAINER_STUBS_DIR,
+			globalDir: CONTAINER_GLOBAL_DIR,
+			outDir: CONTAINER_OUT_DIR,
+			srcDir: CONTAINER_SRC_DIR,
+		},
+	};
+};
+
+const imageKeyFor = (info: ImageInfo): string =>
+	createHash('sha256')
+		.update(`${info.imageId}|${info.digest ?? ''}`)
+		.digest('hex')
+		.slice(0, 8);
+
+const createContainerNodeVersionManager = (
+	getContainerId: () => string | null,
+	runtime: ContainerRuntime,
+	baseEnv: Record<string, string | undefined>,
+	defaultTimeoutMs: number,
+): NodeVersionManager => ({
+	ensure: async (version, options) => {
+		const id = getContainerId();
+		if (id === null) {
+			throw new Error('Container is not running');
+		}
+		const result = await runtime.execInContainer(
+			id,
+			['fnm', 'install', version],
+			{
+				cwd: '/',
+				env: baseEnv,
+				timeoutMs: PROVISION_TIMEOUT_MS,
+				signal: options?.signal,
+			},
+		);
+		if (result.exitCode !== 0) {
+			throw new Error(
+				`fnm install ${version} failed in container (exit code ${result.exitCode}): ${result.stderr.trim()}`,
+			);
+		}
+	},
+	exec: async (version, command, args, options) => {
+		const id = getContainerId();
+		if (id === null) {
+			throw new Error('Container is not running');
+		}
+		return runtime.execInContainer(
+			id,
+			['fnm', 'exec', `--using=${version}`, '--', command, ...args],
+			{
+				cwd: options.cwd,
+				env: options.env,
+				timeoutMs: options.timeoutMs ?? defaultTimeoutMs,
+				onOutput: options.onOutput,
+				signal: options.signal,
+			},
+		);
+	},
+});
+
+export class ContainerBackend implements RunnerBackend {
+	public capabilities: BackendCapabilities;
+
+	private provenance: BackendProvenance;
+
+	private readonly config: ContainerBackendConfig;
+
+	private readonly options: BackendFactoryOptions;
+
+	private readonly sessionRoot: string;
+
+	private runtime: ContainerRuntime | null = null;
+
+	private runtimeName: ContainerRuntimeName | null = null;
+
+	private imageRef: string | null = null;
+
+	private imageInfo: ImageInfo | null = null;
+
+	private cacheVolumeNames: Record<CacheKind, string> | null = null;
+
+	private session: ContainerSession | null = null;
+
+	private reaper: ReaperHandle | null = null;
+
+	private readonly activeContainers = new Set<string>();
+
+	private prepared = false;
+
+	private readonly runtimeFactory: ContainerRuntimeFactory;
+
+	private readonly reaperFactory: ReaperFactory;
+
+	private readonly isProcessAlive: (pid: number) => boolean;
+
+	constructor(
+		private readonly effective: EffectiveBackend,
+		private readonly context: BackendFactoryContext,
+		options: BackendFactoryOptions = {},
+	) {
+		const config = effective.config;
+		if (config.type !== 'container') {
+			throw new Error(
+				`Container backend requires a container config (got ${config.type})`,
+			);
+		}
+		this.config = config;
+		this.options = options;
+		this.runtimeFactory =
+			options.createContainerRuntime ?? createCliContainerRuntime;
+		this.reaperFactory = options.reaperFactory ?? launchReaper;
+		this.isProcessAlive = options.isProcessAlive ?? defaultIsProcessAlive;
+		const initialRuntime: ContainerRuntimeName =
+			this.config.runtime === 'docker' ? 'docker' : 'podman';
+		this.capabilities = {
+			kind: 'container',
+			runtime: initialRuntime,
+			isolatesNetwork: true,
+			isolatesFilesystem: true,
+			isolatesProcesses: true,
+			safeConcurrency: true,
+			supportsCustomEnvironment: true,
+			supportsResourceLimits: true,
+		};
+		this.provenance = {
+			backend: effective.name,
+			kind: 'container',
+			runtime: initialRuntime,
+			configKey: effective.configKey,
+		};
+		const runtimeDir = context.baseEnv.XDG_RUNTIME_DIR ?? tmpdir();
+		this.sessionRoot = path.posix.join(runtimeDir, 'smokehouse-sessions');
+	}
+
+	private requireRuntime(): ContainerRuntime {
+		if (this.runtime === null) {
+			throw new Error('Container backend is not prepared');
+		}
+		return this.runtime;
+	}
+
+	private requireSession(): ContainerSession {
+		if (this.session === null) {
+			throw new Error('Container session is not started');
+		}
+		return this.session;
+	}
+
+	private requireImageRef(): string {
+		if (this.imageRef === null) {
+			throw new Error('Container environment image is not resolved');
+		}
+		return this.imageRef;
+	}
+
+	private operationOptions(signal?: AbortSignal): ContainerOperationOptions {
+		return { timeoutMs: this.context.defaultTimeoutMs, signal };
+	}
+
+	private cacheEnabled(): boolean {
+		return this.config.cache.enabled && this.options.noCache !== true;
+	}
+
+	private containerBaseEnv(): Record<string, string | undefined> {
+		const paths = this.config.cache.paths;
+		return {
+			HOME: CONTAINER_HOME,
+			PATH: CONTAINER_PATH,
+			LANG: 'C.UTF-8',
+			FNM_DIR: paths.fnm,
+			FNM_LOGLEVEL: 'error',
+			XDG_CACHE_HOME: paths.xdg,
+			npm_config_cache: paths.npm,
+			PLAYWRIGHT_BROWSERS_PATH: paths.browsers,
+		};
+	}
+
+	private validateContainerPaths(): void {
+		if (this.config.cache.enabled) {
+			for (const [kind, target] of Object.entries(this.config.cache.paths)) {
+				if (RESERVED_CONTAINER_PATHS.has(target)) {
+					throw new Error(
+						`cache.${kind} path "${target}" conflicts with a reserved container path`,
+					);
+				}
+			}
+		}
+		for (const [index, mount] of this.config.mounts.entries()) {
+			if (RESERVED_CONTAINER_PATHS.has(mount.path)) {
+				throw new Error(
+					`mounts[${index}].path "${mount.path}" conflicts with a reserved container path`,
+				);
+			}
+		}
+	}
+
+	private async resolveRuntime(
+		signal?: AbortSignal,
+	): Promise<{ runtime: ContainerRuntime; name: ContainerRuntimeName }> {
+		const attempt = async (name: ContainerRuntimeName) => {
+			const runtime = this.runtimeFactory(name, {
+				runner: this.context.runner,
+				baseEnv: this.context.baseEnv,
+			});
+			const probe = await runtime.probe(this.operationOptions(signal));
+			return { runtime, probe };
+		};
+		const podmanFailure = (probe: RuntimeProbe): string | null => {
+			if (!probe.usable) {
+				return probe.reason ?? 'not usable';
+			}
+			if (!probe.rootless) {
+				return 'podman must run rootless';
+			}
+			return null;
+		};
+		if (this.config.runtime === 'podman') {
+			const { runtime, probe } = await attempt('podman');
+			const failure = podmanFailure(probe);
+			if (failure !== null) {
+				throw new Error(`Container runtime podman is not usable: ${failure}`);
+			}
+			return { runtime, name: 'podman' };
+		}
+		if (this.config.runtime === 'docker') {
+			const { runtime, probe } = await attempt('docker');
+			if (!probe.usable) {
+				throw new Error(
+					`Container runtime docker is not usable: ${probe.reason ?? 'not usable'}`,
+				);
+			}
+			return { runtime, name: 'docker' };
+		}
+		const podman = await attempt('podman');
+		const podmanReason = podmanFailure(podman.probe);
+		if (podmanReason === null) {
+			return { runtime: podman.runtime, name: 'podman' };
+		}
+		const docker = await attempt('docker');
+		if (docker.probe.usable) {
+			return { runtime: docker.runtime, name: 'docker' };
+		}
+		throw new Error(
+			`No usable container runtime: podman (${podmanReason}); docker (${docker.probe.reason ?? 'not usable'})`,
+		);
+	}
+
+	private resolvedNetwork(): 'pasta' | 'bridge' | 'none' {
+		const name = this.runtimeName;
+		if (name === null) {
+			throw new Error('Container runtime is not prepared');
+		}
+		const configured = this.config.network;
+		if (configured === null) {
+			return name === 'podman' ? 'pasta' : 'bridge';
+		}
+		if (configured === 'pasta' && name !== 'podman') {
+			throw new Error(
+				'network "pasta" is not supported by the docker runtime',
+			);
+		}
+		if (configured === 'bridge' && name !== 'docker') {
+			throw new Error(
+				'network "bridge" is not supported by the podman runtime',
+			);
+		}
+		return configured;
+	}
+
+	private async readBootId(): Promise<string> {
+		try {
+			const value = (
+				await this.context.fs.readText('/proc/sys/kernel/random/boot_id')
+			).trim();
+			return value.length > 0 ? value : 'unknown';
+		} catch {
+			return 'unknown';
+		}
+	}
+
+	private async resolveImage(
+		signal: AbortSignal | undefined,
+		log: { line(text: string): void },
+	): Promise<{ ref: string; info: ImageInfo }> {
+		const runtime = this.requireRuntime();
+		const environment = this.config.environment;
+		if (environment.kind === 'image') {
+			const info = await runtime.ensureImage(environment.image, {
+				timeoutMs: IMAGE_PULL_TIMEOUT_MS,
+				signal,
+				onOutput: (chunk) => log.line(chunk),
+			});
+			return { ref: environment.image, info };
+		}
+		const containerfile = path.resolve(
+			path.posix.join(this.context.paths.srcDir, environment.containerfile),
+		);
+		const context = path.resolve(
+			path.posix.join(this.context.paths.srcDir, environment.context),
+		);
+		const tag = `smokehouse-env:${this.effective.configKey}`;
+		const info = await runtime.buildImage(
+			{
+				containerfile,
+				context,
+				buildArgs: environment.buildArgs,
+				tag,
+			},
+			{
+				timeoutMs: IMAGE_BUILD_TIMEOUT_MS,
+				signal,
+				onOutput: (chunk) => log.line(chunk),
+			},
+		);
+		return { ref: tag, info };
+	}
+
+	private volumeNames(): Record<CacheKind, string> {
+		if (this.imageInfo === null) {
+			throw new Error('Container image is not resolved');
+		}
+		const imageKey = imageKeyFor(this.imageInfo);
+		const names = {} as Record<CacheKind, string>;
+		for (const kind of CACHE_KINDS) {
+			names[kind] = `smokehouse-${this.effective.configKey}-${imageKey}-${kind}`;
+		}
+		return names;
+	}
+
+	private cacheMounts(): ContainerMountSpec[] {
+		const names = this.cacheVolumeNames;
+		if (names === null) {
+			throw new Error('Cache volumes are not prepared');
+		}
+		return CACHE_KINDS.map((kind) => ({
+			source: names[kind],
+			target: this.config.cache.paths[kind],
+			readOnly: false,
+		}));
+	}
+
+	private async ensureUserVolumes(
+		signal: AbortSignal | undefined,
+	): Promise<void> {
+		const runtime = this.requireRuntime();
+		for (const mount of this.config.mounts) {
+			if (mount.kind !== 'volume') {
+				continue;
+			}
+			await runtime.ensureVolume(
+				mount.volume,
+				{},
+				this.operationOptions(signal),
+			);
+		}
+	}
+
+	private async ensureToolchainInContainer(
+		containerId: string,
+		runs: readonly RunRequest[],
+		options: { signal?: AbortSignal },
+	): Promise<void> {
+		const runtime = this.requireRuntime();
+		const versions: string[] = [];
+		const managers = new Map<
+			string,
+			{ name: PackageManagerRegistryName; version: string }
+		>();
+		for (const run of runs) {
+			if (!versions.includes(run.node.version)) {
+				versions.push(run.node.version);
+			}
+			const pm = run.packageManager;
+			if (pm.name === 'npm') {
+				continue;
+			}
+			const key = `${pm.name}@${pm.version}`;
+			if (!managers.has(key)) {
+				managers.set(key, { name: pm.name, version: pm.version });
+			}
+		}
+		const env = this.containerBaseEnv();
+		for (const version of versions) {
+			const result = await runtime.execInContainer(
+				containerId,
+				['fnm', 'install', version],
+				{
+					cwd: '/',
+					env,
+					timeoutMs: PROVISION_TIMEOUT_MS,
+					signal: options.signal,
+				},
+			);
+			if (result.exitCode !== 0) {
+				throw new Error(
+					`Failed to install Node.js ${version} in container (exit code ${result.exitCode}): ${result.stderr.trim()}`,
+				);
+			}
+		}
+		const pmCache = this.config.cache.paths.pm;
+		for (const manager of managers.values()) {
+			const pmDir = path.posix.join(pmCache, manager.name, manager.version);
+			const binPath = path.posix.join(
+				pmDir,
+				'node_modules',
+				'.bin',
+				manager.name,
+			);
+			const check = await runtime.execInContainer(
+				containerId,
+				['test', '-x', binPath],
+				{
+					cwd: '/',
+					env: { PATH: CONTAINER_PATH },
+					timeoutMs: this.context.defaultTimeoutMs,
+					signal: options.signal,
+				},
+			);
+			if (check.exitCode === 0) {
+				continue;
+			}
+			const nodeVersion = versions[0];
+			if (nodeVersion === undefined) {
+				throw new Error(
+					'No Node.js version available to install package managers',
+				);
+			}
+			const result = await runtime.execInContainer(
+				containerId,
+				[
+					'fnm',
+					'exec',
+					`--using=${nodeVersion}`,
+					'--',
+					'npm',
+					'install',
+					'--prefix',
+					pmDir,
+					packageManagerRegistrySpec(manager.name, manager.version),
+					'--no-audit',
+					'--no-fund',
+				],
+				{
+					cwd: '/',
+					env,
+					timeoutMs: PROVISION_TIMEOUT_MS,
+					signal: options.signal,
+				},
+			);
+			if (result.exitCode !== 0) {
+				throw new Error(
+					`Failed to install ${manager.name}@${manager.version} in container (exit code ${result.exitCode}): ${result.stderr.trim()}`,
+				);
+			}
+		}
+	}
+
+	public async prepare(
+		runs: readonly RunRequest[],
+		options: BackendPrepareOptions,
+	): Promise<void> {
+		if (this.prepared) {
+			return;
+		}
+		const { signal, log } = options;
+		this.validateContainerPaths();
+		const { runtime, name } = await this.resolveRuntime(signal);
+		this.runtime = runtime;
+		this.runtimeName = name;
+		this.resolvedNetwork();
+		this.capabilities = { ...this.capabilities, runtime: name };
+		const image = await this.resolveImage(signal, log);
+		this.imageRef = image.ref;
+		this.imageInfo = image.info;
+		this.provenance = {
+			...this.provenance,
+			runtime: name,
+			image: image.info.imageId,
+			...(image.info.digest === null
+				? {}
+				: { imageDigest: image.info.digest }),
+		};
+		const bootId = await this.readBootId();
+		await cleanupStaleContainers({
+			fs: this.context.fs,
+			runtime,
+			sessionRoot: this.sessionRoot,
+			bootId,
+			isProcessAlive: this.isProcessAlive,
+			log,
+			timeoutMs: this.context.defaultTimeoutMs,
+			signal,
+		});
+		const session = new ContainerSession(this.context.fs, {
+			rootDir: this.sessionRoot,
+			bootId,
+			pid: process.pid,
+			now: this.context.now,
+		});
+		await session.start();
+		this.session = session;
+		this.reaper = await this.reaperFactory({
+			runtimeName: name,
+			sessionDir: session.dir,
+			sessionId: session.id,
+			baseEnv: this.context.baseEnv,
+		});
+		await this.ensureUserVolumes(signal);
+		if (this.cacheEnabled()) {
+			if (this.options.flushCache === true) {
+				await runtime.removeVolumesByLabel(
+					{ [CACHE_ENV_LABEL]: this.effective.configKey },
+					this.operationOptions(signal),
+				);
+			}
+			const names = this.volumeNames();
+			for (const kind of CACHE_KINDS) {
+				await runtime.ensureVolume(
+					names[kind],
+					{
+						[MANAGED_LABEL]: 'true',
+						[CACHE_LABEL]: 'true',
+						[CACHE_ENV_LABEL]: this.effective.configKey,
+						[CACHE_KIND_LABEL]: kind,
+					},
+					this.operationOptions(signal),
+				);
+			}
+			this.cacheVolumeNames = names;
+			if (runs.length > 0) {
+				await this.provisionToolchain(runs, { signal, log });
+			}
+		} else {
+			this.cacheVolumeNames = null;
+		}
+		this.prepared = true;
+	}
+
+	private async provisionToolchain(
+		runs: readonly RunRequest[],
+		options: {
+			signal?: AbortSignal;
+			log: { line(text: string): void };
+		},
+	): Promise<void> {
+		const runtime = this.requireRuntime();
+		const session = this.requireSession();
+		const labels = session.labels({ [RUN_LABEL]: 'provision' });
+		const name = `smokehouse-${session.id.slice(0, 8)}-provision`;
+		const spec: ContainerCreateSpec = {
+			image: this.requireImageRef(),
+			name,
+			labels,
+			mounts: this.cacheMounts(),
+			network: this.resolvedNetwork(),
+			limits: this.config.limits,
+			shmSize: CONTAINER_SHM_SIZE,
+			entrypoint: '/bin/sleep',
+			command: ['infinity'],
+		};
+		const id = await runtime.createContainer(
+			spec,
+			this.operationOptions(options.signal),
+		);
+		this.activeContainers.add(id);
+		await session.recordContainer({ id, name, runSlug: 'provision' });
+		try {
+			await runtime.startContainer(id, this.operationOptions(options.signal));
+			await this.ensureToolchainInContainer(id, runs, {
+				signal: options.signal,
+			});
+		} finally {
+			await this.teardownContainer(id, options.log);
+			this.activeContainers.delete(id);
+			try {
+				await session.removeContainer(id);
+			} catch {
+				// Journal cleanup is best effort.
+			}
+		}
+	}
+
+	public async execute(
+		request: RunRequest,
+		options: BackendExecuteOptions,
+	): Promise<RunResult> {
+		const runtime = this.requireRuntime();
+		const imageRef = this.requireImageRef();
+		const session = this.requireSession();
+		const runPaths = createContainerRunPaths(
+			this.context.paths,
+			request.runSlug,
+		);
+		const containerRequest = this.containerRequest(request);
+		const baseEnv = this.containerBaseEnv();
+		let containerId: string | null = null;
+		const nodevm = createContainerNodeVersionManager(
+			() => containerId,
+			runtime,
+			baseEnv,
+			this.context.defaultTimeoutMs,
+		);
+		const runDeps: RunDeps = {
+			fs: this.context.fs,
+			nodevm,
+			paths: this.context.paths,
+			baseEnv,
+			log: options.log,
+			keepRuns: this.context.keepRuns,
+			signal: options.signal,
+		};
+		const ctx = createRunContext(
+			runDeps,
+			options.log,
+			containerRequest,
+			runPaths,
+		);
+		const operationOptions = this.operationOptions(options.signal);
+		let failure: unknown = null;
+		try {
+			await prepareRunWorkspace(ctx);
+			await ctx.deps.fs.mkdirp(runPaths.artifactRoot);
+			await stageRunFiles(ctx);
+			const name = this.containerName(request.runSlug);
+			const labels = session.labels({ [RUN_LABEL]: request.runSlug });
+			const spec: ContainerCreateSpec = {
+				image: imageRef,
+				name,
+				labels,
+				mounts: this.runMounts(runPaths),
+				network: this.resolvedNetwork(),
+				limits: this.config.limits,
+				shmSize: CONTAINER_SHM_SIZE,
+				entrypoint: '/bin/sleep',
+				command: ['infinity'],
+			};
+			const id = await runtime.createContainer(spec, operationOptions);
+			containerId = id;
+			this.activeContainers.add(id);
+			await session.recordContainer({
+				id,
+				name,
+				runSlug: request.runSlug,
+			});
+			await runtime.copyIntoContainer(
+				id,
+				path.resolve(ctx.paths.workDir),
+				CONTAINER_WORK_DIR,
+				operationOptions,
+			);
+			if (await ctx.deps.fs.exists(ctx.paths.stubsDir)) {
+				await runtime.copyIntoContainer(
+					id,
+					path.resolve(ctx.paths.stubsDir),
+					CONTAINER_STUBS_DIR,
+					operationOptions,
+				);
+			}
+			await runtime.startContainer(id, operationOptions);
+			if (!this.cacheEnabled()) {
+				await this.ensureToolchainInContainer(id, [containerRequest], {
+					signal: options.signal,
+				});
+			}
+			let lifecycleFailure: unknown = null;
+			try {
+				await runSteps(ctx, containerRequest);
+			} catch (caught) {
+				lifecycleFailure = caught;
+			}
+			if (lifecycleFailure !== null) {
+				failure = lifecycleFailure;
+				await saveFailureLog(ctx);
+			}
+			await this.collectArtifacts(ctx, id);
+			if (this.context.keepRuns) {
+				await this.exportWorkdir(ctx, id, options.log);
+			}
+		} catch (caught) {
+			if (failure === null) {
+				failure = caught;
+			}
+		} finally {
+			if (containerId !== null) {
+				const id = containerId;
+				await this.teardownContainer(id, options.log);
+				this.activeContainers.delete(id);
+				try {
+					await session.removeContainer(id);
+				} catch {
+					// Journal cleanup is best effort.
+				}
+			}
+			try {
+				await cleanupRunWorkspace(ctx);
+			} catch (caught) {
+				options.log.line(
+					`cleanup failed: ${caught instanceof Error ? caught.message : String(caught)}`,
+				);
+			}
+		}
+		const error =
+			failure === null
+				? null
+				: failure instanceof Error
+					? failure.message
+					: String(failure);
+		return { ok: error === null, error, provenance: this.provenance };
+	}
+
+	private containerName(runSlug: string): string {
+		const session = this.requireSession();
+		return `smokehouse-${session.id.slice(0, 8)}-${slugify(runSlug)}`.slice(
+			0,
+			63,
+		);
+	}
+
+	private containerRequest(request: RunRequest): RunRequest {
+		const pm = request.packageManager;
+		if (pm.name === 'npm') {
+			return request;
+		}
+		const binDir = path.posix.join(
+			this.config.cache.paths.pm,
+			pm.name,
+			pm.version,
+			'node_modules',
+			'.bin',
+		);
+		return {
+			...request,
+			packageManager: {
+				...pm,
+				binDir,
+				bin: path.posix.join(binDir, pm.name),
+			},
+		};
+	}
+
+	private runMounts(runPaths: RunPaths): ContainerMountSpec[] {
+		const mounts: ContainerMountSpec[] = [
+			{
+				source: path.resolve(runPaths.artifactRoot),
+				target: CONTAINER_OUT_DIR,
+				readOnly: false,
+			},
+		];
+		if (this.cacheEnabled()) {
+			mounts.push(...this.cacheMounts());
+		}
+		for (const mount of this.config.mounts) {
+			if (mount.kind === 'volume') {
+				mounts.push({
+					source: mount.volume,
+					target: mount.path,
+					readOnly: mount.readOnly,
+				});
+			} else {
+				mounts.push({
+					source: path.resolve(
+						path.posix.join(this.context.paths.srcDir, mount.host),
+					),
+					target: mount.path,
+					readOnly: mount.readOnly,
+				});
+			}
+		}
+		return mounts;
+	}
+
+	private async collectArtifacts(
+		ctx: RunContext,
+		containerId: string,
+	): Promise<void> {
+		const runtime = this.requireRuntime();
+		for (const relative of ctx.task.artifacts) {
+			const source = path.posix.join(CONTAINER_WORK_DIR, relative);
+			try {
+				const check = await runtime.execInContainer(
+					containerId,
+					['test', '-e', source],
+					{
+						cwd: '/',
+						env: { PATH: CONTAINER_PATH },
+						timeoutMs: this.context.defaultTimeoutMs,
+					},
+				);
+				if (check.exitCode !== 0) {
+					ctx.log.line(`artifacts: ${relative} not found, skipped`);
+					continue;
+				}
+				const destination = path.posix.join(ctx.paths.artifactRoot, relative);
+				await ctx.deps.fs.rmrf(destination);
+				await ctx.deps.fs.mkdirp(path.posix.dirname(destination));
+				await runtime.copyFromContainer(
+					containerId,
+					source,
+					path.resolve(destination),
+					this.operationOptions(),
+				);
+				ctx.log.line(`artifacts: ${relative} saved to ${destination}`);
+			} catch (error) {
+				ctx.log.line(
+					`artifacts: failed to copy ${relative}: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+		}
+	}
+
+	private async exportWorkdir(
+		ctx: RunContext,
+		containerId: string,
+		log: { line(text: string): void },
+	): Promise<void> {
+		try {
+			await ctx.deps.fs.rmrf(ctx.paths.workDir);
+			await this.requireRuntime().copyFromContainer(
+				containerId,
+				CONTAINER_WORK_DIR,
+				path.resolve(ctx.paths.workDir),
+				this.operationOptions(),
+			);
+		} catch (error) {
+			log.line(
+				`keep: failed to export container workdir: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+	}
+
+	private async teardownContainer(
+		id: string,
+		log: { line(text: string): void },
+	): Promise<void> {
+		const runtime = this.runtime;
+		if (runtime === null) {
+			return;
+		}
+		const options = this.operationOptions();
+		try {
+			await runtime.stopContainer(id, options);
+		} catch {
+			// Container may already be stopped.
+		}
+		try {
+			await runtime.killContainer(id, options);
+		} catch {
+			// Container may already be gone.
+		}
+		try {
+			await runtime.removeContainer(id, options);
+		} catch (error) {
+			log.line(
+				`container cleanup failed for ${id}: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+	}
+
+	public async abort(): Promise<void> {
+		const runtime = this.runtime;
+		if (runtime === null) {
+			return;
+		}
+		const ids = [...this.activeContainers];
+		await Promise.allSettled(
+			ids.map(async (id) => {
+				const options = this.operationOptions();
+				try {
+					await runtime.killContainer(id, options);
+				} catch {
+					// Container may already be gone.
+				}
+				try {
+					await runtime.removeContainer(id, options);
+				} catch {
+					// Container may already be gone.
+				}
+			}),
+		);
+	}
+
+	public async dispose(): Promise<void> {
+		if (this.runtime !== null) {
+			for (const id of [...this.activeContainers]) {
+				await this.teardownContainer(id, this.context.log);
+				this.activeContainers.delete(id);
+			}
+		}
+		if (this.reaper !== null) {
+			await this.reaper.stop();
+			this.reaper = null;
+		}
+		if (this.session !== null) {
+			await this.session.stop();
+			this.session = null;
+		}
+	}
+
+	public async cleanupStale(): Promise<void> {
+		const runtime = this.requireRuntime();
+		const bootId = await this.readBootId();
+		await cleanupStaleContainers({
+			fs: this.context.fs,
+			runtime,
+			sessionRoot: this.sessionRoot,
+			bootId,
+			isProcessAlive: this.isProcessAlive,
+			log: this.context.log,
+			timeoutMs: this.context.defaultTimeoutMs,
+		});
+	}
+}

@@ -54,8 +54,15 @@ export type RecordedExec = {
 
 type MemfsPromises = {
 	readFile(path: string, encoding?: 'utf8'): Promise<string | Uint8Array>;
-	writeFile(path: string, data: string | Uint8Array): Promise<void>;
-	mkdir(path: string, options?: { recursive?: boolean }): Promise<unknown>;
+	writeFile(
+		path: string,
+		data: string | Uint8Array,
+		options?: { encoding?: 'utf8'; flag?: string },
+	): Promise<void>;
+	mkdir(
+		path: string,
+		options?: { recursive?: boolean; mode?: number },
+	): Promise<unknown>;
 	readdir(
 		path: string,
 		options: { withFileTypes: true },
@@ -65,6 +72,7 @@ type MemfsPromises = {
 		options?: { recursive?: boolean; force?: boolean },
 	): Promise<void>;
 	stat(path: string): Promise<{ isDirectory(): boolean }>;
+	rename(from: string, to: string): Promise<void>;
 };
 
 export function createMemfsFs(files: Record<string, string>): {
@@ -94,8 +102,11 @@ export function createMemfsFs(files: Record<string, string>): {
 		writeBytes: async (file, data) => {
 			await promises.writeFile(file, data);
 		},
-		mkdirp: async (dir) => {
-			await promises.mkdir(dir, { recursive: true });
+		mkdirp: async (dir, options) => {
+			await promises.mkdir(dir, {
+				recursive: true,
+				...(options?.mode === undefined ? {} : { mode: options.mode }),
+			});
 		},
 		listDir: async (dir) => {
 			const entries = await promises.readdir(dir, { withFileTypes: true });
@@ -121,6 +132,18 @@ export function createMemfsFs(files: Record<string, string>): {
 				return { directory: stats.isDirectory() };
 			} catch {
 				return null;
+			}
+		},
+		rename: async (from, to) => {
+			await promises.rename(from, to);
+		},
+		createExclusive: async (file, data) => {
+			try {
+				await promises.stat(file);
+				return false;
+			} catch {
+				await promises.writeFile(file, data);
+				return true;
 			}
 		},
 	};

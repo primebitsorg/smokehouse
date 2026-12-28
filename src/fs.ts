@@ -3,17 +3,20 @@ import path from 'node:path';
 
 export type DirEntry = { name: string; directory: boolean };
 export type FileStat = { directory: boolean };
+export type MkdirOptions = { mode?: number };
 
 export type WorkspaceFs = {
 	readText(file: string): Promise<string>;
 	writeText(file: string, data: string): Promise<void>;
 	readBytes(file: string): Promise<Uint8Array>;
 	writeBytes(file: string, data: Uint8Array): Promise<void>;
-	mkdirp(dir: string): Promise<void>;
+	mkdirp(dir: string, options?: MkdirOptions): Promise<void>;
 	listDir(dir: string): Promise<DirEntry[]>;
 	rmrf(target: string): Promise<void>;
 	exists(target: string): Promise<boolean>;
 	stat(target: string): Promise<FileStat | null>;
+	rename(from: string, to: string): Promise<void>;
+	createExclusive(file: string, data: string): Promise<boolean>;
 };
 
 export function createNodeFs(): WorkspaceFs {
@@ -26,8 +29,11 @@ export function createNodeFs(): WorkspaceFs {
 		writeBytes: async (file, data) => {
 			await nodeFs.writeFile(file, data);
 		},
-		mkdirp: async (dir) => {
-			await nodeFs.mkdir(dir, { recursive: true });
+		mkdirp: async (dir, options) => {
+			await nodeFs.mkdir(dir, {
+				recursive: true,
+				...(options?.mode === undefined ? {} : { mode: options.mode }),
+			});
 		},
 		listDir: async (dir) => {
 			const entries = await nodeFs.readdir(dir, { withFileTypes: true });
@@ -53,6 +59,20 @@ export function createNodeFs(): WorkspaceFs {
 				return { directory: stats.isDirectory() };
 			} catch {
 				return null;
+			}
+		},
+		rename: async (from, to) => {
+			await nodeFs.rename(from, to);
+		},
+		createExclusive: async (file, data) => {
+			try {
+				await nodeFs.writeFile(file, data, { encoding: 'utf8', flag: 'wx' });
+				return true;
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+					return false;
+				}
+				throw error;
 			}
 		},
 	};
