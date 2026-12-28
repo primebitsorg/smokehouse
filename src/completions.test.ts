@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+	CLI_COMMANDS,
 	CLI_OPTIONS,
 	COMPLETION_COMMAND,
 	COMPLETION_SHELLS,
@@ -47,6 +48,9 @@ describe('renderCompletion', () => {
 				}
 			}
 			expect(script).toContain(COMPLETION_COMMAND);
+			for (const command of CLI_COMMANDS) {
+				expect(script).toContain(command.name);
+			}
 			for (const name of COMPLETION_SHELLS) {
 				expect(script).toContain(name);
 			}
@@ -60,6 +64,9 @@ describe('renderCompletion', () => {
 		expect(script).toContain(
 			`compgen -W "${COMPLETION_SHELLS.join(' ')}" -- "$cur"`,
 		);
+		expect(script).toContain(
+			`compgen -W "${CLI_COMMANDS.map((command) => command.name).join(' ')}" -- "$cur"`,
+		);
 		expect(script).toContain(`\t\t${COMPLETION_COMMAND})`);
 	});
 
@@ -69,7 +76,9 @@ describe('renderCompletion', () => {
 		expect(script).toContain(':path:_files');
 		expect(script).toContain(':dir:_directories');
 		expect(script).toContain('{-h,--help}');
-		expect(script).toContain(`1:command:(${COMPLETION_COMMAND})`);
+		expect(script).toContain(
+			`1:command:(${CLI_COMMANDS.map((command) => command.name).join(' ')})`,
+		);
 	});
 
 	it('renders fish completions with file and directory arguments', () => {

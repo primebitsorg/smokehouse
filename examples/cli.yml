@@ -19,6 +19,7 @@ tasks:
           all:
             - contains: 'Usage:'
             - contains: 'completion <bash|zsh|fish>'
+            - contains: 'smokehouse schema'
             - contains: '--config <path>'
             - contains: '--src <dir>'
             - contains: '--out <dir>'
@@ -84,6 +85,26 @@ tasks:
         expect:
           all:
             - contains: 'Unknown shell: powershell'
+            - contains: 'exit:1'
+
+  # JSON Schema for smoke.yml: emitted draft-07 document, validity and shape.
+  - name: schema
+    run:
+      - command: smokehouse schema
+        expect:
+          all:
+            - contains: '"$schema": "http://json-schema.org/draft-07/schema#"'
+            - contains: '"title": "smokehouse smoke.yml"'
+            - contains: '"tasks"'
+            - contains: '"additionalProperties": false'
+            - contains: '"podman"'
+      - command: 'smokehouse schema | node -e "JSON.parse(require(''fs'').readFileSync(0,''utf8'')); console.log(''schema-ok'')"'
+        expect:
+          contains: 'schema-ok'
+      - command: 'sh -c ''smokehouse schema extra 2>&1; echo exit:$?'''
+        expect:
+          all:
+            - contains: 'Unknown argument: extra'
             - contains: 'exit:1'
 
   # Runs the installed CLI against the nested fixture manifest (examples/cli),

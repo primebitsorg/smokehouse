@@ -66,11 +66,36 @@ export const CLI_OPTIONS: readonly CliOption[] = [
 	},
 ];
 
-export const COMPLETION_COMMAND = 'completion';
+export const COMPLETION_COMMAND = 'completion' as const;
+
+export const SCHEMA_COMMAND = 'schema' as const;
 
 export const COMPLETION_SHELLS = ['bash', 'zsh', 'fish'] as const;
 
 export type CompletionShell = (typeof COMPLETION_SHELLS)[number];
+
+export type CliCommandName =
+	| typeof COMPLETION_COMMAND
+	| typeof SCHEMA_COMMAND;
+
+export type CliCommandSpec = {
+	name: CliCommandName;
+	description: string;
+	/** Positional values this command accepts (e.g. shells for `completion`). */
+	values?: readonly string[];
+};
+
+export const CLI_COMMANDS: readonly CliCommandSpec[] = [
+	{
+		name: COMPLETION_COMMAND,
+		description: 'Print a shell completion script',
+		values: COMPLETION_SHELLS,
+	},
+	{
+		name: SCHEMA_COMMAND,
+		description: 'Print the JSON Schema for smoke.yml',
+	},
+];
 
 /** Long flag token of an option (e.g. `--config`). */
 export const optionFlag = (option: CliOption): string => `--${option.name}`;
@@ -101,12 +126,30 @@ const formatOptionLine = (option: CliOption): string => {
 	return `  ${pad(optionLabel(option), labelColumn)}${description}`;
 };
 
+const commandLabel = (command: CliCommandSpec): string =>
+	command.values === undefined
+		? command.name
+		: `${command.name} <${command.values.join('|')}>`;
+
+const renderCommandLines = (): string[] => {
+	const width =
+		Math.max(...CLI_COMMANDS.map((command) => commandLabel(command).length)) +
+		2;
+	return CLI_COMMANDS.map(
+		(command) =>
+			`  ${commandLabel(command).padEnd(width)}${command.description}`,
+	);
+};
+
 export const renderHelp = (): string =>
 	[
 		'smokehouse — clean-room smoke tests for npm packages',
 		'',
 		'Usage: smokehouse [options]',
-		`       smokehouse ${COMPLETION_COMMAND} <${COMPLETION_SHELLS.join('|')}>`,
+		...CLI_COMMANDS.map((command) => `       smokehouse ${commandLabel(command)}`),
+		'',
+		'Commands:',
+		...renderCommandLines(),
 		'',
 		'Options:',
 		...CLI_OPTIONS.map(formatOptionLine),

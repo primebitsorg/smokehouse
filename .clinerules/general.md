@@ -129,11 +129,12 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   the active group is terminated, remaining runs are skipped, the workspace is cleaned up and
   the CLI exits 130/143 (`compose.yml` sets `init: true`).
 - CLI: `--config`, `--src`, `--out`, `--runs`, `--keep`, `--task <name>`, `--no-cache`,
-  `--flush-cache`, `--help`, and `completion <bash|zsh|fish>` printing a shell completion
-  script; option spec, help text and completion scripts all render from `src/clioptions.ts`
-  (`src/completions.ts` renders the scripts); env
-  `SMOKE_SRC`, `SMOKE_OUT`, `SMOKE_RUNS`, `FNM_DIR`. Exit 0 only if every run passed; one failed
-  run never stops the remaining runs.
+  `--flush-cache`, `--help`, and commands `completion <bash|zsh|fish>` (shell completion
+  script) and `schema` (draft-07 JSON Schema for `smoke.yml` generated via `z.toJSONSchema`);
+  option spec, command list, help text and completion scripts all render from
+  `src/clioptions.ts` (`src/completions.ts` renders the scripts, `src/schema.ts` the schema);
+  env `SMOKE_SRC`, `SMOKE_OUT`, `SMOKE_RUNS`, `FNM_DIR`. Exit 0 only if every run passed; one
+  failed run never stops the remaining runs.
 
 ## Architecture / testability
 
@@ -159,8 +160,9 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   `fs.ts` (fs adapter + `copyDir`), `workspace.ts` (example copy, stub materialization/pin
   injection per manager, install/script/command helpers, failure log, artifact collection,
   cleanup), `log.ts`, `runner.ts` (matrix + backend scheduling + summary), `clioptions.ts` (CLI
-  option spec + help render), `completions.ts` (bash/zsh/fish script renderers), `cli.ts` (args
-  + completion dispatch + real wiring). `tasks.ts`, `browser.ts`, `http.ts` are removed.
+  option/command spec + help render), `completions.ts` (bash/zsh/fish script renderers),
+  `schema.ts` (`configSchema` → JSON Schema), `cli.ts` (args + command dispatch + real wiring).
+  `tasks.ts`, `browser.ts`, `http.ts` are removed.
 - Unit tests live beside sources as `src/*.test.ts` (vitest; shared fakes in
   `src/__tests__/fakes.ts`). Rules:
   - **Never touch the real filesystem** in unit tests — use `memfs` via `createMemfsFs`;

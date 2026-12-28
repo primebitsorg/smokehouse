@@ -42,6 +42,8 @@ export type MatrixSpec = {
 	values: string[];
 };
 
+type MatrixScalar = string | number | boolean;
+
 export type ContainerRuntime = 'podman' | 'docker' | 'auto';
 export type ContainerNetwork = 'pasta' | 'bridge' | 'none';
 
@@ -202,16 +204,16 @@ const relativePathSchema = z
 				.split('/')
 				.every((segment) => segment.length > 0 && segment !== '..'),
 		{ message: 'must be a relative path without ".." segments' },
-	);
-const artifactPathSchema = relativePathSchema.refine(
-	(value) => value !== '.',
-	{ message: 'must not be "."' },
-);
+	)
+	.describe('Relative path without ".." segments');
+const artifactPathSchema = relativePathSchema
+	.refine((value) => value !== '.', { message: 'must not be "."' })
+	.describe('Relative path to collect as an artifact');
 const scriptStepSchema = z.union([
-	z.string().min(1),
+	z.string().min(1).describe('Script name passed to npm run'),
 	z.strictObject({
-		script: z.string().min(1),
-		expect: z.unknown().optional(),
+		script: z.string().min(1).describe('Script name passed to npm run'),
+		expect: z.unknown().optional().describe('Output assertion evaluated after this step'),
 	}),
 ]);
 const scriptStepListSchema = z.union([
@@ -219,10 +221,10 @@ const scriptStepListSchema = z.union([
 	z.array(scriptStepSchema).min(1),
 ]);
 const commandStepSchema = z.union([
-	z.string().min(1),
+	z.string().min(1).describe('Command line run with bash -c'),
 	z.strictObject({
-		command: z.string().min(1),
-		expect: z.unknown().optional(),
+		command: z.string().min(1).describe('Command line run with bash -c'),
+		expect: z.unknown().optional().describe('Output assertion evaluated after this step'),
 	}),
 ]);
 const commandStepListSchema = z.union([
@@ -233,8 +235,13 @@ const commandStepListSchema = z.union([
 const packageSchema = z.union([
 	relativePathSchema,
 	z.strictObject({
-		file: relativePathSchema,
-		install: z.enum(['local', 'global']).optional(),
+		file: relativePathSchema.describe('Stub tarball path, relative to --src'),
+		install: z
+			.enum(['local', 'global'])
+			.optional()
+			.describe(
+				'"local" (default) installs the tarball into the run manifest; "global" installs it into the per-run prefix',
+			),
 	}),
 ]);
 
@@ -261,12 +268,31 @@ const packageManagerVersionSchema = z
 		},
 	);
 const packageManagerObjectSchema = z.strictObject({
-	name: packageManagerNameSchema,
-	version: packageManagerVersionSchema.optional(),
-	label: packageManagerLabelSchema.optional(),
-	args: z.array(z.string().min(1)).optional(),
-	ignoreScripts: z.boolean().optional(),
-	onIncompatible: z.enum(['skip', 'error']).optional(),
+	name: packageManagerNameSchema.describe(
+		'Package manager: npm, pnpm or Yarn 4',
+	),
+	version: packageManagerVersionSchema
+		.optional()
+		.describe(
+			'"latest" (default), a version, partial version or semver range; not allowed for npm',
+		),
+	label: packageManagerLabelSchema
+		.optional()
+		.describe('Label used in run names; defaults to the manager name'),
+	args: z
+		.array(z.string().min(1))
+		.optional()
+		.describe('Extra arguments passed to the install command'),
+	ignoreScripts: z
+		.boolean()
+		.optional()
+		.describe('Install without running lifecycle scripts'),
+	onIncompatible: z
+		.enum(['skip', 'error'])
+		.optional()
+		.describe(
+			'Action when the manager does not support the run Node.js version',
+		),
 });
 const packageManagerSchema = z.union([
 	packageManagerNameSchema,
@@ -289,7 +315,8 @@ const peerRangeSchema = z
 	.min(1)
 	.refine((value) => semver.validRange(value) !== null, {
 		message: 'must be a semver range (e.g. ^18, >=18 <20, 18.3.1)',
-	});
+	})
+	.describe('Semver range (e.g. ^18, >=18 <20, 18.3.1)');
 const peersSchema = z.record(
 	peerPackageNameSchema,
 	z.union([peerRangeSchema, z.array(peerRangeSchema).min(1)]),
@@ -300,9 +327,11 @@ const matrixNameSchema = z
 	.regex(/^[A-Za-z_][A-Za-z0-9_]*$/, {
 		message: 'must be a matrix identifier ([A-Za-z_][A-Za-z0-9_]*)',
 	});
-const matrixScalarSchema = z
-	.union([z.string().trim().min(1), z.number(), z.boolean()])
-	.transform((value) => String(value));
+const matrixScalarSchema = z.union([
+	z.string().trim().min(1),
+	z.number(),
+	z.boolean(),
+]);
 const matrixSchema = z.record(
 	matrixNameSchema,
 	z.union([matrixScalarSchema, z.array(matrixScalarSchema).min(1)]),
@@ -326,34 +355,51 @@ const containerPathSchema = z
 			message:
 				'must be an absolute container path without "." or ".." segments',
 		},
-	);
+	)
+	.describe('Absolute container path');
 const containerImageSchema = z
 	.string()
 	.trim()
 	.min(1)
 	.regex(/^\S+$/, { message: 'must not contain whitespace' });
 const containerEnvironmentSchema = z.union([
-	z.strictObject({ image: containerImageSchema }),
 	z.strictObject({
-		containerfile: relativePathSchema,
-		context: relativePathSchema,
-		buildArgs: z.record(z.string().min(1), z.string()).optional(),
+		image: containerImageSchema.describe('Container image reference'),
+	}),
+	z.strictObject({
+		containerfile: relativePathSchema.describe(
+			'Containerfile path, relative to --src',
+		),
+		context: relativePathSchema.describe(
+			'Build context directory, relative to --src',
+		),
+		buildArgs: z
+			.record(z.string().min(1), z.string())
+			.optional()
+			.describe('Build-time arguments'),
 	}),
 ]);
 const containerLimitsSchema = z.strictObject({
-	memory: z.string().trim().min(1).optional(),
-	cpus: z.number().positive().optional(),
-	pids: z.number().int().positive().optional(),
+	memory: z
+		.string()
+		.trim()
+		.min(1)
+		.optional()
+		.describe('Memory limit passed to the runtime (e.g. 2g)'),
+	cpus: z.number().positive().optional().describe('CPU limit'),
+	pids: z.number().int().positive().optional().describe('Process limit'),
 });
 const containerCachePathsSchema = z.strictObject({
-	fnm: containerPathSchema.optional(),
-	pm: containerPathSchema.optional(),
-	npm: containerPathSchema.optional(),
-	xdg: containerPathSchema.optional(),
-	browsers: containerPathSchema.optional(),
+	fnm: containerPathSchema.optional().describe('Node runtime cache path'),
+	pm: containerPathSchema.optional().describe('Package manager cache path'),
+	npm: containerPathSchema.optional().describe('npm cache path'),
+	xdg: containerPathSchema.optional().describe('XDG cache path'),
+	browsers: containerPathSchema
+		.optional()
+		.describe('Playwright browsers cache path'),
 });
 const containerCacheSchema = z.union([
-	z.literal(false),
+	z.literal(false).describe('Disable container cache volumes'),
 	containerCachePathsSchema,
 ]);
 const volumeNameSchema = z
@@ -364,14 +410,14 @@ const volumeNameSchema = z
 	});
 const containerMountSchema = z.union([
 	z.strictObject({
-		volume: volumeNameSchema,
+		volume: volumeNameSchema.describe('Named volume'),
 		path: containerPathSchema,
-		readOnly: z.boolean().optional(),
+		readOnly: z.boolean().optional().describe('Mount read-only'),
 	}),
 	z.strictObject({
-		host: relativePathSchema,
+		host: relativePathSchema.describe('Host directory, relative to --src'),
 		path: containerPathSchema,
-		readOnly: z.boolean().optional(),
+		readOnly: z.boolean().optional().describe('Mount read-only'),
 	}),
 ]);
 const containerMountsSchema = z.array(containerMountSchema);
@@ -389,18 +435,36 @@ const backendConcurrencySchema = z.union([
 	z.literal('auto'),
 ]);
 const containerBackendFields = {
-	runtime: z.enum(['podman', 'docker', 'auto']).optional(),
-	concurrency: backendConcurrencySchema.optional(),
-	environment: containerEnvironmentSchema.optional(),
-	network: z.enum(['pasta', 'bridge', 'none']).optional(),
-	limits: containerLimitsSchema.optional(),
-	cache: containerCacheSchema.optional(),
-	mounts: containerMountsSchema.optional(),
+	runtime: z
+		.enum(['podman', 'docker', 'auto'])
+		.optional()
+		.describe('Runtime: podman (default), docker or auto'),
+	concurrency: backendConcurrencySchema
+		.optional()
+		.describe('Parallel runs: a number >= 1 or "auto"; default 1'),
+	environment: containerEnvironmentSchema
+		.optional()
+		.describe('Container environment: image or Containerfile'),
+	network: z
+		.enum(['pasta', 'bridge', 'none'])
+		.optional()
+		.describe('Container network mode; omitted uses the runtime default'),
+	limits: containerLimitsSchema.optional().describe('Container resource limits'),
+	cache: containerCacheSchema
+		.optional()
+		.describe('Cache volumes: false disables them, or path overrides'),
+	mounts: containerMountsSchema
+		.optional()
+		.describe('Extra mounts into the run container'),
 };
 const backendDefinitionSchema = z.discriminatedUnion('type', [
 	z.strictObject({
 		type: z.literal('host'),
-		concurrency: z.number().int().optional(),
+		concurrency: z
+			.number()
+			.int()
+			.optional()
+			.describe('Host backend is serial-only; concurrency must be 1'),
 	}),
 	z.strictObject({
 		type: z.literal('container'),
@@ -409,43 +473,115 @@ const backendDefinitionSchema = z.discriminatedUnion('type', [
 ]);
 const backendOverrideSchema = z.strictObject(containerBackendFields);
 const backendPolicySchema = z.strictObject({
-	backend: backendNameSchema.optional(),
-	overrides: backendOverrideSchema.optional(),
+	backend: backendNameSchema.optional().describe('Default backend name'),
+	overrides: backendOverrideSchema
+		.optional()
+		.describe('Container backend overrides applied to the default backend'),
 });
 const backendsSchema = z.record(backendNameSchema, backendDefinitionSchema);
 
 const taskSchema = z
 	.strictObject({
-		name: z.string().min(1),
-		dir: relativePathSchema.optional(),
-		packages: z.array(packageSchema).optional(),
-		pm: packageManagerListSchema.optional(),
-		peers: peersSchema.optional(),
-		matrix: matrixSchema.optional(),
-		expect: z.unknown().optional(),
-		scripts: scriptStepListSchema.optional(),
-		run: commandStepListSchema.optional(),
-		artifacts: z.array(artifactPathSchema).optional(),
-		node: nodeListSchema.optional(),
-		timeoutMs: z.number().int().positive().optional(),
-		backend: backendNameSchema.optional(),
-		overrides: backendOverrideSchema.optional(),
+		name: z
+			.string()
+			.min(1)
+			.describe('Unique task name used in labels and run directories'),
+		dir: relativePathSchema
+			.optional()
+			.describe(
+				'Example project directory relative to --src, copied into each run workspace',
+			),
+		packages: z
+			.array(packageSchema)
+			.optional()
+			.describe('Per-task stub tarball overrides by package name'),
+		pm: packageManagerListSchema
+			.optional()
+			.describe('Package manager targets for this task; replaces the global list'),
+		peers: peersSchema
+			.optional()
+			.describe('Peer dependency matrix for this task; replaces the global map'),
+		matrix: matrixSchema
+			.optional()
+			.describe('Custom matrix dimensions for this task; replaces the global map'),
+		expect: z
+			.unknown()
+			.optional()
+			.describe('Task-level output assertion evaluated after all steps'),
+		scripts: scriptStepListSchema
+			.optional()
+			.describe('npm run <script> steps (string or { script, expect? })'),
+		run: commandStepListSchema
+			.optional()
+			.describe('Shell steps run with bash -c (string or { command, expect? })'),
+		artifacts: z
+			.array(artifactPathSchema)
+			.optional()
+			.describe('Paths relative to the run workspace copied to /out/<run>/'),
+		node: nodeListSchema
+			.optional()
+			.describe('Node.js versions for this task; replaces the global list'),
+		timeoutMs: z
+			.number()
+			.int()
+			.positive()
+			.optional()
+			.describe(
+				'Per-command timeout in milliseconds; replaces the global value',
+			),
+		backend: backendNameSchema
+			.optional()
+			.describe('Backend name declared in backends:'),
+		overrides: backendOverrideSchema
+			.optional()
+			.describe(
+				'Partial container backend config overriding the selected backend',
+			),
 	})
 	.refine((task) => task.scripts !== undefined || task.run !== undefined, {
 		message: 'a task must define at least one of "scripts" or "run"',
-	});
+	})
+	.describe(
+		'A task: example project, stubs, steps and assertions; must define scripts or run',
+	);
 
-const configSchema = z.strictObject({
-	node: nodeListSchema.optional(),
-	timeoutMs: z.number().int().positive().optional(),
-	packages: z.array(packageSchema).optional(),
-	pm: packageManagerListSchema.optional(),
-	peers: peersSchema.optional(),
-	matrix: matrixSchema.optional(),
-	backends: backendsSchema.optional(),
-	policy: backendPolicySchema.optional(),
-	tasks: z.array(taskSchema).min(1),
-});
+export const configSchema = z
+	.strictObject({
+		node: nodeListSchema
+			.optional()
+			.describe(
+				'Node.js versions to run every task on: version (22, 22.12.3), "lts" (all active LTS lines) or "latest"; default ["22"]',
+			),
+		timeoutMs: z
+			.number()
+			.int()
+			.positive()
+			.optional()
+			.describe('Per-command timeout in milliseconds; default 120000'),
+		packages: z
+			.array(packageSchema)
+			.optional()
+			.describe('Stub tarballs installed into every run'),
+		pm: packageManagerListSchema
+			.optional()
+			.describe('Package manager targets (npm, pnpm, Yarn 4); default [npm]'),
+		peers: peersSchema
+			.optional()
+			.describe('Peer dependency matrix: package name mapped to semver ranges'),
+		matrix: matrixSchema
+			.optional()
+			.describe(
+				'Custom matrix dimensions: name mapped to a scalar or list of values',
+			),
+		backends: backendsSchema
+			.optional()
+			.describe('Named execution backends (host or container)'),
+		policy: backendPolicySchema
+			.optional()
+			.describe('Default backend selection and container overrides'),
+		tasks: z.array(taskSchema).min(1).describe('Tasks to run; at least one'),
+	})
+	.describe('smokehouse manifest (smoke.yml)');
 
 type NodeValue = string | number;
 
@@ -772,10 +908,12 @@ const normalizePeers = (
 	}));
 
 const normalizeMatrix = (
-	entries: Record<string, string | string[]>,
+	entries: Record<string, MatrixScalar | MatrixScalar[]>,
 ): MatrixSpec[] =>
 	Object.entries(entries).map(([name, value]) => {
-		const values = Array.isArray(value) ? value : [value];
+		const values = (Array.isArray(value) ? value : [value]).map((entry) =>
+			String(entry),
+		);
 		const seen = new Set<string>();
 		for (const entry of values) {
 			if (seen.has(entry)) {

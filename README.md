@@ -243,6 +243,35 @@ The scripts complete the CLI flags, the path values of `--config`, `--src`, `--o
 `--runs`, and the `completion` command with its shell names. They are static: task names from
 `smoke.yml` are not completed.
 
+## Editor schema (autocomplete)
+
+`smokehouse schema` prints a JSON Schema (draft-07) for `smoke.yml`, generated from the same
+schema `smokehouse` validates the manifest with:
+
+```sh
+smokehouse schema > smokehouse.schema.json
+```
+
+Point your editor's YAML language server at it — e.g. in VS Code (`yaml.schemas`):
+
+```json
+{
+  "yaml.schemas": {
+    "./smokehouse.schema.json": "smoke.yml"
+  }
+}
+```
+
+or add the directive at the top of the manifest:
+
+```yaml
+# yaml-language-server: $schema=./smokehouse.schema.json
+```
+
+The JSON Schema covers structure, enums, required fields and simple formats. Semantic rules
+(semver ranges, `${{ … }}` templates, unique task names, backend policy, "a task needs
+`scripts` or `run`") remain runtime checks — `smokehouse` stays the authority.
+
 ## `smoke.yml`
 
 ```yaml

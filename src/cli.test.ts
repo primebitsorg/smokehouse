@@ -4,6 +4,7 @@ import { parseCliArgs } from './cli.js';
 import {
 	CLI_OPTIONS,
 	COMPLETION_COMMAND,
+	SCHEMA_COMMAND,
 	optionFlag,
 	optionShortFlag,
 } from './clioptions.js';
@@ -88,6 +89,23 @@ describe('parseCliArgs', () => {
 		expect(() =>
 			parseCliArgs([COMPLETION_COMMAND, 'bash', 'extra'], {}),
 		).toThrowError('Unknown argument: extra');
+	});
+
+	it('parses the schema command', () => {
+		expect(parseCliArgs([SCHEMA_COMMAND], {})).toMatchObject({
+			command: 'schema',
+			completionShell: null,
+		});
+		expect(parseCliArgs([SCHEMA_COMMAND, '--help'], {})).toMatchObject({
+			command: 'schema',
+			help: true,
+		});
+	});
+
+	it('rejects extra arguments after the schema command', () => {
+		expect(() =>
+			parseCliArgs([SCHEMA_COMMAND, 'schema.json'], {}),
+		).toThrowError('Unknown argument: schema.json');
 	});
 
 	it('rejects unknown positionals and flags', () => {

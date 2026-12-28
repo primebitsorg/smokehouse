@@ -4,7 +4,13 @@ import { availableParallelism } from 'node:os';
 import path from 'node:path';
 
 import { createBackendFactory } from './backendfactory.js';
-import { COMPLETION_COMMAND, renderHelp } from './clioptions.js';
+import type { CliCommandName } from './clioptions.js';
+import {
+	CLI_COMMANDS,
+	COMPLETION_COMMAND,
+	SCHEMA_COMMAND,
+	renderHelp,
+} from './clioptions.js';
 import { SpawnCommandRunner } from './command.js';
 import { renderCompletion } from './completions.js';
 import { loadConfig } from './config.js';
@@ -22,9 +28,10 @@ import {
 import { HttpPeerVersionIndex } from './peers.js';
 import { FnmNodeVersionManager } from './nodevm.js';
 import { formatSummary, runSmoke } from './runner.js';
+import { renderConfigSchema } from './schema.js';
 
 export type CliOptions = {
-	command: 'run' | 'completion';
+	command: 'run' | CliCommandName;
 	completionShell: string | null;
 	configPath: string;
 	srcDir: string;
@@ -96,15 +103,22 @@ export function parseCliArgs(
 		}
 	}
 	if (positionals.length > 0) {
-		const [command, shell, ...rest] = positionals;
-		if (command !== COMPLETION_COMMAND) {
-			throw new Error(`Unknown argument: ${command}`);
+		const [commandName, commandArg, ...rest] = positionals;
+		const command = CLI_COMMANDS.find(
+			(candidate) => candidate.name === commandName,
+		);
+		if (command === undefined) {
+			throw new Error(`Unknown argument: ${String(commandName)}`);
 		}
 		if (rest.length > 0) {
-			throw new Error(`Unknown argument: ${rest[0]}`);
+			throw new Error(`Unknown argument: ${String(rest[0])}`);
 		}
-		options.command = 'completion';
-		options.completionShell = shell ?? null;
+		if (commandArg !== undefined && command.values === undefined) {
+			throw new Error(`Unknown argument: ${commandArg}`);
+		}
+		options.command = command.name;
+		options.completionShell =
+			command.name === COMPLETION_COMMAND ? (commandArg ?? null) : null;
 	}
 	return options;
 }
@@ -120,6 +134,10 @@ export async function main(
 	}
 	if (options.command === 'completion') {
 		console.log(renderCompletion(options.completionShell));
+		return 0;
+	}
+	if (options.command === SCHEMA_COMMAND) {
+		console.log(renderConfigSchema());
 		return 0;
 	}
 

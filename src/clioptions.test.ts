@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+	CLI_COMMANDS,
 	CLI_OPTIONS,
 	COMPLETION_SHELLS,
 	optionFlag,
@@ -36,6 +37,18 @@ describe('CLI_OPTIONS', () => {
 });
 
 describe('renderHelp', () => {
+	it('documents every CLI command', () => {
+		const help = renderHelp();
+		expect(help).toContain('Commands:');
+		for (const command of CLI_COMMANDS) {
+			expect(help).toContain(`smokehouse ${command.name}`);
+			expect(help).toContain(command.description);
+		}
+		expect(help).toContain(
+			`smokehouse completion <${COMPLETION_SHELLS.join('|')}>`,
+		);
+	});
+
 	it('documents the completion command and every option', () => {
 		const help = renderHelp();
 		expect(help).toContain('Usage: smokehouse [options]');
