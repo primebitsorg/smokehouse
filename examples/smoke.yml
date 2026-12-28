@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../smokehouse.schema.json
 # smokehouse demo manifest — every task runs a standalone example project from
 # examples/smoke/ with the task's stub packages replacing their dependencies.
 #

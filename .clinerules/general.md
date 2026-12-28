@@ -135,6 +135,10 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
   `src/clioptions.ts` (`src/completions.ts` renders the scripts, `src/schema.ts` the schema);
   env `SMOKE_SRC`, `SMOKE_OUT`, `SMOKE_RUNS`, `FNM_DIR`. Exit 0 only if every run passed; one
   failed run never stops the remaining runs.
+- Manifest JSON Schema: `smokehouse.schema.json` at the repo root for the `main` raw URL, shipped
+  in npm `files`, versioned by the package version, no `$id` (version identity is the URL it is
+  served from); `prepack` reruns `npm run schema` on every pack/publish so the tarball always
+  ships a freshly generated schema — no drift check.
 
 ## Architecture / testability
 

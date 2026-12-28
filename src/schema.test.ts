@@ -22,6 +22,8 @@ describe('renderConfigSchema', () => {
 		expect(document.description).toBe('smokehouse manifest (smoke.yml)');
 		expect(document.type).toBe('object');
 		expect(document.additionalProperties).toBe(false);
+		// URL-agnostic artifact: version identity comes from where the file is served.
+		expect(document).not.toHaveProperty('$id');
 	});
 
 	it('is deterministic and inlines every definition', () => {

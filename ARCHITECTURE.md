@@ -507,6 +507,14 @@ Exit code: `0` if every run passed, `1` otherwise (config/usage errors currently
 a distinct `2` is planned, see #24). Logging: per-run prefixed lines plus `PASS`/`FAIL` lines and
 a summary (`N passed, M failed (of T)`).
 
+The manifest JSON Schema is generated from the validator's Zod schema and versioned by the
+package version: `prepack` runs `npm run schema` (`smokehouse schema > smokehouse.schema.json`)
+on every pack and publish, so the npm tarball (`files`) always ships a schema matching the CLI it
+ships with; the committed copy at the repo root serves the `main` raw URL. The schema carries no
+`$id` — it is self-contained, so its version identity is the URL it is served from (npm CDN with
+`@version`, `v<version>` GitHub tag, `main` raw for this repo's examples, or the installed
+package path). There is no drift check: the published artifact is always generated fresh.
+
 ## Module map
 
 | Module         | Responsibility                                                                                                               |
