@@ -129,7 +129,10 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   concurrency 1 (or `auto` = `availableParallelism`), environment default
   `DEFAULT_CONTAINER_IMAGE` (`ghcr.io/primebitsorg/smokehouse-worker:latest`, in
   `src/config.ts`), cache enabled with default container paths (`cache: false`,
-  `--no-cache`, `--flush-cache`), mounts [].
+  `--no-cache`, `--flush-cache`), mounts []. `network: none` isolates task containers while
+  the cache provisioning container keeps the runtime default network (`pasta`/`bridge`);
+  with `cache: false` provisioning happens in the task container, so `network: none` needs an
+  image that already provides the requested toolchain.
 - Container backend execution is exec-driven (no CLI/agent mounted): host stages
   `<runDir>/container/{work,stubs}` and copies that directory to `/tmp/smokehouse` in one
   `cp` before start (Podman cannot create a missing nested destination parent); commands

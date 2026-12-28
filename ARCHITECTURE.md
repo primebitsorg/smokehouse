@@ -292,7 +292,10 @@ executes each run through a `RunnerBackend` selected per task:
     into the host transcript and evaluate `expect` on the host, write the failure log on the
     host, copy declared artifacts out of the container (missing skipped, copy errors warn),
     and always remove the container (`stop --time 5` → `kill` → `rm -f`). `network: none` /
-    `cache: false` follow the config.
+    `cache: false` follow the config for task containers; the cache provisioning container
+    keeps the runtime default network (`pasta`/`bridge`) so it can install Node.js and package
+    managers. With `cache: false` provisioning happens inside the task container, so a
+    `network: none` task needs an image that already provides the requested toolchain.
   - Mounts: only the per-run host dirs at `/tmp/smokehouse/out`, `/tmp/smokehouse/global` and
     `/tmp/smokehouse/home`, named cache volumes at their configured container paths, and
     user `mounts` (named volume or `--src`-relative host bind, optional `readOnly`). No

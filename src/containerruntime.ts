@@ -346,9 +346,12 @@ export class CliContainerRuntime implements ContainerRuntime {
 
 	private async inspectImage(
 		ref: string,
-		options: ContainerOperationOptions,
+		options: Pick<ContainerOperationOptions, 'timeoutMs' | 'signal'>,
 	): Promise<ImageInfo> {
-		const result = await this.cli(['image', 'inspect', ref], options);
+		const result = await this.cli(['image', 'inspect', ref], {
+			timeoutMs: options.timeoutMs,
+			signal: options.signal,
+		});
 		this.requireOk(result, `Image inspect ${ref}`);
 		return parseImageInspect(result.stdout, ref);
 	}

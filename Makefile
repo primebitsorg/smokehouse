@@ -103,7 +103,7 @@ e2e-container-config: deps
 	mkdir -p out/nested
 	chmod 0777 out/nested
 	if [ -z "$(SKIP_IMAGE_BUILD)" ]; then docker compose build worker nested; fi
-	docker save localhost/smokehouse-worker:local | docker compose run --rm -T --entrypoint podman nested load
+	docker save localhost/smokehouse-worker:local | docker compose run --rm -T --entrypoint sh nested -c 'podman load >/dev/null'
 	docker compose run --rm -T nested --config /mnt/smokehouse/src/$(CONFIG)
 
 e2e-container-backend: deps
@@ -111,7 +111,7 @@ e2e-container-backend: deps
 	mkdir -p out/nested
 	chmod 0777 out/nested
 	if [ -z "$(SKIP_IMAGE_BUILD)" ]; then docker compose build worker nested; fi
-	docker save localhost/smokehouse-worker:local | docker compose run --rm -T --entrypoint podman nested load
+	docker save localhost/smokehouse-worker:local | docker compose run --rm -T --entrypoint sh nested -c 'podman load >/dev/null'
 	@set -e; for config in $(E2E_CONTAINER_CONFIGS); do \
 		echo "==> $$config"; \
 		docker compose run --rm -T nested --config /mnt/smokehouse/src/$${config#examples/}; \

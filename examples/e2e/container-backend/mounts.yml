@@ -1,0 +1,25 @@
+# Container backend read-only bind mount from the backend's `mounts`: the host
+# path is relative to --src and visible inside the task container.
+# Run alone with `make e2e-container-config CONFIG=e2e/container-backend/mounts.yml`.
+node: 22
+
+backends:
+  boxed:
+    type: container
+    runtime: podman
+    environment:
+      image: localhost/smokehouse-worker:local
+    mounts:
+      - host: e2e/container-backend/fixtures/mounts
+        path: /mnt/fixture
+        readOnly: true
+
+policy:
+  backend: boxed
+
+tasks:
+  - name: mount
+    run:
+      - command: cat /mnt/fixture/data.txt
+        expect:
+          contains: fixture-data-ok

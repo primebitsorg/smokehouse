@@ -409,6 +409,66 @@ describe('ContainerBackend — prepare', () => {
 		expect(harness.reaper.stopped).toBe(1);
 	});
 
+	it('keeps the runtime default network for the provisioning container when tasks use network: none', async () => {
+		const podman = createRuntimeFactory({ podman: { kind: 'podman' } });
+		const manifest = `backends:
+  boxed:
+    type: container
+    network: none
+tasks:
+  - name: app
+    backend: boxed
+    run: echo hi
+`;
+		const harness = createHarness(manifest, {}, podman.factory);
+		const request = createRequest(harness.task, harness.effective);
+
+		await harness.backend.prepare([request], { log: harness.log });
+		await harness.backend.execute(request, { log: harness.log });
+
+		const calls = podman.created.get('podman')?.calls;
+		expect(calls?.containers).toHaveLength(2);
+		expect(calls?.containers[0]).toMatchObject({ network: 'pasta' });
+		expect(calls?.containers[1]).toMatchObject({ network: 'none' });
+		await harness.backend.dispose();
+	});
+
+	it('uses the docker default bridge network for provisioning with network: none', async () => {
+		const docker = createRuntimeFactory({
+			podman: {
+				kind: 'podman',
+				probe: () => ({
+					usable: false,
+					rootless: false,
+					version: null,
+					reason: 'no podman',
+				}),
+			},
+			docker: { kind: 'docker' },
+		});
+		const manifest = `backends:
+  boxed:
+    type: container
+    runtime: docker
+    network: none
+tasks:
+  - name: app
+    backend: boxed
+    run: echo hi
+`;
+		const harness = createHarness(manifest, {}, docker.factory);
+		const request = createRequest(harness.task, harness.effective);
+
+		await harness.backend.prepare([request], { log: harness.log });
+		await harness.backend.execute(request, { log: harness.log });
+
+		const calls = docker.created.get('docker')?.calls;
+		expect(calls?.containers).toHaveLength(2);
+		expect(calls?.containers[0]).toMatchObject({ network: 'bridge' });
+		expect(calls?.containers[1]).toMatchObject({ network: 'none' });
+		await harness.backend.dispose();
+	});
+
 	it('uses an explicit docker runtime and reports unusable runtimes', async () => {
 		const dockerOnly = createRuntimeFactory({
 			podman: {

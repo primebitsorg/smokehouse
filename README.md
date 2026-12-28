@@ -395,7 +395,10 @@ caches in named runtime volumes at `/var/cache/smokehouse/{fnm,pm,npm,xdg,browse
 (disabled by `cache: false` / `--no-cache`, cleared by `--flush-cache`; locally built
 Containerfile environments keep the same cache volumes across runs). Container runs require
 a host or CI runner with rootless Podman (or an explicit `runtime: docker`), and examples
-that need repo files outside the task directory must add `mounts`.
+that need repo files outside the task directory must add `mounts`. `network: none` isolates
+task containers; the cache-enabled provisioning container still uses the runtime default
+network to install Node.js and package managers (with `cache: false` a `network: none` task
+needs the toolchain already present in its image).
 
 To run the container backend **inside** the smokehouse Docker container, use the `nested`
 compose service (`make e2e-container-backend`, manifests under
@@ -518,8 +521,9 @@ cached volume — so `playwright install` costs a download only once.
   (`cli.yml` — packed CLI installed as a global stub, completions, schema, init, flags,
   nested runs, failure transcript), `features/` (`lts.yml`, `pm-tools.yml`, `pm-scripts.yml`,
   `custom-matrix.yml`, `expect.yml`, `peers.yml`, `backends.yml`), and `container-backend/`
-  (`image.yml`, `containerfile.yml`, `matrix.yml` — express + React matrix over LTS × package
-  managers × peers in concurrent rootless Podman containers).
+  (`artifacts.yml`, `concurrency.yml`, `containerfile.yml`, `image.yml`, `matrix.yml`,
+  `mounts.yml`, `network-none.yml` — container features plus the express + React matrix over
+  LTS × package managers × peers in concurrent rootless Podman containers).
 
 Every example runs smokehouse inside Docker: host-backend manifests in the `smoke` compose
 service and container-backend manifests in `nested`; nothing from `examples/` is executed on
