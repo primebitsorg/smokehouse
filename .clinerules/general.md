@@ -48,13 +48,13 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   lifecycle (`deps`, `pack`, `build`, `ci-images`, save/load). Never mount the Docker socket
   into a smokehouse container. One feature per self-test manifest, grouped by meaning in
   `examples/e2e/<group>/` (`cli`, `features`, `container-backend`); no "everything" manifests.
-- **Container output cleanup**: containers write into host `out/` as root (`smoke`) or uid
-  2000 (`nested`), so the host user cannot `rm -rf` those files. Targets pre-create `out` as
-  the host user and clean container-written directories through the root helper container in
-  the Makefile (`make clean`, container targets); the helper fails hard if anything remains.
-  Never delete container-written directories with host `rm`. Shell orchestration lives in
-  `scripts/run-configs.sh` and `scripts/clean-container-dir.sh`; the Makefile stays a thin
-  target menu.
+- **Host-manageable output**: smokehouse normalizes everything it copies into `$SMOKE_OUT`
+  (artifacts and `smokehouse.log`): it chowns the run output tree to the `out` directory's
+  owner when privileged (containers running as root), otherwise it chmods the copied
+  directories 0777 (rootless `nested` uid 2000) so the host user can always `rm -rf out`.
+  Targets pre-create `out` as the host user and delete only fixed repo paths (`out`,
+  `out/nested`); never mount arbitrary host paths into root containers for cleanup. Shell
+  orchestration lives in `scripts/run-configs.sh`; the Makefile stays a thin target menu.
 
 ## Runner mechanics
 

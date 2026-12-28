@@ -2,7 +2,7 @@ import { promises as nodeFs } from 'node:fs';
 import path from 'node:path';
 
 export type DirEntry = { name: string; directory: boolean };
-export type FileStat = { directory: boolean };
+export type FileStat = { directory: boolean; uid: number; gid: number };
 export type MkdirOptions = { mode?: number };
 
 export type WorkspaceFs = {
@@ -15,6 +15,8 @@ export type WorkspaceFs = {
 	rmrf(target: string): Promise<void>;
 	exists(target: string): Promise<boolean>;
 	stat(target: string): Promise<FileStat | null>;
+	chmod(target: string, mode: number): Promise<void>;
+	chown(target: string, uid: number, gid: number): Promise<void>;
 	rename(from: string, to: string): Promise<void>;
 	createExclusive(file: string, data: string): Promise<boolean>;
 };
@@ -56,10 +58,20 @@ export function createNodeFs(): WorkspaceFs {
 		stat: async (target) => {
 			try {
 				const stats = await nodeFs.stat(target);
-				return { directory: stats.isDirectory() };
+				return {
+					directory: stats.isDirectory(),
+					uid: stats.uid,
+					gid: stats.gid,
+				};
 			} catch {
 				return null;
 			}
+		},
+		chmod: async (target, mode) => {
+			await nodeFs.chmod(target, mode);
+		},
+		chown: async (target, uid, gid) => {
+			await nodeFs.chown(target, uid, gid);
 		},
 		rename: async (from, to) => {
 			await nodeFs.rename(from, to);

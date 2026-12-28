@@ -605,7 +605,10 @@ keeps the browsers for examples).
   top-level keys and a backend switch resets inherited overrides.
 - Backend provenance is recorded for every executed run; default (implicit host) logs stay
   unchanged.
-- Artifacts are collected before cleanup and never affect the run result.
+- Artifacts are collected before cleanup and never affect the run result. Everything copied
+  into `$SMOKE_OUT` (artifacts and `smokehouse.log`) is normalized after copying: chowned to the
+  `out` directory's owner when smokehouse can (root containers), otherwise its directories are
+  made world-writable (rootless nested Podman, uid 2000) so the host user can always delete it.
 - Unknown manifest keys are rejected; a typo fails loudly instead of producing a false green.
 
 ## Testing

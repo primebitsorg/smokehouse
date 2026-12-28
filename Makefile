@@ -10,7 +10,7 @@ PRETTIER_VERSION := 3.10.3
 # Every example runs smokehouse inside Docker: host-backend manifests in the
 # `smoke` compose service, container-backend manifests in `nested` (rootless
 # Podman inside the CLI container). Container lifecycle and config loops live
-# in scripts/run-configs.sh and scripts/clean-container-dir.sh.
+# in scripts/run-configs.sh.
 
 deps:
 	@set -euo pipefail; mkdir -p $(ARTIFACTS_DIR); \
@@ -75,5 +75,4 @@ e2e-container-backend: deps
 	@test -n "$$(find out/nested -name out.txt -print -quit)"
 
 clean:
-	bash scripts/clean-container-dir.sh out
 	rm -rf $(ARTIFACTS_DIR) dist node_modules out

@@ -75,10 +75,22 @@ type MemfsPromises = {
 	rename(from: string, to: string): Promise<void>;
 };
 
-export function createMemfsFs(files: Record<string, string>): {
+export type MemfsFsOptions = {
+	processUid?: number;
+	processGid?: number;
+	ownership?: Record<string, { uid: number; gid: number }>;
+	chownError?: (target: string) => NodeJS.ErrnoException | null;
+};
+
+export function createMemfsFs(
+	files: Record<string, string>,
+	options: MemfsFsOptions = {},
+): {
 	fs: WorkspaceFs;
 	readText(path: string): string;
 	exists(path: string): boolean;
+	chmods: Array<{ target: string; mode: number }>;
+	chowns: Array<{ target: string; uid: number; gid: number }>;
 } {
 	const volume = Volume.fromJSON(files);
 	const nodeFs = createFsFromVolume(volume) as unknown as {
@@ -87,6 +99,16 @@ export function createMemfsFs(files: Record<string, string>): {
 		promises: MemfsPromises;
 	};
 	const promises = nodeFs.promises;
+	const processUid = options.processUid ?? 0;
+	const processGid = options.processGid ?? 0;
+	const ownership = new Map<string, { uid: number; gid: number }>();
+	for (const [target, owner] of Object.entries(options.ownership ?? {})) {
+		ownership.set(target, owner);
+	}
+	const chmods: Array<{ target: string; mode: number }> = [];
+	const chowns: Array<{ target: string; uid: number; gid: number }> = [];
+	const ownerOf = (target: string): { uid: number; gid: number } =>
+		ownership.get(target) ?? { uid: processUid, gid: processGid };
 
 	const fs: WorkspaceFs = {
 		readText: (file) => promises.readFile(file, 'utf8') as Promise<string>,
@@ -129,10 +151,26 @@ export function createMemfsFs(files: Record<string, string>): {
 		stat: async (target) => {
 			try {
 				const stats = await promises.stat(target);
-				return { directory: stats.isDirectory() };
+				const owner = ownerOf(target);
+				return {
+					directory: stats.isDirectory(),
+					uid: owner.uid,
+					gid: owner.gid,
+				};
 			} catch {
 				return null;
 			}
+		},
+		chmod: async (target, mode) => {
+			chmods.push({ target, mode });
+		},
+		chown: async (target, uid, gid) => {
+			const error = options.chownError?.(target) ?? null;
+			if (error !== null) {
+				throw error;
+			}
+			ownership.set(target, { uid, gid });
+			chowns.push({ target, uid, gid });
 		},
 		rename: async (from, to) => {
 			await promises.rename(from, to);
@@ -152,6 +190,8 @@ export function createMemfsFs(files: Record<string, string>): {
 		fs,
 		readText: (path) => nodeFs.readFileSync(path, 'utf8'),
 		exists: (path) => nodeFs.existsSync(path),
+		chmods,
+		chowns,
 	};
 }
 

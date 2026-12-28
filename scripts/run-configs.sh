@@ -40,7 +40,7 @@ if [ "$mode" = "nested" ]; then
 	if [ -z "${SKIP_IMAGE_BUILD:-}" ]; then
 		docker compose build worker nested
 	fi
-	bash "$script_dir/clean-container-dir.sh" out/nested
+	rm -rf out/nested
 	mkdir -p out/nested
 	chmod 0777 out/nested
 	docker save localhost/smokehouse-worker:local |

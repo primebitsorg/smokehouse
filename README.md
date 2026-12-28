@@ -398,7 +398,10 @@ a host or CI runner with rootless Podman (or an explicit `runtime: docker`), and
 that need repo files outside the task directory must add `mounts`. `network: none` isolates
 task containers; the cache-enabled provisioning container still uses the runtime default
 network to install Node.js and package managers (with `cache: false` a `network: none` task
-needs the toolchain already present in its image).
+needs the toolchain already present in its image). Copied artifacts and `smokehouse.log` are
+normalized so the host user can always read and delete the output: chowned to the `out`
+directory's owner when smokehouse runs with privileges, or with world-writable directories
+under rootless Podman.
 
 To run the container backend **inside** the smokehouse Docker container, use the `nested`
 compose service (`make e2e-container-backend`, manifests under
