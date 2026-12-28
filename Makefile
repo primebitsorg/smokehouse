@@ -20,6 +20,15 @@ E2E_CONTAINER_CONFIGS := $(sort $(wildcard examples/e2e/container-backend/*.yml)
 # them instead of rebuilding through compose.
 COMPOSE_BUILD := $(if $(SKIP_IMAGE_BUILD),,--build)
 
+# Containers write into host-mounted `out/` as root (smoke service) or uid 2000
+# (nested service), so the host user cannot delete those files. Clean such a
+# directory from a root helper container and verify it is empty; any failure
+# stops the target. Uses the locally built CLI image when present, otherwise
+# the small Debian base image.
+define clean_container_dir
+@if [ -d "$(1)" ] && [ -n "$$(ls -A "$(1)")" ]; then image=localhost/smokehouse-cli:local; docker image inspect "$$image" >/dev/null 2>&1 || image=debian:trixie-slim; echo "==> cleaning $(1)"; docker run --rm --entrypoint sh -v "$(CURDIR)/$(1):/clean" "$$image" -c 'set -eu; rm -rf -- /clean/* /clean/.[!.]* /clean/..?*; test -z "$$(ls -A /clean)"; chmod 0777 /clean' || { echo "error: failed to clean $(1) via container helper" >&2; exit 1; }; fi
+endef
+
 # Policy: every example runs smokehouse inside Docker. Host-backend manifests
 # run in the `smoke` compose service (the CLI container) and container-backend
 # manifests run in `nested` (the CLI container with rootless Podman inside).
@@ -69,21 +78,24 @@ pack: node_modules
 # Self-document the CLI: install the packed tarball as a stub package and run
 # the installed binary with expectations inside the smokehouse container.
 cli-test: pack
+	mkdir -p out
 	docker compose run --rm $(COMPOSE_BUILD) -T smoke --config /mnt/smokehouse/src/e2e/cli/cli.yml
 
 # User-facing showcase (examples/smokehouse.yml) in the CLI container.
 e2e: deps
+	mkdir -p out
 	docker compose run --rm $(COMPOSE_BUILD) -T smoke
 
 # Run a single host-backend manifest in the CLI container, e.g.
 # `make e2e-config CONFIG=e2e/features/expect.yml`.
 e2e-config: deps
 	@test -n "$(CONFIG)" || { echo "Usage: make e2e-config CONFIG=e2e/features/<name>.yml" >&2; exit 2; }
+	mkdir -p out
 	docker compose run --rm $(COMPOSE_BUILD) -T smoke --config /mnt/smokehouse/src/$(CONFIG)
 
 # Quick feature tests: one manifest per feature under examples/e2e/features/.
 e2e-features: deps
-	@set -e; for config in $(E2E_FEATURE_CONFIGS); do \
+	@set -euo pipefail; mkdir -p out; for config in $(E2E_FEATURE_CONFIGS); do \
 		echo "==> $$config"; \
 		docker compose run --rm $(COMPOSE_BUILD) -T smoke --config /mnt/smokehouse/src/$${config#examples/}; \
 	done
@@ -99,24 +111,27 @@ e2e-features: deps
 # `make e2e-container-config CONFIG=e2e/container-backend/image.yml`.
 e2e-container-config: deps
 	@test -n "$(CONFIG)" || { echo "Usage: make e2e-container-config CONFIG=e2e/container-backend/<name>.yml" >&2; exit 2; }
-	rm -rf out/nested
+	if [ -z "$(SKIP_IMAGE_BUILD)" ]; then docker compose build worker nested; fi
+	mkdir -p out
+	$(call clean_container_dir,out/nested)
 	mkdir -p out/nested
 	chmod 0777 out/nested
-	if [ -z "$(SKIP_IMAGE_BUILD)" ]; then docker compose build worker nested; fi
-	docker save localhost/smokehouse-worker:local | docker compose run --rm -T --entrypoint sh nested -c 'podman load >/dev/null'
+	set -o pipefail; docker save localhost/smokehouse-worker:local | docker compose run --rm -T --entrypoint sh nested -c 'podman load >/dev/null'
 	docker compose run --rm -T nested --config /mnt/smokehouse/src/$(CONFIG)
 
 e2e-container-backend: deps
-	rm -rf out/nested
+	if [ -z "$(SKIP_IMAGE_BUILD)" ]; then docker compose build worker nested; fi
+	mkdir -p out
+	$(call clean_container_dir,out/nested)
 	mkdir -p out/nested
 	chmod 0777 out/nested
-	if [ -z "$(SKIP_IMAGE_BUILD)" ]; then docker compose build worker nested; fi
-	docker save localhost/smokehouse-worker:local | docker compose run --rm -T --entrypoint sh nested -c 'podman load >/dev/null'
-	@set -e; for config in $(E2E_CONTAINER_CONFIGS); do \
+	set -o pipefail; docker save localhost/smokehouse-worker:local | docker compose run --rm -T --entrypoint sh nested -c 'podman load >/dev/null'
+	@set -euo pipefail; for config in $(E2E_CONTAINER_CONFIGS); do \
 		echo "==> $$config"; \
 		docker compose run --rm -T nested --config /mnt/smokehouse/src/$${config#examples/}; \
 	done
 	test -n "$$(find out/nested -name out.txt -print -quit)"
 
 clean:
-	rm -rf $(ARTIFACTS_DIR) out dist node_modules
+	$(call clean_container_dir,out)
+	rm -rf $(ARTIFACTS_DIR) dist node_modules out
