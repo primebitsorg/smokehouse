@@ -48,7 +48,7 @@ pack: node_modules
 # Self-document the CLI: install the packed tarball as a stub package and run
 # the installed binary with expectations inside the smokehouse container.
 cli-test: pack
-	docker compose run --rm --build -T smoke --config /src/cli.yml
+	docker compose run --rm --build -T smoke --config /mnt/smokehouse/src/cli.yml
 
 e2e: deps
 	docker compose run --rm --build -T smoke
@@ -57,7 +57,7 @@ e2e: deps
 # the isolation boundary; the container backend itself runs via the `nested`
 # service below).
 e2e-containers: deps
-	docker compose run --rm --build -T smoke --config /src/containers.yml
+	docker compose run --rm --build -T smoke --config /mnt/smokehouse/src/containers.yml
 
 # Container backend inside the smokehouse container: the `nested` compose
 # service runs rootless Podman as a non-root user with only seccomp/AppArmor
@@ -67,17 +67,17 @@ e2e-container-backend: deps
 	mkdir -p out/nested
 	chmod 0777 out/nested
 	docker compose build smoke
-	docker compose run --rm --build -T nested --config /src/nested.yml
+	docker compose run --rm --build -T nested --config /mnt/smokehouse/src/nested.yml
 	test -n "$$(find out/nested -name nested.txt -print -quit)"
 
 self-test:
-	docker compose run --rm --build -T smoke --config /src/self.yml
+	docker compose run --rm --build -T smoke --config /mnt/smokehouse/src/self.yml
 
 matrix:
-	docker compose run --rm --build -T smoke --config /src/matrix.yml
+	docker compose run --rm --build -T smoke --config /mnt/smokehouse/src/matrix.yml
 
 expect:
-	docker compose run --rm --build -T smoke --config /src/expect.yml
+	docker compose run --rm --build -T smoke --config /mnt/smokehouse/src/expect.yml
 
 clean:
 	rm -rf $(ARTIFACTS_DIR) out dist node_modules

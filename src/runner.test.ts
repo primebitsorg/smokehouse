@@ -207,7 +207,7 @@ const createHarness = (
 		backends: options.backends ?? createBackendFactory(),
 		availableParallelism: options.availableParallelism ?? (() => 8),
 		paths: { srcDir: '/src', outDir: '/out', runsDir: '/runs', pmDir: '/pm' },
-		baseEnv: { PATH: '/usr/bin' },
+		baseEnv: { PATH: '/usr/bin', HOME: '/home/test' },
 		log: createLogger((line) => {
 			lines.push(line);
 		}),
@@ -1111,7 +1111,7 @@ tasks:
 			'--legacy-peer-deps',
 		]);
 		expect(installs[0]?.options.env.XDG_DATA_HOME).toBe(
-			'/root/.cache/pnpm-data',
+			'/home/test/.cache/pnpm-data',
 		);
 	});
 

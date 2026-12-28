@@ -43,11 +43,14 @@ export function createRunEnv(
 			: [options.packageManager.binDir]),
 	];
 	const basePath = deps.baseEnv.PATH ?? '';
-	const home = deps.baseEnv.HOME ?? '/root';
+	const home = deps.baseEnv.HOME;
 	const cacheBase =
-		deps.baseEnv.XDG_CACHE_HOME ?? path.posix.join(home, '.cache');
+		deps.baseEnv.XDG_CACHE_HOME ??
+		(home !== undefined && home.length > 0
+			? path.posix.join(home, '.cache')
+			: null);
 	const managerEnv: Record<string, string> = {};
-	if (options.packageManager.name === 'yarn') {
+	if (cacheBase !== null && options.packageManager.name === 'yarn') {
 		managerEnv.YARN_NODE_LINKER = 'node-modules';
 		managerEnv.YARN_ENABLE_GLOBAL_CACHE = 'true';
 		managerEnv.YARN_GLOBAL_FOLDER = path.posix.join(cacheBase, 'yarn');
@@ -56,7 +59,7 @@ export function createRunEnv(
 			managerEnv.YARN_ENABLE_SCRIPTS = 'false';
 		}
 	}
-	if (options.packageManager.name === 'pnpm') {
+	if (cacheBase !== null && options.packageManager.name === 'pnpm') {
 		managerEnv.XDG_DATA_HOME = path.posix.join(cacheBase, 'pnpm-data');
 	}
 	return {

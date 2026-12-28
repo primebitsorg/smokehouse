@@ -117,7 +117,7 @@ tasks:
       buildArgs:
         BROWSER: chromium
     cache:
-      npm: /cache/npm
+      npm: /var/cache/npm
 tasks:
   - name: image
     backend: boxed
@@ -129,7 +129,7 @@ tasks:
     backend: boxed
     overrides:
       cache:
-        xdg: /cache/xdg
+        xdg: /var/cache/xdg
     run: echo hi
 `;
 		const image = resolveTask(files, 'image');
@@ -142,9 +142,9 @@ tasks:
 			cache: {
 				enabled: true,
 				paths: {
-					fnm: '/opt/fnm',
-					npm: '/root/.npm',
-					xdg: '/cache/xdg',
+					fnm: '/var/cache/smokehouse/fnm',
+					npm: '/var/cache/smokehouse/npm',
+					xdg: '/var/cache/xdg',
 				},
 			},
 		});
@@ -264,10 +264,10 @@ tasks:
     overrides:
       mounts:
         - volume: data
-          path: /root/.npm
+          path: /var/cache/smokehouse/npm
     run: echo hi
 `),
-		).toThrow('conflicts with');
+		).toThrow('overlaps with');
 	});
 
 	it('allows direct resolver use with explicit inputs', () => {

@@ -39,7 +39,7 @@ tasks:
     scripts: [test]
 
   # Artifact copy-out from the nested container: the file is created in the
-  # inner workspace and collected into /out/<run>/ by the container backend.
+  # inner workspace and collected into $SMOKE_OUT/<run>/ by the container backend.
   - name: artifacts
     run:
       - mkdir -p dist && printf 'nested-ok\n' > dist/nested.txt

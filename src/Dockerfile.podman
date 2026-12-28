@@ -23,9 +23,12 @@ RUN apt-get update \
 	&& chmod 0755 /usr/bin/newuidmap /usr/bin/newgidmap \
 	&& setcap cap_setuid=ep /usr/bin/newuidmap \
 	&& setcap cap_setgid=ep /usr/bin/newgidmap \
-	&& useradd --create-home --user-group smoke \
+	&& ! getent passwd 2000 >/dev/null \
+	&& ! getent group 2000 >/dev/null \
+	&& useradd --create-home --uid 2000 --user-group --shell /bin/bash smoke \
 	&& install -d /etc/containers/containers.conf.d \
-	&& printf '[containers]\ncgroups = "disabled"\n' > /etc/containers/containers.conf.d/10-nested.conf
+	&& printf '[containers]\ncgroups = "disabled"\n' > /etc/containers/containers.conf.d/10-nested.conf \
+	&& install -d -o smoke -g smoke /home/smoke/.local/share/containers
 
 ENV HOME=/home/smoke
 USER smoke

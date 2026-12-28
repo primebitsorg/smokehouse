@@ -33,16 +33,16 @@ Consequences of that thesis:
 | Term                 | Meaning                                                                                                                              |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | **Stub package**     | A tarball (unreleased version) that replaces a dependency of the example                                                             |
-| **Example**          | A standalone project directory under `/src` (`tasks[].dir`)                                                                          |
+| **Example**          | A standalone project directory under `$SMOKE_SRC` (`tasks[].dir`)                                                                    |
 | **Task**             | One entry of `tasks[]`: optional example + stubs + commands + artifacts                                                              |
 | **Run**              | One `(task, matrix combination, node version, pm target, peer combination)` execution                                                |
 | **Workspace**        | The throwaway directory a run executes in (`<runsDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]`) |
-| **Output artifacts** | Files the example writes (test results, reports, coverage), copied to `/out`                                                         |
+| **Output artifacts** | Files the example writes (test results, reports, coverage), copied to `$SMOKE_OUT`                                                   |
 | **Matrix**           | All runs expanded from tasks × matrix × Node versions × pm targets × peer combinations, in declaration order                         |
 
 ## Manifest (`smokehouse.yml`)
 
-Located at `$SMOKE_SRC/smokehouse.yml` (default `/src/smokehouse.yml`); overridden by `--config`.
+Located at `$SMOKE_SRC/smokehouse.yml` (default `/mnt/smokehouse/src/smokehouse.yml`); overridden by `--config`.
 
 ```yaml
 node: [lts, 22] # Node specs: numeric, 'lts' (all active LTS lines) or 'latest'; default ['22']
@@ -75,11 +75,11 @@ backends: # optional named execution backends; built-in default is host
     network: pasta # podman: pasta | none; docker: bridge | none
     limits: { memory: 4g, cpus: 2, pids: 512 }
     cache: # optional; default caches everything (container paths)
-      fnm: /opt/fnm
-      pm: /opt/smokehouse/pm
-      npm: /root/.npm
-      xdg: /root/.cache
-      browsers: /ms-playwright
+      fnm: /var/cache/smokehouse/fnm
+      pm: /var/cache/smokehouse/pm
+      npm: /var/cache/smokehouse/npm
+      xdg: /var/cache/smokehouse/xdg
+      browsers: /var/cache/smokehouse/browsers
     # cache: false
     mounts: [] # optional extra volume/host mounts
 
@@ -174,16 +174,17 @@ pm:
 - No compatible release: `onIncompatible: skip` records a `SKIP` outcome (reported in the
   summary, exit code unaffected); `error` (default) fails fast before installs.
 - Non-default pnpm/Yarn versions are provisioned once per invocation with
-  `npm install --prefix <pmDir>/<name>/<version> <pkg>@<version>` (cached volume
-  `smoke-pm:/opt/smokehouse/pm`). Manager binaries are invoked by absolute path; their bin
-  dir is on the per-run `PATH`.
+  `npm install --prefix <pmDir>/<name>/<version> <pkg>@<version>` (host default
+  `${XDG_CACHE_HOME:-$HOME/.cache}/smokehouse/pm`, compose volume
+  `smoke-pm:/var/cache/smokehouse/pm`). Manager binaries are invoked by absolute path; their
+  bin dir is on the per-run `PATH`.
 - `args` is appended to the selected manager's workspace install; `ignoreScripts` disables
   lifecycle scripts for the workspace install and for npm global stub installs.
 - `install: global` always uses npm (per-run `npm_config_prefix`).
 - Stub pinning per manager: npm `overrides`, pnpm `pnpm.overrides` (+ `overrides` in
   `pnpm-workspace.yaml`), Yarn `resolutions`; fixtures' `packageManager` field is stripped.
 - Run labels/paths include the target: `task @ node vX.Y.Z (Codename) · pnpm@12.31.0 [label]`,
-  workspace `<slug>@node<version>-<label>`, artifacts `/out/<slug>@node<version>-<label>/`.
+  workspace `<slug>@node<version>-<label>`, artifacts `$SMOKE_OUT/<slug>@node<version>-<label>/`.
 
 ### Peer dependency matrix (`peers`)
 
@@ -273,25 +274,35 @@ executes each run through a `RunnerBackend` selected per task:
     (podman) / `bridge` (docker).
   - Environment: `environment.image` (pulled via the runtime if missing) or
     `containerfile` + `context` + `buildArgs` (built once per effective config into a local
-    `smokehouse-env:<configKey>` tag); resolved image id/digest go into provenance.
-  - Per-run flow: stage `workdir/` + `stubs/` on the host (as for host runs, with `file:`
-    refs pointing at container paths), create a container (`sleep infinity`, read-write
-    ephemeral layer, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `shm-size 1g`,
-    limits, labels), copy staged files into `/workdir` and `/stubs` before start, start it,
-    run the lifecycle steps through `exec` (`fnm exec --using=<node> -- <cmd>`) with a
-    constructed container env allowlist (`PATH`, `HOME=/root`, `FNM_DIR`, `XDG_CACHE_HOME`,
+    `localhost/smokehouse-env:<configKey>` tag — fully qualified because Podman prefixes
+    unqualified local build tags with `localhost/`); resolved image id/digest go into
+    provenance.
+  - Per-run flow: stage `container/work` + `container/stubs` on the host (mirroring the
+    container workspace, with `file:` refs pointing at container paths), create a container
+    (`sleep infinity`, read-write ephemeral layer, `--cap-drop=ALL`,
+    `--security-opt=no-new-privileges`, `shm-size 1g`, limits, labels), copy
+    `<runDir>/container` to `/tmp/smokehouse` in one `cp` before start (Podman cannot create
+    a missing nested destination parent, `/tmp` always exists), start it, run the lifecycle
+    steps through `exec` (`fnm exec --using=<node>
+    -- <cmd>`) with a constructed container env allowlist (`PATH` = the image's `PATH` plus
+    workspace bins, `HOME=/tmp/smokehouse/home`, `FNM_DIR`, `XDG_CACHE_HOME`,
     `npm_config_cache`, `PLAYWRIGHT_BROWSERS_PATH`, manager vars, `SMOKE_*`; `SMOKE_WORK` =
-    `SMOKE_SRC` = `/workdir`, `SMOKE_OUT` = `/out`), stream output into the host transcript
-    and evaluate `expect` on the host, write the failure log on the host, copy declared
-    artifacts out of the container (missing skipped, copy errors warn), and always remove
-    the container (`stop --time 5` → `kill` → `rm -f`). `network: none` / `cache: false`
-    follow the config.
-  - Mounts: only the per-run host artifact dir at `/out`, named cache volumes at their
-    configured container paths, and user `mounts` (named volume or `--src`-relative host
-    bind, optional `readOnly`). No source/workspace/CLI/socket/host-home mounts.
+    `SMOKE_SRC` = `/tmp/smokehouse/work`, `SMOKE_OUT` = `/tmp/smokehouse/out`), stream output
+    into the host transcript and evaluate `expect` on the host, write the failure log on the
+    host, copy declared artifacts out of the container (missing skipped, copy errors warn),
+    and always remove the container (`stop --time 5` → `kill` → `rm -f`). `network: none` /
+    `cache: false` follow the config.
+  - Mounts: only the per-run host dirs at `/tmp/smokehouse/out`, `/tmp/smokehouse/global` and
+    `/tmp/smokehouse/home`, named cache volumes at their configured container paths, and
+    user `mounts` (named volume or `--src`-relative host bind, optional `readOnly`). No
+    source/workspace/CLI/socket/host-home mounts. User-supplied container paths must be
+    idiomatic (under `/tmp`, `/var`, `/home`, `/root`, `/srv`, `/mnt`, `/opt`, `/etc`, `/usr`
+    or `/run`) and must not overlap the workspace or each other.
   - Cache: named runtime volumes (not host dirs), labeled
-    `io.smokehouse.cache*`/`managed`, named from the effective config key + resolved image
-    key per cache kind (`fnm`, `pm`, `npm`, `xdg`, `browsers`). Default on; `cache: false`
+    `io.smokehouse.cache*`/`managed`, named from the effective config key + image key per
+    cache kind (`fnm`, `pm`, `npm`, `xdg`, `browsers`) — the image key is the image id/digest
+    for registry images and a hash of the Containerfile, build args and context for locally
+    built environments, so identical builds keep the same cache volumes. Default on; `cache: false`
     disables; `--no-cache` disables for an invocation; `--flush-cache` removes the
     environment's labeled cache volumes first. With cache enabled a short-lived
     provisioning container runs `fnm install <version>` per unique Node version and
@@ -397,7 +408,7 @@ that matches no release aborts the whole invocation with no runs started.
 - an unknown spec or unmatched version fails the whole invocation before any install;
 - runs, logs and artifacts use the resolved version and its codename
   (`==> app @ node v26.4.1 (Lithium)`, workspace `<slug>@node26.4.1`, artifacts
-  `/out/<slug>@node26.4.1/`).
+  `$SMOKE_OUT/<slug>@node26.4.1/`).
 
 ### Stub merging
 
@@ -497,8 +508,8 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | Flag / env                    | Default                     | Meaning                                               |
 | ----------------------------- | --------------------------- | ----------------------------------------------------- |
 | `--config <path>`             | `$SMOKE_SRC/smokehouse.yml` | Manifest path                                         |
-| `--src <dir>` / `SMOKE_SRC`   | `/src`                      | Read-only source mount                                |
-| `--out <dir>` / `SMOKE_OUT`   | `/out`                      | Writable output directory (artifacts)                 |
+| `--src <dir>` / `SMOKE_SRC`   | `/mnt/smokehouse/src`       | Read-only source mount                                |
+| `--out <dir>` / `SMOKE_OUT`   | `/mnt/smokehouse/out`       | Writable output directory (artifacts)                 |
 | `--runs <dir>` / `SMOKE_RUNS` | `/tmp/smokehouse`           | Workspace root                                        |
 | `--keep`                      | off                         | Keep workspaces after runs                            |
 | `--task <name>`               | all                         | Run only this task                                    |
@@ -508,7 +519,8 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `init`                        | —                           | Write a starter `smokehouse.yml` in cwd (`--config` selects the path, never overwrites) |
 | `schema`                      | —                           | Print a JSON Schema (draft-07) for `smokehouse.yml`   |
 | `-h`, `--help`                | —                           | Usage                                                 |
-| `FNM_DIR`                     | `/opt/fnm`                  | Node runtime cache                                    |
+| `FNM_DIR`                     | fnm's own default on a host; `/var/cache/smokehouse/fnm` in the image | Node runtime cache |
+| `SMOKE_PM_DIR`                | `${XDG_CACHE_HOME:-$HOME/.cache}/smokehouse/pm` on a host; `/var/cache/smokehouse/pm` in the image | pnpm/Yarn prefixes |
 
 Exit code: `0` if every run passed, `1` otherwise (config/usage errors currently also exit `1`;
 a distinct `2` is planned, see #24). Logging: per-run prefixed lines plus `PASS`/`FAIL` lines and

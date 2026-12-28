@@ -79,7 +79,7 @@ runner in a realistic setup.
 
 ## Features
 
-- **Tests the tarball, not your repo.** Everything is exercised from `/src/artifacts/*.tgz`
+- **Tests the tarball, not your repo.** Everything is exercised from `$SMOKE_SRC/artifacts/*.tgz`
   installed into a fresh `node_modules`, with `file:` dependencies and `overrides`, so the
   package always resolves to your archive.
 - **Clean room per run.** Every `(task × Node.js version)` pair gets its own empty workspace,
@@ -104,7 +104,7 @@ runner in a realistic setup.
   `contains`, `notContains`, `matches`, `notMatches` with regex flags) assert against captured
   stdout/stderr without shell `grep` plumbing. Matcher strings support
   `${{ env.SMOKE_NODE_VERSION }}`-style templates; failed runs preserve the complete normalized
-  output in `/out/<run>/smokehouse.log`.
+  output in `$SMOKE_OUT/<run>/smokehouse.log`.
 - **Execution backends.** The default `host` backend runs in the CLI environment; an optional
   `container` backend runs every task in its own ephemeral rootless Podman/Docker container
   (isolated network, filesystem and temp dir, so fixed ports never collide under
@@ -114,8 +114,9 @@ runner in a realistic setup.
   scripts that consume your package the way a user would.
 - **Browser-ready image.** The Docker image ships Chromium, Playwright and Vite system libraries;
   browser examples install the exact Playwright browser they need via their own `pretest` hook.
-- **Fast repeat runs.** Node.js versions and caches live in volumes (`/opt/fnm`, `/root/.npm`,
-  `/root/.cache`, `/ms-playwright`), so repeat runs do not re-download anything.
+- **Fast repeat runs.** Node.js versions and caches live in volumes
+  (`/var/cache/smokehouse/{fnm,npm,xdg,pm,browsers}`), so repeat runs do not re-download
+  anything.
 - **No registry publishing for your package.** It installs your local tarball — no credentials,
   no prerelease versions, no local registry daemon.
 
@@ -174,19 +175,20 @@ smokehouse --src "$PWD" --out ./out --runs /tmp/smokehouse
 ```
 
 The host backend needs Node.js 22+ and `fnm` on `PATH`; pass `--src`, `--out` and `--runs`
-explicitly outside the container (in the image they default to `/src`, `/out` and
-`/tmp/smokehouse`). The `container` backend additionally needs a host/CI-side rootless Podman
+explicitly outside the container (in the image `$SMOKE_SRC`, `$SMOKE_OUT` and `$SMOKE_RUNS`
+default to `/mnt/smokehouse/src`, `/mnt/smokehouse/out` and `/tmp/smokehouse`). The
+`container` backend additionally needs a host/CI-side rootless Podman
 (or explicit `runtime: docker`) — see [Container backend](#container-backend).
 
 Or run the prebuilt Docker image, which bundles Node.js, fnm and Chromium:
 
 ```sh
 docker run --rm \
-  -v "$PWD:/src:ro" \
-  -v "$PWD/out:/out" \
-  -v smokehouse-fnm:/opt/fnm \
-  -v smokehouse-npm:/root/.npm \
-  -v smokehouse-cache:/root/.cache \
+  -v "$PWD:/mnt/smokehouse/src:ro" \
+  -v "$PWD/out:/mnt/smokehouse/out" \
+  -v smokehouse-fnm:/var/cache/smokehouse/fnm \
+  -v smokehouse-npm:/var/cache/smokehouse/npm \
+  -v smokehouse-cache:/var/cache/smokehouse/xdg \
   ghcr.io/primebitsorg/smokehouse:0.1.0
 ```
 
@@ -201,11 +203,11 @@ services:
   smoke:
     image: ghcr.io/primebitsorg/smokehouse:0.1.0
     volumes:
-      - .:/src:ro
-      - ./out:/out
-      - smoke-fnm:/opt/fnm
-      - smoke-npm:/root/.npm
-      - smoke-cache:/root/.cache
+      - .:/mnt/smokehouse/src:ro
+      - ./out:/mnt/smokehouse/out
+      - smoke-fnm:/var/cache/smokehouse/fnm
+      - smoke-npm:/var/cache/smokehouse/npm
+      - smoke-cache:/var/cache/smokehouse/xdg
 
 volumes:
   smoke-fnm:
@@ -336,7 +338,7 @@ tasks:
       - command: my-cli --version
         expect:
           contains: "1.0.0"
-    artifacts: [test-results] # copied to /out/<run>/ on success and failure
+    artifacts: [test-results] # copied to $SMOKE_OUT/<run>/ on success and failure
     node: 24 # per-task Node override
     backend: containers # per-task backend selection
     timeoutMs: 60000
@@ -367,7 +369,7 @@ Field reference:
 | `tasks[].scripts[]`                        | task             | `[]`      | npm scripts (`npm run <name>`), strings or `{ script, expect? }` objects in order.                                                                                                                                                                               |
 | `tasks[].run[]`                            | task             | `[]`      | Shell lines (`bash -c`), strings or `{ command, expect? }` objects in order.                                                                                                                                                                                     |
 | `tasks[].expect`                           | task / step      | none      | Output assertion expression: one-key nodes `all`, `anyOf`, `not`, `contains`, `notContains`, `matches`/`notMatches` (string or `{ pattern, flags? }`, flags `i m s u v`); strings support `${{ env.NAME }}` templates (`$${{` escapes literal `${{`).            |
-| `tasks[].artifacts[]`                      | task             | `[]`      | Paths relative to the run workspace, copied to `/out/<run>/` on success and failure; failure transcript is also saved as `smokehouse.log`.                                                                                                                       |
+| `tasks[].artifacts[]`                      | task             | `[]`      | Paths relative to the run workspace, copied to `$SMOKE_OUT/<run>/` on success and failure; failure transcript is also saved as `smokehouse.log`.                                                                                                                  |
 | `tasks[].backend` / `tasks[].overrides`    | task             | inherited | Per-task backend selection / partial backend config (switching backend drops inherited overrides).                                                                                                                                                               |
 | `tasks[].node` / `pm` / `peers` / `matrix` | task             | inherited | Per-task overrides replacing the global list/map.                                                                                                                                                                                                                |
 | `timeoutMs`                                | top level / task | `120000`  | Per-command timeout cap.                                                                                                                                                                                                                                         |
@@ -378,11 +380,13 @@ Field reference:
 each run executes in its own ephemeral rootless container with an isolated network,
 filesystem and temp dir, so fixed ports never collide under `concurrency > 1`. The default
 environment image is `ghcr.io/primebitsorg/smokehouse:latest` (override with
-`environment.image` or build from `containerfile` + `context` + `buildArgs`). Caches are
-named runtime volumes (disabled by `cache: false` / `--no-cache`, cleared by
-`--flush-cache`). Container runs require a host or CI runner with rootless Podman (or an
-explicit `runtime: docker`), and examples that need repo files outside the task directory
-must add `mounts`.
+`environment.image` or build from `containerfile` + `context` + `buildArgs`). Per-run state
+lives under `/tmp/smokehouse/{work,stubs,global,out,home}` inside the task container and
+caches in named runtime volumes at `/var/cache/smokehouse/{fnm,pm,npm,xdg,browsers}`
+(disabled by `cache: false` / `--no-cache`, cleared by `--flush-cache`; locally built
+Containerfile environments keep the same cache volumes across runs). Container runs require
+a host or CI runner with rootless Podman (or an explicit `runtime: docker`), and examples
+that need repo files outside the task directory must add `mounts`.
 
 To run the container backend **inside** the smokehouse Docker container, use the `nested`
 compose service (`make e2e-container-backend`, `examples/nested.yml`):
@@ -415,15 +419,18 @@ Exit code is `1` when any run failed, `0` otherwise. A failed run never stops th
 
 Mount these Docker volumes to keep repeat runs fast:
 
-| Volume   | Container path         | Holds                                      |
-| -------- | ---------------------- | ------------------------------------------ |
-| any name | `/opt/fnm` (`FNM_DIR`) | Installed Node.js versions (`fnm install`) |
-| any name | `/root/.npm`           | npm download cache (`_cacache`)            |
-| any name | `/root/.cache`         | Misc XDG cache                             |
+| Volume   | Container path                 | Holds                                      |
+| -------- | ------------------------------ | ------------------------------------------ |
+| any name | `/var/cache/smokehouse/fnm`    | Installed Node.js versions (`FNM_DIR`)     |
+| any name | `/var/cache/smokehouse/npm`    | npm download cache (`npm_config_cache`)    |
+| any name | `/var/cache/smokehouse/xdg`    | Misc XDG cache (`XDG_CACHE_HOME`)          |
+| any name | `/var/cache/smokehouse/pm`     | pnpm/Yarn prefixes (`SMOKE_PM_DIR`)        |
+| any name | `/var/cache/smokehouse/browsers` | Playwright browsers (`PLAYWRIGHT_BROWSERS_PATH`) |
 
 Run temp directories (`/tmp/smokehouse/<run>` with `workdir/`, `stubs/`, `global/` and `logs/`)
 are **not** cached — they are created and deleted for every run on purpose. The source mount is
-read-only at `/src`; `/out` receives declared artifacts and failure logs.
+read-only at `/mnt/smokehouse/src`; `/mnt/smokehouse/out` receives declared artifacts and
+failure logs.
 
 ## Browser tests (Playwright)
 
@@ -456,30 +463,30 @@ install the browser it expects:
 
 ### Caching
 
-Mount these Docker volumes to keep repeat runs fast — the first three cache the toolchain, the
-last one caches the browsers:
+Mount these Docker volumes to keep repeat runs fast — the toolchain caches and the browsers:
 
-| Volume   | Container path                                | Holds                                                         |
-| -------- | --------------------------------------------- | ------------------------------------------------------------- |
-| any name | `/opt/fnm` (`FNM_DIR`)                        | Installed Node.js versions (`fnm install`)                    |
-| any name | `/root/.npm`                                  | npm download cache (`_cacache`)                               |
-| any name | `/root/.cache`                                | Misc XDG cache                                                |
-| any name | `/ms-playwright` (`PLAYWRIGHT_BROWSERS_PATH`) | Playwright browsers, including versions installed by examples |
+| Volume   | Container path                              | Holds                                                         |
+| -------- | ------------------------------------------- | ------------------------------------------------------------- |
+| any name | `/var/cache/smokehouse/fnm` (`FNM_DIR`)     | Installed Node.js versions (`fnm install`)                    |
+| any name | `/var/cache/smokehouse/npm`                 | npm download cache (`_cacache`)                               |
+| any name | `/var/cache/smokehouse/xdg`                 | Misc XDG cache                                                |
+| any name | `/var/cache/smokehouse/pm` (`SMOKE_PM_DIR`) | pnpm/Yarn prefixes                                            |
+| any name | `/var/cache/smokehouse/browsers` (`PLAYWRIGHT_BROWSERS_PATH`) | Playwright browsers, including versions installed by examples |
 
 ```sh
 docker run --rm \
-  -v "$PWD:/src:ro" \
-  -v "$PWD/out:/out" \
-  -v smokehouse-fnm:/opt/fnm \
-  -v smokehouse-npm:/root/.npm \
-  -v smokehouse-cache:/root/.cache \
-  -v smokehouse-browsers:/ms-playwright \
+  -v "$PWD:/mnt/smokehouse/src:ro" \
+  -v "$PWD/out:/mnt/smokehouse/out" \
+  -v smokehouse-fnm:/var/cache/smokehouse/fnm \
+  -v smokehouse-npm:/var/cache/smokehouse/npm \
+  -v smokehouse-cache:/var/cache/smokehouse/xdg \
+  -v smokehouse-browsers:/var/cache/smokehouse/browsers \
   ghcr.io/primebitsorg/smokehouse:0.1.0
 ```
 
-The image's own browser is copied into an empty `/ms-playwright` volume on first use, and any
-browser version installed by an example stays there for later runs — so `playwright install`
-costs a download only once.
+The image's own browser is copied into an empty `/var/cache/smokehouse/browsers` volume on
+first use, and any browser version installed by an example stays there for later runs — so
+`playwright install` costs a download only once.
 
 ## Examples
 

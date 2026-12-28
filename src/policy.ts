@@ -8,6 +8,7 @@ import type {
 	HostBackendConfig,
 } from './config.js';
 import { ConfigError } from './errors.js';
+import { containerPathsOverlap } from './containerpaths.js';
 
 export const DEFAULT_BACKEND_NAME = 'host';
 
@@ -55,26 +56,25 @@ export function validateBackendConfig(
 			`${scope}: network "pasta" requires runtime "podman" (docker supports "bridge" or "none")`,
 		);
 	}
-	const seenPaths = new Map<string, string>();
+	const seenPaths: Array<{ label: string; path: string }> = [];
+	const checkPath = (label: string, value: string): void => {
+		const existing = seenPaths.find((entry) =>
+			containerPathsOverlap(entry.path, value),
+		);
+		if (existing !== undefined) {
+			throw new ConfigError(
+				`${scope}: ${label} path "${value}" overlaps with "${existing.label}" path "${existing.path}"`,
+			);
+		}
+		seenPaths.push({ label, path: value });
+	};
 	if (cache.enabled) {
 		for (const [key, value] of Object.entries(cache.paths)) {
-			const existing = seenPaths.get(value);
-			if (existing !== undefined) {
-				throw new ConfigError(
-					`${scope}: cache path "${value}" is used by both "${existing}" and "cache.${key}"`,
-				);
-			}
-			seenPaths.set(value, `cache.${key}`);
+			checkPath(`cache.${key}`, value);
 		}
 	}
 	for (const [index, mount] of mounts.entries()) {
-		const existing = seenPaths.get(mount.path);
-		if (existing !== undefined) {
-			throw new ConfigError(
-				`${scope}: mounts[${index}].path "${mount.path}" conflicts with "${existing}"`,
-			);
-		}
-		seenPaths.set(mount.path, `mounts[${index}]`);
+		checkPath(`mounts[${index}]`, mount.path);
 	}
 }
 
