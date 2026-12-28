@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest';
+
+import { parseCliArgs } from './cli.js';
+import {
+	CLI_OPTIONS,
+	COMPLETION_COMMAND,
+	optionFlag,
+	optionShortFlag,
+} from './clioptions.js';
+
+describe('parseCliArgs', () => {
+	it('resolves defaults from env', () => {
+		expect(
+			parseCliArgs([], {
+				SMOKE_SRC: '/repo',
+				SMOKE_OUT: '/dist-out',
+				SMOKE_RUNS: '/tmp/runs',
+			}),
+		).toMatchObject({
+			command: 'run',
+			completionShell: null,
+			configPath: '/repo/smoke.yml',
+			srcDir: '/repo',
+			outDir: '/dist-out',
+			runsDir: '/tmp/runs',
+			keepRuns: false,
+			taskFilter: null,
+			noCache: false,
+			flushCache: false,
+			help: false,
+		});
+	});
+
+	it('parses flags and values', () => {
+		const options = parseCliArgs(
+			[
+				'--config',
+				'custom.yml',
+				'--src',
+				'/src',
+				'--out',
+				'/out',
+				'--runs',
+				'/runs',
+				'--task',
+				'demo',
+				'--keep',
+				'--no-cache',
+				'--flush-cache',
+			],
+			{},
+		);
+		expect(options).toMatchObject({
+			command: 'run',
+			configPath: 'custom.yml',
+			srcDir: '/src',
+			outDir: '/out',
+			runsDir: '/runs',
+			taskFilter: 'demo',
+			keepRuns: true,
+			noCache: true,
+			flushCache: true,
+		});
+	});
+
+	it('parses the completion command with a shell', () => {
+		expect(parseCliArgs([COMPLETION_COMMAND, 'bash'], {})).toMatchObject({
+			command: 'completion',
+			completionShell: 'bash',
+		});
+	});
+
+	it('keeps the shell open for higher-level validation', () => {
+		const options = parseCliArgs([COMPLETION_COMMAND], {});
+		expect(options.command).toBe('completion');
+		expect(options.completionShell).toBeNull();
+	});
+
+	it('allows --help after the completion command', () => {
+		expect(parseCliArgs([COMPLETION_COMMAND, '--help'], {})).toMatchObject({
+			command: 'completion',
+			completionShell: null,
+			help: true,
+		});
+	});
+
+	it('rejects extra arguments after the completion command', () => {
+		expect(() =>
+			parseCliArgs([COMPLETION_COMMAND, 'bash', 'extra'], {}),
+		).toThrowError('Unknown argument: extra');
+	});
+
+	it('rejects unknown positionals and flags', () => {
+		expect(() => parseCliArgs(['run'], {})).toThrowError(
+			'Unknown argument: run',
+		);
+		expect(() => parseCliArgs(['--bogus'], {})).toThrowError(
+			'Unknown argument: --bogus',
+		);
+	});
+
+	it('accepts every option declared in the CLI option spec', () => {
+		for (const option of CLI_OPTIONS) {
+			const flag = optionFlag(option);
+			const args =
+				option.placeholder === undefined ? [flag] : [flag, 'value'];
+			expect(() => parseCliArgs(args, {})).not.toThrow();
+			const short = optionShortFlag(option);
+			if (short !== null) {
+				const shortArgs =
+					option.placeholder === undefined ? [short] : [short, 'value'];
+				expect(() => parseCliArgs(shortArgs, {})).not.toThrow();
+			}
+		}
+	});
+});

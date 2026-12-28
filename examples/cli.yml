@@ -18,6 +18,7 @@ tasks:
         expect:
           all:
             - contains: 'Usage:'
+            - contains: 'completion <bash|zsh|fish>'
             - contains: '--config <path>'
             - contains: '--src <dir>'
             - contains: '--out <dir>'
@@ -27,6 +28,63 @@ tasks:
             - contains: '--no-cache'
             - contains: '--flush-cache'
             - contains: '-h, --help'
+
+  # Shell completion scripts: emitted source, bash's completion contract
+  # (registration + COMP_WORDS/COMP_CWORD, exactly what readline passes on Tab)
+  # and a real Tab byte through a pty.
+  - name: completion
+    run:
+      - command: smokehouse completion bash
+        expect:
+          all:
+            - contains: 'complete -F _smokehouse smokehouse'
+            - contains: '--flush-cache'
+            - contains: 'compgen -d -- "$cur"'
+      - command: 'smokehouse completion bash | bash -n'
+      - command: smokehouse completion zsh
+        expect:
+          all:
+            - contains: '#compdef smokehouse'
+            - contains: '_arguments'
+            - contains: '--flush-cache'
+      - command: smokehouse completion fish
+        expect:
+          all:
+            - contains: 'complete -c smokehouse'
+            - contains: '(__fish_complete_directories)'
+            - contains: '__fish_seen_subcommand_from completion'
+      # Tab contract: the in-process entry readline calls once the script is sourced.
+      - command: 'source <(smokehouse completion bash); complete -p smokehouse; COMP_WORDS=(smokehouse --flush-c); COMP_CWORD=1; _smokehouse; printf "%s\n" "${COMPREPLY[@]}"'
+        expect:
+          all:
+            - contains: 'complete -F _smokehouse smokehouse'
+            - contains: '--flush-cache'
+      - command: 'source <(smokehouse completion bash); COMP_WORDS=(smokehouse completion ""); COMP_CWORD=2; _smokehouse; printf "%s\n" "${COMPREPLY[@]}"'
+        expect:
+          all:
+            - contains: 'bash'
+            - contains: 'zsh'
+            - contains: 'fish'
+      - command: 'mkdir -p comp-fixture && source <(smokehouse completion bash); COMP_WORDS=(smokehouse --out comp-); COMP_CWORD=2; _smokehouse; printf "%s\n" "${COMPREPLY[@]}"'
+        expect:
+          contains: 'comp-fixture'
+      # Real Tab: interactive bash on a pty, input only contains `b`, so the
+      # printed completion script can only come from readline expanding it.
+      - command: 'printf "source <(smokehouse completion bash)\nsmokehouse completion b\t\nexit\n" | TERM=xterm script -qec "bash --noprofile --norc -i" /dev/null'
+        expect:
+          all:
+            - contains: 'complete -F _smokehouse smokehouse'
+            - contains: '--flush-cache'
+      - command: 'sh -c ''smokehouse completion 2>&1; echo exit:$?'''
+        expect:
+          all:
+            - contains: 'Missing shell: expected one of bash, zsh, fish'
+            - contains: 'exit:1'
+      - command: 'sh -c ''smokehouse completion powershell 2>&1; echo exit:$?'''
+        expect:
+          all:
+            - contains: 'Unknown shell: powershell'
+            - contains: 'exit:1'
 
   # Runs the installed CLI against the nested fixture manifest (examples/cli),
   # documenting flags, task filtering, --keep and error/exit-code behavior.

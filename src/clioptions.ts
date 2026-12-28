@@ -1,0 +1,113 @@
+export type CliOption = {
+	/** Long flag name without leading dashes. */
+	name: string;
+	/** Single-letter alias without leading dash. */
+	short?: string;
+	/** Value placeholder shown in help (e.g. `<path>`); absent for boolean flags. */
+	placeholder?: string;
+	/** One-line description shown in help and completion scripts. */
+	description: string;
+	/** Default value text shown in help as `(default: …)`. */
+	defaultText?: string;
+	/** How completion scripts finish this option's value. */
+	completes?: 'file' | 'directory';
+};
+
+export const CLI_OPTIONS: readonly CliOption[] = [
+	{
+		name: 'config',
+		placeholder: '<path>',
+		description: 'Path to smoke.yml',
+		defaultText: '$SMOKE_SRC/smoke.yml',
+		completes: 'file',
+	},
+	{
+		name: 'src',
+		placeholder: '<dir>',
+		description: 'Mounted repo directory',
+		defaultText: '$SMOKE_SRC or /src',
+		completes: 'directory',
+	},
+	{
+		name: 'out',
+		placeholder: '<dir>',
+		description: 'Writable output directory',
+		defaultText: '$SMOKE_OUT or /out',
+		completes: 'directory',
+	},
+	{
+		name: 'runs',
+		placeholder: '<dir>',
+		description: 'Run workspaces directory',
+		defaultText: '$SMOKE_RUNS or /tmp/smokehouse',
+		completes: 'directory',
+	},
+	{
+		name: 'task',
+		placeholder: '<name>',
+		description: 'Run only this task',
+	},
+	{
+		name: 'keep',
+		description: 'Keep run workspaces after the run',
+	},
+	{
+		name: 'no-cache',
+		description: 'Do not attach container cache volumes',
+	},
+	{
+		name: 'flush-cache',
+		description: "Remove the environment's cache volumes before running",
+	},
+	{
+		name: 'help',
+		short: 'h',
+		description: 'Show this help',
+	},
+];
+
+export const COMPLETION_COMMAND = 'completion';
+
+export const COMPLETION_SHELLS = ['bash', 'zsh', 'fish'] as const;
+
+export type CompletionShell = (typeof COMPLETION_SHELLS)[number];
+
+/** Long flag token of an option (e.g. `--config`). */
+export const optionFlag = (option: CliOption): string => `--${option.name}`;
+
+/** Short flag token of an option (e.g. `-h`), or null when it declares none. */
+export const optionShortFlag = (option: CliOption): string | null =>
+	option.short === undefined ? null : `-${option.short}`;
+
+/** Label shown in the help table (e.g. `--config <path>` or `-h, --help`). */
+export const optionLabel = (option: CliOption): string => {
+	const long = option.placeholder
+		? `${optionFlag(option)} ${option.placeholder}`
+		: optionFlag(option);
+	return option.short === undefined ? long : `-${option.short}, ${long}`;
+};
+
+const labelColumn = 18;
+const descriptionColumn = 26;
+
+const pad = (text: string, width: number): string =>
+	text.length >= width ? `${text} ` : text.padEnd(width);
+
+const formatOptionLine = (option: CliOption): string => {
+	const description =
+		option.defaultText === undefined
+			? option.description
+			: `${pad(option.description, descriptionColumn)}(default: ${option.defaultText})`;
+	return `  ${pad(optionLabel(option), labelColumn)}${description}`;
+};
+
+export const renderHelp = (): string =>
+	[
+		'smokehouse — clean-room smoke tests for npm packages',
+		'',
+		'Usage: smokehouse [options]',
+		`       smokehouse ${COMPLETION_COMMAND} <${COMPLETION_SHELLS.join('|')}>`,
+		'',
+		'Options:',
+		...CLI_OPTIONS.map(formatOptionLine),
+	].join('\n');

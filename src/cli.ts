@@ -4,7 +4,9 @@ import { availableParallelism } from 'node:os';
 import path from 'node:path';
 
 import { createBackendFactory } from './backendfactory.js';
+import { COMPLETION_COMMAND, renderHelp } from './clioptions.js';
 import { SpawnCommandRunner } from './command.js';
+import { renderCompletion } from './completions.js';
 import { loadConfig } from './config.js';
 import { isEntrypointPath } from './entrypoint.js';
 import { createNodeFs } from './fs.js';
@@ -22,6 +24,8 @@ import { FnmNodeVersionManager } from './nodevm.js';
 import { formatSummary, runSmoke } from './runner.js';
 
 export type CliOptions = {
+	command: 'run' | 'completion';
+	completionShell: string | null;
 	configPath: string;
 	srcDir: string;
 	outDir: string;
@@ -40,6 +44,8 @@ export function parseCliArgs(
 	const srcDir = env.SMOKE_SRC ?? '/src';
 	const outDir = env.SMOKE_OUT ?? '/out';
 	const options: CliOptions = {
+		command: 'run',
+		completionShell: null,
 		configPath: path.posix.join(srcDir, 'smoke.yml'),
 		srcDir,
 		outDir,
@@ -50,6 +56,7 @@ export function parseCliArgs(
 		flushCache: false,
 		help: false,
 	};
+	const positionals: string[] = [];
 	for (let index = 0; index < argv.length; index += 1) {
 		const arg = argv[index];
 		switch (arg) {
@@ -82,27 +89,25 @@ export function parseCliArgs(
 				options.flushCache = true;
 				break;
 			default:
-				throw new Error(`Unknown argument: ${String(arg)}`);
+				if (arg.startsWith('-')) {
+					throw new Error(`Unknown argument: ${String(arg)}`);
+				}
+				positionals.push(arg);
 		}
+	}
+	if (positionals.length > 0) {
+		const [command, shell, ...rest] = positionals;
+		if (command !== COMPLETION_COMMAND) {
+			throw new Error(`Unknown argument: ${command}`);
+		}
+		if (rest.length > 0) {
+			throw new Error(`Unknown argument: ${rest[0]}`);
+		}
+		options.command = 'completion';
+		options.completionShell = shell ?? null;
 	}
 	return options;
 }
-
-const HELP = `smokehouse — clean-room smoke tests for npm packages
-
-Usage: node cli.js [options]
-
-Options:
-  --config <path>   Path to smoke.yml        (default: $SMOKE_SRC/smoke.yml)
-  --src <dir>       Mounted repo directory    (default: $SMOKE_SRC or /src)
-  --out <dir>       Writable output directory (default: $SMOKE_OUT or /out)
-  --runs <dir>      Run workspaces directory  (default: $SMOKE_RUNS or /tmp/smokehouse)
-  --task <name>     Run only this task
-  --keep            Keep run workspaces after the run
-  --no-cache        Do not attach container cache volumes
-  --flush-cache     Remove the environment's cache volumes before running
-  -h, --help        Show this help
-`;
 
 export async function main(
 	argv: string[],
@@ -110,7 +115,11 @@ export async function main(
 ): Promise<number> {
 	const options = parseCliArgs(argv, env);
 	if (options.help) {
-		console.log(HELP);
+		console.log(renderHelp());
+		return 0;
+	}
+	if (options.command === 'completion') {
+		console.log(renderCompletion(options.completionShell));
 		return 0;
 	}
 

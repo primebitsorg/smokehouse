@@ -39,6 +39,7 @@ WORKDIR /app
 COPY --from=build /tmp/pack ./pack
 RUN npm install --global --no-audit --no-fund ./pack/smokehouse-*.tgz \
 	&& rm -rf /app/pack \
-	&& smokehouse --help | grep -q 'Usage:'
+	&& smokehouse --help | grep -q 'Usage:' \
+	&& smokehouse completion bash | grep -q 'complete -F _smokehouse smokehouse'
 
 ENTRYPOINT ["smokehouse"]

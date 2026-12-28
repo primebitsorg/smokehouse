@@ -498,6 +498,7 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `--task <name>`               | all                    | Run only this task                    |
 | `--no-cache`                  | off                    | Do not attach container cache volumes |
 | `--flush-cache`               | off                    | Remove environment cache volumes first |
+| `completion <shell>`          | —                      | Print a completion script for `bash`, `zsh` or `fish` |
 | `-h`, `--help`                | —                      | Usage                                 |
 | `FNM_DIR`                     | `/opt/fnm`             | Node runtime cache                    |
 
@@ -532,7 +533,9 @@ a summary (`N passed, M failed (of T)`).
 | `fs.ts`        | `WorkspaceFs` adapter over `node:fs` (+ `copyDir`)                                                                           |
 | `workspace.ts` | Run env construction, stub materialization/injection into `package.json`, `npm install`/script/command runners, failure log, artifact collection, cleanup |
 | `runner.ts`    | Orchestration: resolve stubs, resolve effective backends, group/prepare/schedule runs with concurrency, collect outcomes, provenance, summary |
-| `cli.ts`       | Argument/env parsing, wiring real dependencies (`RunnerDeps`)                                                                |
+| `clioptions.ts`| CLI option spec (flags, placeholders, descriptions, completion hints) and `--help` rendering                                          |
+| `completions.ts`| Render bash/zsh/fish completion scripts from the CLI option spec                                                                        |
+| `cli.ts`       | Argument/env parsing, completion dispatch, wiring real dependencies (`RunnerDeps`)                                          |
 | `log.ts`       | `Logger`                                                                                                                     |
 
 All external effects are injected through `RunnerDeps`: `WorkspaceFs`, `CommandRunner`,

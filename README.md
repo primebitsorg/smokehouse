@@ -229,6 +229,20 @@ docker pull ghcr.io/primebitsorg/smokehouse:dev       # try the latest changes
 docker pull ghcr.io/primebitsorg/smokehouse:pr-123    # preview a pull request
 ```
 
+## Shell completions
+
+`smokehouse completion <shell>` prints a completion script for `bash`, `zsh` or `fish`:
+
+```sh
+source <(smokehouse completion bash)
+smokehouse completion zsh > "${fpath[1]}/_smokehouse"
+smokehouse completion fish > ~/.config/fish/completions/smokehouse.fish
+```
+
+The scripts complete the CLI flags, the path values of `--config`, `--src`, `--out` and
+`--runs`, and the `completion` command with its shell names. They are static: task names from
+`smoke.yml` are not completed.
+
 ## `smoke.yml`
 
 ```yaml
