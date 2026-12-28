@@ -20,7 +20,10 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
 - TypeScript only. The runtime image contains compiled `dist/` + production `node_modules`
   only — never `.ts` sources; build happens in a multi-stage Docker build. The Docker build
   packs the package (`npm pack`) and the runtime stage installs that tarball (`bin:
-smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact.
+smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact. Two
+  Dockerfiles: `src/Dockerfile` is the test image (build → runtime packs and installs the
+  tarball globally; compose `smoke` tags it `smokehouse:local`), `src/Dockerfile.podman` is
+  the nested-Podman image built `FROM smokehouse:local` (compose `nested`).
 - `tsconfig.json` lives at the package root (typecheck, `noEmit`); `tsconfig.build.json`
   extends it and emits `dist/`. `vitest.config.ts` is package-local.
 - Caching uses compose **named** volumes: `smoke-fnm → /opt/fnm` (FNM_DIR, Node runtimes),
@@ -177,14 +180,19 @@ smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact.
     `ContainerRuntime` recording calls and returning scripted results; no real Podman/
     Docker, reaper process or network in unit tests;
   - e2e is the compose stack (`make e2e`); `make e2e-containers` runs the host-mode
-    backend-selection config (`examples/containers.yml`) in the same compose stack.
-    The container backend itself requires a host/CI CLI with rootless Podman and is
-    not run inside the compose container.
+    backend-selection config (`examples/containers.yml`) in the same compose stack;
+    `make e2e-container-backend` runs `examples/nested.yml` in the `nested` compose
+    service (`src/Dockerfile.podman`: rootless Podman as the non-root `smoke` user,
+    newuidmap/newgidmap via file capabilities, `seccomp=unconfined`,
+    `apparmor=unconfined`, `/dev/fuse`, `/dev/net/tun`, no socket or added capabilities),
+    where every task runs in a nested container; cgroups are disabled there, so `limits:`
+    is unsupported.
 - `examples/` uses the published `anylang@5.0.3`, `nanoid@6.0.2` (page fixture) and
   `prettier@3.10.3` (CLI example, `install: global`) tarballs; `make deps` downloads them into
   `examples/artifacts/` which is gitignored.
   `compose.yml` builds `./src/Dockerfile` with context = package root and mounts
-  `./examples:/src:ro`, `./out:/out`, plus the three cache volumes.
+  `./examples:/src:ro`, `./out:/out`, plus the three cache volumes; the `nested` service
+  uses the same source mount and `./out/nested:/out`.
 
 # Commands & tooling
 

@@ -3,6 +3,7 @@ name: smokehouse
 services:
   smoke:
     init: true
+    image: smokehouse:local
     build:
       context: .
       dockerfile: src/Dockerfile
@@ -16,6 +17,28 @@ services:
       - smoke-browsers:/ms-playwright
       # package manager versions provisioned on demand (npm-installed prefixes)
       - smoke-pm:/opt/smokehouse/pm
+
+  # Nested container-backend run (`make e2e-container-backend`): the CLI runs
+  # as a non-root user and starts rootless Podman containers for every task.
+  # No Docker socket, no added capabilities, no privileged mode — only seccomp
+  # and AppArmor are relaxed (rootless Podman runs `unshare`/`mount` inside its
+  # own user namespace) and the two devices it needs are exposed:
+  # /dev/fuse for fuse-overlayfs storage, /dev/net/tun for pasta networking.
+  nested:
+    init: true
+    build:
+      context: .
+      dockerfile: src/Dockerfile.podman
+    devices:
+      - /dev/fuse
+      - /dev/net/tun
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
+    volumes:
+      - ./examples:/src:ro
+      - ./out/nested:/out
 
 volumes:
   smoke-fnm:

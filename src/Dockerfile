@@ -47,3 +47,4 @@ RUN npm install --global --no-audit --no-fund ./pack/smokehouse-*.tgz \
 	&& rm smokehouse.yml
 
 ENTRYPOINT ["smokehouse"]
+

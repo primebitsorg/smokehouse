@@ -304,9 +304,15 @@ executes each run through a `RunnerBackend` selected per task:
     sessions; a detached reaper process cleans session containers if the parent dies;
     abort kills and removes active containers; `--keep` exports the container workdir to
     the host run temp dir before the container is removed; containers are never kept.
-    Container backends require a host/CI-side CLI with a rootless runtime; the compose
-    `make e2e-containers` target runs a host-mode backend-selection config inside the
-    smokehouse container instead (Docker is the isolation boundary there).
+    Container backends require a rootless runtime. Nested mode runs the CLI itself in the
+    compose `nested` service (`src/Dockerfile.podman`: built `FROM smokehouse:local`, adds
+    rootless Podman, `uidmap` helpers with file capabilities, `fuse-overlayfs`, `passt`,
+    `buildah`; runs as the non-root `smoke` user with `seccomp=unconfined`,
+    `apparmor=unconfined`, `/dev/fuse`, `/dev/net/tun`; no Docker socket, added capabilities
+    or privileged mode) against `examples/nested.yml` (`make e2e-container-backend`); cgroups
+    are disabled there, so `limits:` is not supported. `make e2e-containers` remains the
+    host-mode backend-selection demo inside the default `smoke` service (Docker is the
+    isolation boundary there).
 - Runs are grouped by effective backend config; each group's `prepare` runs once before
   any of its runs (host: Node `fnm install` dedup + pnpm/Yarn prefix provisioning), then a
   worker pool bounded by that config's `concurrency` executes the group. Auto concurrency

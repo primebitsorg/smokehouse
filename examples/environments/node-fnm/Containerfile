@@ -1,0 +1,24 @@
+# Minimal container environment for the nested container-backend run
+# (`examples/nested.yml`). The smokehouse container lifecycle needs only bash,
+# CA certificates, procps and fnm: Node.js and package managers are provisioned
+# into the cache volumes at run time.
+FROM docker.io/library/debian:bookworm-slim
+
+RUN apt-get update \
+	&& apt-get install -y --no-install-recommends \
+		bash \
+		ca-certificates \
+		curl \
+		procps \
+		tar \
+		unzip \
+		xz-utils \
+	&& rm -rf /var/lib/apt/lists/*
+
+ARG FNM_VERSION=v1.39.0
+
+RUN curl -fsSL "https://github.com/Schniz/fnm/releases/download/${FNM_VERSION}/fnm-linux.zip" -o /tmp/fnm.zip \
+	&& unzip -q /tmp/fnm.zip -d /usr/local/bin \
+	&& chmod +x /usr/local/bin/fnm \
+	&& rm /tmp/fnm.zip \
+	&& fnm --version

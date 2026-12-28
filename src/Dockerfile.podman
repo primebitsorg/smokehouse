@@ -1,0 +1,31 @@
+# syntax=docker/dockerfile:1
+
+# Rootless Podman on top of the test image, for the `nested` compose service
+# (`make e2e-container-backend`): the CLI runs as the non-root `smoke` user and
+# starts rootless Podman containers for every task.
+#
+# Build after the test image (compose service `smoke`, tag `smokehouse:local`).
+# `passt` provides the `pasta` network backend smokehouse passes to podman,
+# `fuse-overlayfs` the rootless storage driver, and `uidmap` the newuidmap/
+# newgidmap helpers: their setuid bit does not grant CAP_SETUID inside Docker,
+# so they get file capabilities instead (cap_add SYS_ADMIN is not needed).
+FROM smokehouse:local
+
+RUN apt-get update \
+	&& apt-get install -y --no-install-recommends \
+		podman \
+		buildah \
+		passt \
+		fuse-overlayfs \
+		uidmap \
+		libcap2-bin \
+	&& rm -rf /var/lib/apt/lists/* \
+	&& chmod 0755 /usr/bin/newuidmap /usr/bin/newgidmap \
+	&& setcap cap_setuid=ep /usr/bin/newuidmap \
+	&& setcap cap_setgid=ep /usr/bin/newgidmap \
+	&& useradd --create-home --user-group smoke \
+	&& install -d /etc/containers/containers.conf.d \
+	&& printf '[containers]\ncgroups = "disabled"\n' > /etc/containers/containers.conf.d/10-nested.conf
+
+ENV HOME=/home/smoke
+USER smoke

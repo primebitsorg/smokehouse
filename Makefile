@@ -10,7 +10,7 @@ NANOID_TARBALL := $(ARTIFACTS_DIR)/nanoid-$(NANOID_VERSION).tgz
 PRETTIER_TARBALL := $(ARTIFACTS_DIR)/prettier-$(PRETTIER_VERSION).tgz
 SMOKEHOUSE_TARBALL := $(ARTIFACTS_DIR)/smokehouse.tgz
 
-.PHONY: deps pack test e2e e2e-containers cli-test self-test matrix expect build clean
+.PHONY: deps pack test e2e e2e-containers e2e-container-backend cli-test self-test matrix expect build clean
 
 deps: $(ANYLANG_TARBALL) $(NANOID_TARBALL) $(PRETTIER_TARBALL)
 
@@ -33,7 +33,8 @@ test: node_modules
 	npm test
 
 build:
-	docker compose build
+	docker compose build smoke
+	docker compose build nested
 
 # Build and pack the smokehouse CLI tarball for the CLI self-test. The packed
 # tarball uses a stable name so examples/cli.yml does not hard-code the version.
@@ -53,9 +54,21 @@ e2e: deps
 	docker compose run --rm --build -T smoke
 
 # Backend-selection demo in host mode inside the smokehouse container (Docker is
-# the safety boundary; container backends themselves need a host/CI rootless runtime).
+# the isolation boundary; the container backend itself runs via the `nested`
+# service below).
 e2e-containers: deps
 	docker compose run --rm --build -T smoke --config /src/containers.yml
+
+# Container backend inside the smokehouse container: the `nested` compose
+# service runs rootless Podman as a non-root user with only seccomp/AppArmor
+# relaxed, /dev/fuse and /dev/net/tun exposed, and no Docker socket or added
+# capabilities; every task runs in its own nested container.
+e2e-container-backend: deps
+	mkdir -p out/nested
+	chmod 0777 out/nested
+	docker compose build smoke
+	docker compose run --rm --build -T nested --config /src/nested.yml
+	test -n "$$(find out/nested -name nested.txt -print -quit)"
 
 self-test:
 	docker compose run --rm --build -T smoke --config /src/self.yml

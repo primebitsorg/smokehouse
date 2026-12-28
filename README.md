@@ -381,10 +381,21 @@ environment image is `ghcr.io/primebitsorg/smokehouse:latest` (override with
 `environment.image` or build from `containerfile` + `context` + `buildArgs`). Caches are
 named runtime volumes (disabled by `cache: false` / `--no-cache`, cleared by
 `--flush-cache`). Container runs require a host or CI runner with rootless Podman (or an
-explicit `runtime: docker`); they cannot run inside the unprivileged smokehouse Docker
-image, and examples that need repo files outside the task directory must add `mounts`.
-`make e2e-containers` runs the host-mode backend-selection example
-(`examples/containers.yml`) inside the smokehouse container instead.
+explicit `runtime: docker`), and examples that need repo files outside the task directory
+must add `mounts`.
+
+To run the container backend **inside** the smokehouse Docker container, use the `nested`
+compose service (`make e2e-container-backend`, `examples/nested.yml`):
+`src/Dockerfile.podman` adds rootless [Podman](https://podman.io/) (`podman`,
+[uidmap](https://packages.ubuntu.com/noble/uidmap) with file capabilities instead of the
+setuid bit, [fuse-overlayfs](https://github.com/containers/fuse-overlayfs),
+[passt](https://passt.top/) for `pasta`, [buildah](https://github.com/containers/buildah))
+on top of the test image (`smokehouse:local`) and runs the CLI as a non-root `smoke` user
+with only `seccomp=unconfined`, `apparmor=unconfined` and `/dev/fuse` + `/dev/net/tun`
+exposed — no Docker socket, no added capabilities, no privileged mode. The host must allow
+unprivileged user namespaces and provide those device nodes (Linux host). Cgroups are
+disabled inside the nested service, so `limits:` is unsupported there. `make e2e-containers`
+still runs the host-mode backend-selection example (`examples/containers.yml`) instead.
 
 ## Output
 
@@ -507,8 +518,9 @@ Smokehouse is licensed under Apache-2.0; see [`LICENSE`](LICENSE).
 
 - The Docker image and the `container` backend are Linux containers only. The `host` backend
   runs wherever Node.js 22+, `fnm`, bash and `tar` are available.
-- The `container` backend requires a host/CI-side CLI with rootless Podman (or explicit
-  `runtime: docker`); it cannot run inside the unprivileged smokehouse Docker image.
+- The `container` backend requires a rootless runtime: a host/CI-side CLI with rootless
+  Podman (or explicit `runtime: docker`), or the compose `nested` service described above
+  (`src/Dockerfile.podman`; `limits:` unsupported there because cgroups are disabled).
 - Steps inside one run are sequential; concurrency is per backend (`host` is serial,
   `concurrency: 1`; `container` supports a number or `auto`).
 
