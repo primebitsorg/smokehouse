@@ -1,9 +1,6 @@
 #!/usr/bin/env node
-import { readFile } from 'node:fs/promises';
-import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { createBackendFactory } from './backendfactory.js';
 import type { CliCommandName } from './clioptions.js';
 import {
 	CLI_COMMANDS,
@@ -12,30 +9,13 @@ import {
 	SCHEMA_COMMAND,
 	renderHelp,
 } from './clioptions.js';
-import { SpawnCommandRunner } from './command.js';
 import { renderCompletion } from './completions.js';
-import { loadConfig } from './config.js';
 import { isEntrypointPath } from './entrypoint.js';
+import { runSmokehouse } from './facade.js';
 import { createNodeFs } from './fs.js';
 import { MANIFEST_FILE_NAME, writeStarterManifest } from './init.js';
-import { createLogger } from './log.js';
-import {
-	fetchJson,
-	HttpNodeReleaseIndex,
-} from './nodeversions.js';
-import {
-	loadEnvSources,
-	resolveConfigVariables,
-	type CliEnvAssignment,
-} from './variables.js';
-import {
-	fetchJson as fetchPackageManagerJson,
-	HttpPackageManagerVersionIndex,
-} from './packagemanagers.js';
-import { HttpPeerVersionIndex } from './peers.js';
-import { FnmNodeVersionManager } from './nodevm.js';
-import { formatSummary, runSmoke } from './runner.js';
 import { renderConfigSchema } from './schema.js';
+import type { CliEnvAssignment } from './variables.js';
 
 export type CliOptions = {
 	command: 'run' | CliCommandName;
@@ -52,14 +32,6 @@ export type CliOptions = {
 	envFiles: string[];
 	env: CliEnvAssignment[];
 	help: boolean;
-};
-
-const defaultPmDir = (env: Record<string, string | undefined>): string => {
-	const home = env.HOME;
-	const cacheBase =
-		env.XDG_CACHE_HOME ??
-		(home !== undefined && home.length > 0 ? path.join(home, '.cache') : null);
-	return path.join(cacheBase ?? tmpdir(), 'smokehouse', 'pm');
 };
 
 export function parseCliArgs(
@@ -215,69 +187,29 @@ export async function main(
 	process.on('SIGTERM', onSigterm);
 
 	try {
-		const config = loadConfig(await readFile(options.configPath, 'utf8'));
-		const fs = createNodeFs();
-		const sources = await loadEnvSources(config, {
-			fs,
-			manifestDir: path.dirname(options.configPath),
-			cliEnvFiles: options.envFiles,
-			cliEnv: options.env,
-			ambientEnv: env,
-		});
-		const variables = resolveConfigVariables(config, sources);
-		if (options.taskFilter !== null) {
-			const tasks = config.tasks.filter(
-				(task) => task.name === options.taskFilter,
-			);
-			if (tasks.length === 0) {
-				throw new Error(`No task named ${options.taskFilter}`);
-			}
-			config.tasks = tasks;
-		}
-
-		const runner = new SpawnCommandRunner();
-		const outcomes = await runSmoke(config, {
-			fs,
-			runner,
-			nodevm: new FnmNodeVersionManager(
-				runner,
-				env.FNM_DIR ?? null,
-				env,
-			),
-			nodeReleases: new HttpNodeReleaseIndex(fetchJson, () => Date.now()),
-			packageManagerVersions: new HttpPackageManagerVersionIndex(
-				fetchPackageManagerJson,
-			),
-			peerVersions: new HttpPeerVersionIndex(fetchPackageManagerJson),
-			backends: createBackendFactory({
-				noCache: options.noCache,
-				flushCache: options.flushCache,
-			}),
-			availableParallelism: () => availableParallelism(),
-			paths: {
-				srcDir: options.srcDir,
-				outDir: options.outDir,
-				runsDir: options.runsDir,
-				pmDir: env.SMOKE_PM_DIR ?? defaultPmDir(env),
-			},
-			baseEnv: env,
-			log: createLogger((line) => {
-				console.log(line);
-			}),
-			now: () => Date.now(),
-			keepRuns: options.keepRuns,
+		const result = await runSmokehouse({
+			configPath: options.configPath,
+			srcDir: options.srcDir,
+			outDir: options.outDir,
+			runsDir: options.runsDir,
+			task: options.taskFilter ?? undefined,
+			keep: options.keepRuns,
+			noCache: options.noCache,
+			flushCache: options.flushCache,
+			env,
+			envFiles: options.envFiles,
+			envAssignments: options.env,
 			signal: controller.signal,
-			variables,
 		});
 
 		if (signalExitCode !== null) {
 			console.log('\nCancelled');
 		}
-		console.log(`\n${formatSummary(outcomes)}`);
+		console.log(`\n${result.summary}`);
 		if (signalExitCode !== null) {
 			return signalExitCode;
 		}
-		return outcomes.every((outcome) => outcome.ok) ? 0 : 1;
+		return result.ok ? 0 : 1;
 	} finally {
 		process.off('SIGINT', onSigint);
 		process.off('SIGTERM', onSigterm);

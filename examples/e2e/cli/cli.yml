@@ -196,6 +196,23 @@ tasks:
             - contains: "Unknown argument: --bogus"
               stream: stderr
 
+  # Programmatic API from the packed tarball: a local stub install makes
+  # `smokehouse` importable; the fixture exercises runSmokehouse and typechecks
+  # the shipped declarations (`tsc --noEmit` over check.ts).
+  - name: api
+    dir: e2e/cli/fixture/api
+    timeoutMs: 240000
+    packages:
+      - file: artifacts/smokehouse.tgz
+    run:
+      - command: node check.mjs
+        expect:
+          all:
+            - contains: "api-ok ok=true outcomes=1 summary=Summary: 1 passed, 0 failed (of 1)"
+      - command: tsc --noEmit
+        expect:
+          exitCode: 0
+
   # Failure path: a failing run exits 1 and saves the full normalized transcript
   # to smokehouse.log in the run output directory.
   - name: failure

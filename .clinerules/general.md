@@ -17,6 +17,17 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   pin); PR previews are `pr-<number>` and `pr-<number>-<sha>`. Releases are driven by the
   `package.json` version on `main` (idempotent when the version tag already exists; each image
   is checked and published independently).
+- The npm package also ships a typed ESM programmatic API: `exports["."]` (`types` + `import` ->
+  `dist/index.js`), `main`/`types` fallbacks, declarations emitted by `tsconfig.build.json`
+  (`declaration: true`, tsc only — no separate bundler). `src/facade.ts` owns
+  `runSmokehouse(options)` and the real `RunnerDeps` wiring; `cli.ts` is a thin argv/signal/exit
+  wrapper over it. `src/index.ts` is the curated public surface (facade, `loadConfig`,
+  `ConfigError`, `formatSummary`, defaults, assertion/stub helpers, extension contracts);
+  workspace/session/reaper/run-lifecycle/CLI internals are never re-exported and deep imports
+  are blocked by `exports`. Extension contracts are experimental pre-1.0; imports stay
+  side-effect-free. `make cli-test` includes an `api` task that installs the packed tarball
+  locally and checks `import('smokehouse')` + `runSmokehouse` and a `tsc --noEmit` consumer
+  typecheck.
 - TypeScript only. The CLI image's runtime stage contains compiled `dist/` + production
   `node_modules` only — never `.ts` sources; build happens in a multi-stage Docker build which
   packs the package (`npm pack`) and installs that tarball (`bin: smokehouse`, `files: ["dist"]`),
@@ -224,7 +235,8 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `availableParallelism`, `Logger`, `now`, `paths`, `baseEnv`, `keepRuns`. Real
   implementations: `createNodeFs` (`src/fs.ts`), `SpawnCommandRunner` (`src/command.ts`),
   `FnmNodeVersionManager` (`src/nodevm.ts`).
-- Modules: `errors.ts` (`ConfigError`), `config.ts` (schema+normalize incl.
+- Modules: `facade.ts` (`runSmokehouse` facade + real `RunnerDeps` wiring), `index.ts` (curated
+  public API exports), `errors.ts` (`ConfigError`), `config.ts` (schema+normalize incl.
   backends/policy/overrides), `containerdefaults.ts` (default container image + cache
   paths), `policy.ts` (effective backend, built-in host/container configs, override merge,
   validation, config key, implicit flag), `backend.ts` (backend contract/types, availability
@@ -248,8 +260,8 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   cleanup), `log.ts`, `runner.ts` (matrix + backend scheduling + summary), `clioptions.ts` (CLI
   option/command spec + help render), `completions.ts` (bash/zsh/fish script renderers),
   `schema.ts` (`configSchema` → JSON Schema), `init.ts` (starter manifest template + exclusive
-  write), `cli.ts` (args + command dispatch + real wiring). `tasks.ts`, `browser.ts`, `http.ts`
-  are removed.
+  write), `cli.ts` (args + command dispatch + signal/exit wrapper over the facade). `tasks.ts`,
+  `browser.ts`, `http.ts` are removed.
 - Unit tests live beside sources as `src/*.test.ts` (vitest; shared fakes in
   `src/__tests__/fakes.ts`). Rules:
   - **Never touch the real filesystem** in unit tests — use `memfs` via `createMemfsFs`;

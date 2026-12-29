@@ -1,0 +1,295 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+	createFakeBackendFactory,
+	createFakeCommandRunner,
+	createFakeNodeReleaseIndex,
+	createFakeNodeVersionManager,
+	createFakePackageManagerVersionIndex,
+	createFakePeerVersionIndex,
+	createMemfsFs,
+	type RecordedExec,
+	type RecordedOutputChunk,
+} from './__tests__/fakes.js';
+import type { CommandResult } from './command.js';
+import { loadConfig } from './config.js';
+import { ConfigError } from './errors.js';
+import {
+	runSmokehouse,
+	type RunSmokehouseCommonOptions,
+	type RunSmokehouseOptions,
+} from './facade.js';
+import { createLogger } from './log.js';
+
+const RELEASES = [
+	{
+		version: '22.20.0',
+		major: 22,
+		codename: 'Jod',
+		npmVersion: '10.9.2',
+		activeLts: true,
+	},
+];
+
+type HarnessOptions = {
+	output?: (call: RecordedExec) => RecordedOutputChunk[];
+	respond?: (call: RecordedExec) => CommandResult | undefined;
+};
+
+const createOptions = (
+	files: Record<string, string> = {},
+	harness: HarnessOptions = {},
+): {
+	options: RunSmokehouseCommonOptions;
+	lines: string[];
+	nodevm: ReturnType<typeof createFakeNodeVersionManager>;
+} => {
+	const memfs = createMemfsFs(files);
+	const commandRunner = createFakeCommandRunner(() => ({
+		exitCode: 0,
+		stdout: '',
+		stderr: '',
+	}));
+	const nodevm = createFakeNodeVersionManager(
+		harness.respond,
+		harness.output,
+	);
+	const lines: string[] = [];
+	let tick = 0;
+	const options: RunSmokehouseCommonOptions = {
+		fs: memfs.fs,
+		runner: commandRunner,
+		nodevm: nodevm.manager,
+		nodeReleases: createFakeNodeReleaseIndex(RELEASES),
+		packageManagerVersions: createFakePackageManagerVersionIndex({}),
+		peerVersions: createFakePeerVersionIndex({}),
+		availableParallelism: () => 2,
+		now: () => {
+			tick += 1000;
+			return tick;
+		},
+		env: { PATH: '/usr/bin', HOME: '/home/test' },
+		log: createLogger((line) => lines.push(line)),
+		srcDir: '/src',
+		outDir: '/out',
+		runsDir: '/runs',
+	};
+	return { options, lines, nodevm };
+};
+
+const APP_MANIFEST = `node: 22
+tasks:
+  - name: app
+    run:
+      - command: echo hi
+        expect:
+          contains: hi
+`;
+
+describe('runSmokehouse', () => {
+	it('loads a manifest file, runs tasks and returns a JSON-serializable result', async () => {
+		const { options, lines } = createOptions(
+			{ '/src/smokehouse.yml': APP_MANIFEST },
+			{
+				output: (call) =>
+					call.command === 'bash'
+						? [{ stream: 'stdout', text: 'hi\n' }]
+						: [],
+				respond: (call) =>
+					call.command === 'bash'
+						? { exitCode: 0, stdout: 'hi\n', stderr: '' }
+						: undefined,
+			},
+		);
+
+		const result = await runSmokehouse({
+			...options,
+			configPath: '/src/smokehouse.yml',
+		});
+
+		expect(result.ok).toBe(true);
+		expect(result.summary).toBe('Summary: 1 passed, 0 failed (of 1)');
+		expect(result.outcomes).toHaveLength(1);
+		expect(result.outcomes[0]).toMatchObject({
+			taskName: 'app',
+			nodeVersion: '22.20.0',
+			ok: true,
+			error: null,
+		});
+		expect(JSON.parse(JSON.stringify(result))).toEqual(result);
+		expect(
+			lines.some((line) => line.startsWith('PASS app @ node v22.20.0')),
+		).toBe(true);
+	});
+
+	it('accepts raw manifests and validated configs without mutating the config', async () => {
+		const raw = createOptions();
+		const rawResult = await runSmokehouse({
+			...raw.options,
+			manifest: 'tasks:\n  - name: raw\n    run: echo hi\n',
+		});
+		expect(rawResult.outcomes.map((outcome) => outcome.taskName)).toEqual([
+			'raw',
+		]);
+
+		const config = loadConfig(`tasks:
+  - name: first
+    run: echo one
+  - name: second
+    run: echo two
+`);
+		const { options } = createOptions();
+		const result = await runSmokehouse({
+			...options,
+			config,
+			task: 'second',
+		});
+
+		expect(result.outcomes.map((outcome) => outcome.taskName)).toEqual([
+			'second',
+		]);
+		expect(config.tasks).toHaveLength(2);
+		await expect(
+			runSmokehouse({ ...options, config, task: 'missing' }),
+		).rejects.toThrow('No task named missing');
+	});
+
+	it('rejects conflicting config inputs with a ConfigError', async () => {
+		const { options } = createOptions();
+		const conflicting = {
+			...options,
+			config: loadConfig('tasks:\n  - name: app\n    run: echo hi\n'),
+			manifest: 'tasks:\n  - name: app\n    run: echo hi\n',
+		} as unknown as RunSmokehouseOptions;
+
+		const caught = await runSmokehouse(conflicting).catch(
+			(error: unknown) => error,
+		);
+
+		expect(caught).toBeInstanceOf(ConfigError);
+		expect(caught instanceof Error ? caught.message : '').toContain(
+			'provide only one of config, manifest or configPath',
+		);
+	});
+
+	it('forwards env files, literals, ambient env and explicit assignments', async () => {
+		const manifest = `envFile: smoke.env
+env:
+  OVERRIDE: from-env
+  COPIED: '\${{ vars.API_URL }}'
+tasks:
+  - name: env
+    run: echo env
+`;
+		const { options, nodevm } = createOptions({
+			'/src/smokehouse.yml': manifest,
+			'/src/smoke.env':
+				'API_URL=http://file\nOVERRIDE=from-file\nFROM_AMBIENT=from-file\n',
+			'/cwd/extra.env': 'CLI_FILE=from-extra-file\n',
+		});
+
+		const result = await runSmokehouse({
+			...options,
+			configPath: '/src/smokehouse.yml',
+			env: {
+				PATH: '/usr/bin',
+				HOME: '/home/test',
+				FROM_AMBIENT: 'from-ambient',
+			},
+			envFiles: ['/cwd/extra.env'],
+			envAssignments: [
+				{ name: 'CLI_ENV', value: 'from-flag' },
+				{ name: 'API_URL', value: 'http://flag' },
+			],
+		});
+
+		expect(result.ok).toBe(true);
+		const env = nodevm.execs.find(
+			(exec) => exec.command === 'bash',
+		)?.options.env;
+		expect(env?.API_URL).toBe('http://flag');
+		expect(env?.OVERRIDE).toBe('from-env');
+		expect(env?.COPIED).toBe('http://flag');
+		expect(env?.FROM_AMBIENT).toBe('from-ambient');
+		expect(env?.CLI_FILE).toBe('from-extra-file');
+		expect(env?.CLI_ENV).toBe('from-flag');
+	});
+
+	it('maps failures into outcomes, summary and ok=false', async () => {
+		const { options } = createOptions(
+			{},
+			{
+				output: (call) =>
+					call.command === 'bash'
+						? [{ stream: 'stderr', text: 'boom\n' }]
+						: [],
+				respond: (call) =>
+					call.command === 'bash'
+						? { exitCode: 1, stdout: '', stderr: 'boom\n' }
+						: undefined,
+			},
+		);
+
+		const result = await runSmokehouse({
+			...options,
+			manifest: 'tasks:\n  - name: fails\n    run: echo fail\n',
+		});
+
+		expect(result.ok).toBe(false);
+		expect(result.outcomes[0]?.error).toBe(
+			'Command failed (exit code 1): echo fail',
+		);
+		expect(result.summary).toContain('FAIL fails @ node v22.20.0');
+		expect(result.summary).toContain('Summary: 0 passed, 1 failed (of 1)');
+	});
+
+	it('reports ok=false with no outcomes when the signal is already aborted', async () => {
+		const controller = new AbortController();
+		controller.abort();
+		const { options } = createOptions();
+
+		const result = await runSmokehouse({
+			...options,
+			manifest: APP_MANIFEST,
+			signal: controller.signal,
+		});
+
+		expect(result.outcomes).toEqual([]);
+		expect(result.ok).toBe(false);
+		expect(result.summary).toBe('Summary: 0 passed, 0 failed (of 0)');
+	});
+
+	it('uses an injected backend factory and accepts a log callback', async () => {
+		const fake = createFakeBackendFactory();
+		const { options } = createOptions();
+		const lines: string[] = [];
+
+		const result = await runSmokehouse({
+			...options,
+			manifest: APP_MANIFEST,
+			backends: fake.factory,
+			log: (line) => lines.push(line),
+		});
+
+		expect(result.ok).toBe(true);
+		expect(fake.records.executed).toEqual(['app@node22.20.0-npm']);
+		expect(fake.records.prepared).toHaveLength(1);
+		expect(
+			lines.some((line) => line.startsWith('PASS app @ node v22.20.0')),
+		).toBe(true);
+	});
+
+	it('surfaces manifest validation errors as ConfigError', async () => {
+		const { options } = createOptions();
+
+		const caught = await runSmokehouse({
+			...options,
+			manifest: 'tasks: []\n',
+		}).catch((error: unknown) => error);
+
+		expect(caught).toBeInstanceOf(ConfigError);
+		expect(caught instanceof Error ? caught.message : '').toContain(
+			'smokehouse.yml is invalid',
+		);
+	});
+});

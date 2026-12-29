@@ -207,6 +207,55 @@ docker run --rm \
 
 Pin an exact version in CI; use `:latest` to always get the newest stable release.
 
+## Programmatic API
+
+`smokehouse` ships a typed ESM entry point (`import 'smokehouse'`) for release automation,
+custom CI annotations, sharding and alternative execution backends. The CLI is a thin wrapper
+around the same facade (`runSmokehouse`).
+
+```js
+import { runSmokehouse } from 'smokehouse';
+
+const result = await runSmokehouse({
+  srcDir: process.cwd(),
+  configPath: './smokehouse.yml',
+  outDir: './out',
+  runsDir: '/tmp/smokehouse',
+  task: 'cli', // optional: run a single task
+});
+console.log(result.summary);
+process.exitCode = result.ok ? 0 : 1;
+```
+
+`runSmokehouse(options)` loads a manifest from `configPath` (default
+`<srcDir>/smokehouse.yml`), accepts raw YAML via `manifest` or a validated `SmokeConfig` via
+`config`, resolves env files and templates, filters by `task` and runs the matrix. It returns
+`{ outcomes, summary, ok }`; `outcomes` are plain JSON-serializable `RunOutcome` objects (task,
+node, package manager, peers, matrix, `skipped`, `durationMs`, `error`, `provenance`). Options
+also include `outDir`, `runsDir`, `keep`, `noCache`, `flushCache`, `env` (ambient/base
+environment), `envFiles`, `envAssignments`, `signal`, `log` (logger or callback; default
+`console.log`), `backends`, `backendOptions` and injectable `RunnerDeps` pieces (`fs`, `runner`,
+`nodevm`, `nodeReleases`, `packageManagerVersions`, `peerVersions`, `availableParallelism`,
+`now`).
+
+- **Config and helpers:** `loadConfig(source)`, `ConfigError`, `formatSummary(outcomes)`,
+  `renderConfigSchema()`, defaults (`DEFAULT_NODE_VERSION`, `DEFAULT_TIMEOUT_MS`,
+  `DEFAULT_CONTAINER_IMAGE`), assertion helpers (`evaluateExpect`, `normalizeOutput`,
+  `createTranscript`) and stub helpers (`resolvePackages`, `mergeStubs`,
+  `readPackageIdentity`).
+- **Extension contracts (advanced, pre-1.0):** implement `RunnerBackend` and pass a custom
+  `BackendFactory` (or start from `createBackendFactory(options)`), plug an alternative
+  `ContainerRuntime` via `backendOptions`, replace `NodeVersionManager` for preinstalled
+  toolchains, or inject `RunDeps`/`RunnerDeps` seams (`WorkspaceFs`, `CommandRunner`, release
+  indexes) for embedding and hermetic tests. `runSmoke(config, deps)` is the low-level seam
+  behind the facade.
+- **Packaging:** ESM-only (`type: module`, [Node.js](https://nodejs.org/) >= 22). The package
+  exports only the curated root entry (`exports` map with `types` + `import`) and ships `.d.ts`
+  declarations for the public surface; deep imports into internal modules are not supported.
+  Programmatic runs share the CLI's trust and runtime requirements ([fnm](https://github.com/Schniz/fnm)
+  for the host backend, rootless [Podman](https://podman.io/) or
+  [Docker](https://www.docker.com/) for containers).
+
 ## Docker Compose
 
 Put this `compose.yml` next to your `smokehouse.yml`:

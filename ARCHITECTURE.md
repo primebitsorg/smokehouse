@@ -641,6 +641,32 @@ ships with; the committed copy at the repo root serves the `main` raw URL. The s
 `@version`, `v<version>` GitHub tag, `main` raw for this repo's examples, or the installed
 package path). There is no drift check: the published artifact is always generated fresh.
 
+## Programmatic API
+
+The npm package exposes a curated, side-effect-free root entry (`exports["."]` with `types` +
+`import`, plus `main`/`types` fallbacks; ESM-only, Node.js >= 22). `tsconfig.build.json` emits
+`.d.ts` declarations next to `dist/` (covered by `files: ["dist"]`).
+
+- `src/facade.ts` owns `runSmokehouse(options)`: it resolves the config input (`config` |
+  `manifest` | `configPath`/`srcDir`), loads env sources/variables, applies `task` filtering and
+  wires the real `RunnerDeps` (fs, spawn, fnm, release/registry indexes, backend factory, paths,
+  env, clock, parallelism, logger, signal). Every seam is injectable (`log`, `env`, `signal`,
+  `backends`, `backendOptions`, `fs`, `runner`, `nodevm`, indexes, `availableParallelism`,
+  `now`). It returns `{ outcomes, summary, ok }` with JSON-serializable `RunOutcome[]`;
+  `ok` is false when the signal is aborted. `cli.ts` only parses argv, dispatches CLI commands
+  and maps the facade result/signal to the exit code.
+- `src/index.ts` is the only public surface: facade, `loadConfig`, `ConfigError`,
+  `formatSummary`, defaults, schema rendering, assertion/stub helpers, extension contracts
+  (`RunnerBackend`, `BackendFactory`, `BackendFactoryContext`, `RunRequest`, `RunResult`,
+  `BackendProvenance`, `ContainerRuntime`, `NodeVersionManager`, `RunDeps`/`RunnerDeps` seams)
+  and the concrete implementations needed to compose them.
+- Extension contracts are experimental until 1.0; internal modules (workspace, session, reaper,
+  run lifecycle, CLI wiring) are never re-exported, and deep imports are blocked by the
+  `exports` map. `runSmoke(config, deps)` remains the advanced/test seam.
+- The `examples/e2e/cli/cli.yml` `api` task installs the packed tarball as a local stub and
+  checks both runtime `import('smokehouse')` + `runSmokehouse` and a `tsc --noEmit` consumer
+  typecheck of the shipped declarations.
+
 ## Module map
 
 | Module                | Responsibility                                                                                                                                            |
@@ -671,19 +697,21 @@ package path). There is no drift check: the published artifact is always generat
 | `fs.ts`               | `WorkspaceFs` adapter over `node:fs` (+ `copyDir`)                                                                                                        |
 | `workspace.ts`        | Run env construction, stub materialization/injection into `package.json`, `npm install`/script/command runners, failure log, artifact collection, cleanup |
 | `runner.ts`           | Orchestration: resolve stubs, resolve effective backends, group/prepare/schedule runs with concurrency, collect outcomes, provenance, summary             |
+| `facade.ts`           | `runSmokehouse(options)`: config/env/variable loading, task filter, real `RunnerDeps` wiring, `{ outcomes, summary, ok }` result                              |
+| `index.ts`            | Curated public API exports for the npm package root entry                                                                                                 |
 | `clioptions.ts`       | CLI option spec (flags, placeholders, descriptions, completion hints), CLI commands, and `--help` rendering                                               |
 | `completions.ts`      | Render bash/zsh/fish completion scripts from the CLI option/command spec                                                                                  |
 | `schema.ts`           | Render the JSON Schema for `smokehouse.yml` from `configSchema` via `z.toJSONSchema`                                                                      |
 | `init.ts`             | Starter `smokehouse.yml` template and exclusive write (never overwrites)                                                                                  |
-| `cli.ts`              | Argument/env parsing, command dispatch, wiring real dependencies (`RunnerDeps`)                                                                           |
+| `cli.ts`              | Argument/env parsing, command dispatch, signal handling; delegates runs to `runSmokehouse`                                                                |
 | `log.ts`              | `Logger`                                                                                                                                                  |
 
 All external effects are injected through `RunnerDeps`: `WorkspaceFs`, `CommandRunner`,
 `NodeVersionManager`, `NodeReleaseIndex`, `PackageManagerVersionIndex`, `PeerVersionIndex`,
 `BackendFactory`, `availableParallelism`, `Logger`, `now`, `paths`, `baseEnv`, `keepRuns`.
-Real implementations are wired in `cli.ts`; unit tests use `memfs`, fake runners, fake
-backends, fake release/package-manager/peer indexes and scripted results, never the real
-filesystem, network, real spawns, or a real browser.
+Real implementations are wired in `facade.ts` (shared by the CLI and the programmatic API);
+unit tests use `memfs`, fake runners, fake backends, fake release/package-manager/peer indexes
+and scripted results, never the real filesystem, network, real spawns, or a real browser.
 
 Removed with this model: the `command`/`project`/`page` task types and their per-type
 lifecycles, the page contract (`smoke.done()`/`smoke.fail()`, static server, `build`/`serve`/
