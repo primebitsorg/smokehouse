@@ -437,8 +437,12 @@ executes each run through a `RunnerBackend` selected per task:
     (`docker save ... | podman load`), either by name or extended through a Containerfile; the
     built-in `container` backend selection is covered with no declaration
     (`builtin-container.yml`) and with a declared `backends.container` override
-    (`container-override.yml`). All
-    host-backend self-tests (including the named host backend selection in
+    (`container-override.yml`). Non-root host mode runs the CLI self-test
+    (`examples/e2e/cli/cli.yml`, `make cli-test`) in the compose `unprivileged` service: the
+    same CLI image as uid/gid 2000 with `HOME=/home/smoke`, its own `out/unprivileged` mount
+    and dedicated named cache volumes (`smoke-unprivileged-*`, never the CI host-mounted
+    caches), so permission-dependent assertions and host-default behavior are exercised
+    without root. Other host-backend self-tests (including the named host backend selection in
     `examples/e2e/features/backends.yml`) run inside the default `smoke` service (Docker is the
     isolation boundary there); nothing from `examples/` executes on the host.
 - Runs are grouped by effective backend config; each group's `prepare` runs once before

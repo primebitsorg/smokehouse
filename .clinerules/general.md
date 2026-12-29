@@ -39,7 +39,9 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   self-contained: `src/Dockerfile` is the CLI image on `node:26-trixie-slim` (Node.js + fnm +
   rootless Podman + `buildah` + Chromium system libraries via
   `playwright@1.66.1 install-deps chromium`; default `USER root`, uid 2000 `smoke` ready for
-  nested compose extras; compose `smoke` and `nested`), and `src/Dockerfile.worker` is the
+  compose non-root services; compose `smoke`, `unprivileged` (non-root host-backend CLI
+  self-test) and `nested`; `/var/cache/smokehouse/*` dirs owned by `smoke` with `.keep`
+  markers so fresh named volumes inherit that ownership), and `src/Dockerfile.worker` is the
   worker image on `debian:trixie-slim` (`DEFAULT_CONTAINER_IMAGE`; fnm + `git` + Chromium
   system libraries derived from the same Playwright `install-deps` in a throwaway Node build
   stage; no Node.js, no smokehouse, no Podman; root, no entrypoint). Layer order keeps
@@ -55,6 +57,8 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `smoke-npm → /var/cache/smokehouse/npm` (npm `_cacache`),
   `smoke-cache → /var/cache/smokehouse/xdg` (XDG cache),
   `smoke-pm → /var/cache/smokehouse/pm`, `smoke-browsers → /var/cache/smokehouse/browsers`.
+  The `unprivileged` service uses separate named volumes (`smoke-unprivileged-*`) that are
+  never overridden by the CI host-mount cache envs (their ownership is the CI runner user).
   Per-run workspaces are never cached — removed after each run. CLI/library path defaults are
   host-neutral and resolved in `src/facade.ts`: `srcDir` cwd, `outDir`
   `<src>/.smokehouse/out`, `runsDir` `<tmpdir>/smokehouse`, overridden by `SMOKE_SRC`,
@@ -66,21 +70,25 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   auto-selection logs skipped candidates (`backend: host unavailable: …`) before the chosen
   `backend: <name> (auto-selected)` line.
 - **Examples never touch the host**: every example and self-test runs smokehouse inside
-  Docker — host-backend manifests via compose `smoke`, container-backend manifests via compose
-  `nested` (rootless Podman inside the CLI image). Host-side steps are only container
+  Docker — host-backend manifests via compose `smoke` (the CLI self-test via `unprivileged`,
+  uid 2000), container-backend manifests via compose `nested` (rootless Podman inside the CLI
+  image). Host-side steps are only container
   lifecycle (`deps`, `pack`, `build`, `ci-images`, save/load). Never mount the Docker socket
   into a smokehouse container. One feature per self-test manifest, grouped by meaning in
   `examples/e2e/<group>/` (`cli`, `features`, `container-backend`); no "everything" manifests.
-- **Self-tests cover host defaults**: the CLI self-test (`examples/e2e/cli/cli.yml`) declares
-  `SMOKE_SRC`/`SMOKE_OUT`/`SMOKE_RUNS: null` in the task `env:` (unset markers) so the nested
-  installed binary sees no path variables, and asserts cwd discovery, `.smokehouse/out` and the
-  unwritable-path error; never rely on the image's env to cover path defaults.
+- **Self-tests cover host defaults without root**: the CLI self-test
+  (`examples/e2e/cli/cli.yml`, `make cli-test`) runs in the `unprivileged` compose service as
+  uid/gid 2000 (so root-only permission bugs fail), declares `SMOKE_SRC`/`SMOKE_OUT`/`SMOKE_RUNS:
+  null` in the task `env:` (unset markers) so the nested installed binary sees no path
+  variables, and asserts cwd discovery, `.smokehouse/out` and the unwritable-path error; never
+  rely on the image's env to cover path defaults.
 - **Host-manageable output**: smokehouse normalizes everything it copies into `$SMOKE_OUT`
   (artifacts and `smokehouse.log`): it chowns the run output tree to the `out` directory's
   owner when privileged (containers running as root), otherwise it chmods the copied
   directories 0777 (rootless `nested` uid 2000) so the host user can always `rm -rf out`.
-  Targets pre-create `out` as the host user and delete only fixed repo paths (`out`,
-  `out/nested`); never mount arbitrary host paths into root containers for cleanup. Shell
+  Targets pre-create `out` as the host user (chmod 0777 for non-root `nested`/`unprivileged`
+  output dirs) and delete only fixed repo paths (`out`, `out/nested`, `out/unprivileged`);
+  never mount arbitrary host paths into root containers for cleanup. Shell
   orchestration lives in `scripts/run-configs.sh`; the Makefile stays a thin target menu.
 
 ## Runner mechanics

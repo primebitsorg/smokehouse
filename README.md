@@ -304,7 +304,7 @@ Two images are published to GitHub Container Registry with the same tag scheme:
 
 | Image  | Repository                            | Contents and role                                                                                                                                                                                                |
 | ------ | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| CLI    | `ghcr.io/primebitsorg/smokehouse`     | `smokehouse` itself: Node.js, fnm, rootless [Podman](https://podman.io/) (nested container-backend runs) and Chromium system libraries. Used by `docker run`, compose `smoke`, CI and end users.                  |
+| CLI    | `ghcr.io/primebitsorg/smokehouse`     | `smokehouse` itself: Node.js, fnm, rootless [Podman](https://podman.io/) (nested container-backend runs) and Chromium system libraries. Used by `docker run`, compose `smoke`/`unprivileged`/`nested`, CI and end users. |
 | Worker | `ghcr.io/primebitsorg/smokehouse-worker` | Default task environment for the `container` backend (`DEFAULT_CONTAINER_IMAGE`): Debian slim, fnm and Chromium system libraries. No Node.js, no smokehouse, no Podman — the CLI drives it via `exec`.          |
 
 | Tag              | Meaning                                                                | Moves?                  |

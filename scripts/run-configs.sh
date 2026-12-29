@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Run smokehouse configs inside the compose stack.
 #
-#   run-configs.sh host <config...>    run in the `smoke` service (host backend)
-#   run-configs.sh nested <config...>  run in the `nested` service (rootless
-#                                      Podman inside the CLI container), with
-#                                      the worker image built/loaded once
+#   run-configs.sh host <config...>          run in the `smoke` service (host backend)
+#   run-configs.sh unprivileged <config...>  run in the `unprivileged` service
+#                                            (host backend as uid 2000)
+#   run-configs.sh nested <config...>        run in the `nested` service (rootless
+#                                            Podman inside the CLI container), with
+#                                            the worker image built/loaded once
 #
 # Config paths are relative to examples/ (with or without the `examples/`
 # prefix), e.g. `e2e/features/expect.yml`. Set SKIP_IMAGE_BUILD=1 when the
@@ -15,13 +17,13 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$script_dir/.."
 
 mode="${1:-}"
-if [ "$mode" != "host" ] && [ "$mode" != "nested" ]; then
-	echo "usage: $0 <host|nested> <config...>" >&2
+if [ "$mode" != "host" ] && [ "$mode" != "unprivileged" ] && [ "$mode" != "nested" ]; then
+	echo "usage: $0 <host|unprivileged|nested> <config...>" >&2
 	exit 2
 fi
 shift
 if [ "$#" -eq 0 ]; then
-	echo "usage: $0 <host|nested> <config...>" >&2
+	echo "usage: $0 <host|unprivileged|nested> <config...>" >&2
 	exit 2
 fi
 
@@ -35,6 +37,12 @@ normalize() {
 }
 
 mkdir -p out
+
+if [ "$mode" = "unprivileged" ]; then
+	rm -rf out/unprivileged
+	mkdir -p out/unprivileged
+	chmod 0777 out/unprivileged
+fi
 
 if [ "$mode" = "nested" ]; then
 	if [ -z "${SKIP_IMAGE_BUILD:-}" ]; then
@@ -60,6 +68,12 @@ for config in "$@"; do
 			docker compose run --rm --build -T smoke --config "$container_config"
 		else
 			docker compose run --rm -T smoke --config "$container_config"
+		fi
+	elif [ "$mode" = "unprivileged" ]; then
+		if [ -z "${SKIP_IMAGE_BUILD:-}" ]; then
+			docker compose run --rm --build -T unprivileged --config "$container_config"
+		else
+			docker compose run --rm -T unprivileged --config "$container_config"
 		fi
 	else
 		docker compose run --rm -T nested --config "$container_config"

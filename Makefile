@@ -37,9 +37,10 @@ pack: node_modules
 	mv $(ARTIFACTS_DIR)/smokehouse-*.tgz $(ARTIFACTS_DIR)/smokehouse.tgz
 
 # CLI self-test: install the packed tarball as a global stub and assert the
-# installed binary inside the smokehouse container.
+# installed binary as the unprivileged container user (uid 2000), so
+# permission-dependent behavior is exercised without root.
 cli-test: pack
-	bash scripts/run-configs.sh host e2e/cli/cli.yml
+	bash scripts/run-configs.sh unprivileged e2e/cli/cli.yml
 
 # User-facing showcase (examples/smokehouse.yml) in the CLI container.
 e2e: deps
