@@ -63,6 +63,10 @@ export const CLI_OPTIONS: readonly CliOption[] = [
 		name: 'flush-cache',
 		description: "Remove the environment's cache volumes before running",
 	},
+	{
+		name: 'debug',
+		description: 'Log each intermediate step and its duration',
+	},
 	// Never name a CLI option like Node's pre-scanned argv flags
 	// (`--env-file`, `--env-file-if-exists`): Node 22/24 scan the whole argv,
 	// including the script path and its arguments, and act on them before the
@@ -78,6 +82,11 @@ export const CLI_OPTIONS: readonly CliOption[] = [
 		placeholder: '<name[=value]>',
 		description:
 			'Set a run env variable; without "=value" reads the environment (repeatable)',
+	},
+	{
+		name: 'version',
+		short: 'v',
+		description: 'Print the smokehouse version',
 	},
 	{
 		name: 'help',

@@ -20,6 +20,7 @@ import type {
 	Task,
 } from './config.js';
 import type { RunnerDeps } from './context.js';
+import { debugOf } from './debug.js';
 import {
 	formatMatrixTag,
 	resolveMatrixCombinations,
@@ -159,6 +160,7 @@ export async function runSmoke(
 	if (deps.signal?.aborted) {
 		return [];
 	}
+	const debug = debugOf(deps.debug);
 	if (deps.paths.outDir !== null) {
 		await ensureCreatableDir(deps.fs, deps.paths.outDir, {
 			label: 'output directory',
@@ -173,7 +175,9 @@ export async function runSmoke(
 	});
 	let releases: NodeRelease[];
 	try {
-		releases = await deps.nodeReleases.list();
+		releases = await debug.step('fetch node release index', () =>
+			deps.nodeReleases.list(),
+		);
 	} catch (caught) {
 		if (deps.signal?.aborted) {
 			return [];
@@ -212,7 +216,9 @@ export async function runSmoke(
 		try {
 			managerReleases.set(
 				name,
-				await deps.packageManagerVersions.list(name),
+				await debug.step(`fetch package manager versions ${name}`, () =>
+					deps.packageManagerVersions.list(name),
+				),
 			);
 		} catch (caught) {
 			if (deps.signal?.aborted) {
@@ -239,7 +245,9 @@ export async function runSmoke(
 		try {
 			peerVersionsByPackage.set(
 				name,
-				await deps.peerVersions.listVersions(name),
+				await debug.step(`fetch peer versions ${name}`, () =>
+					deps.peerVersions.listVersions(name),
+				),
 			);
 		} catch (caught) {
 			if (deps.signal?.aborted) {
@@ -275,6 +283,7 @@ export async function runSmoke(
 		log: deps.log,
 		keepRuns: deps.keepRuns,
 		signal: deps.signal,
+		debug: deps.debug,
 		runner: deps.runner,
 		now: deps.now,
 		availableParallelism: deps.availableParallelism,
@@ -554,9 +563,13 @@ export async function runSmoke(
 				return [];
 			}
 			try {
-				await group.backend.prepare(
-					group.items.map((item) => item.request),
-					{ signal: deps.signal, log: deps.log },
+				await debug.step(
+					`prepare backend ${group.effective.name}`,
+					() =>
+						group.backend.prepare(
+							group.items.map((item) => item.request),
+							{ signal: deps.signal, log: deps.log },
+						),
 				);
 			} catch (caught) {
 				if (deps.signal?.aborted) {
@@ -605,10 +618,14 @@ export async function runSmoke(
 			let error: string | null = null;
 			let provenance: BackendProvenance | null = null;
 			try {
-				const result = await group.backend.execute(item.request, {
-					signal: deps.signal,
-					log: deps.log,
-				});
+				const result = await debug.step(
+					`run ${item.entry.runSlug}: execute`,
+					() =>
+						group.backend.execute(item.request, {
+							signal: deps.signal,
+							log: deps.log,
+						}),
+				);
 				error = result.error;
 				provenance = result.provenance;
 			} catch (caught) {
@@ -669,8 +686,8 @@ export async function runSmoke(
 		await Promise.all(groups.map((group) => runGroup(group)));
 	} finally {
 		deps.signal?.removeEventListener('abort', onAbort);
-		await Promise.allSettled(
-			groups.map((group) => group.backend.dispose()),
+		await debug.step('dispose backends', () =>
+			Promise.allSettled(groups.map((group) => group.backend.dispose())),
 		);
 	}
 	return outcomes.filter(

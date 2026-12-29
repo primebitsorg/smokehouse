@@ -8,6 +8,7 @@ import {
 	type BackendFactoryOptions,
 } from './containerbackend.js';
 import type { BackendConfig } from './config.js';
+import { debugOf } from './debug.js';
 import { ConfigError } from './errors.js';
 import { HostBackend } from './hostbackend.js';
 import {
@@ -71,12 +72,16 @@ export async function selectDefaultBackend(
 	input: DefaultBackendSelectionInput,
 ): Promise<DefaultBackendSelection> {
 	const { factory, context, backends, signal } = input;
+	const debug = debugOf(context.debug);
 	const preference = input.preference ?? DEFAULT_BACKEND_PREFERENCE;
 	const failures: DefaultBackendFailure[] = [];
 	for (const name of preference) {
 		const effective = builtinBackendEffective(name, backends);
 		const backend = factory.create(effective, context);
-		const availability = await backend.checkAvailability(signal);
+		const availability = await debug.step(
+			`backend availability probe: ${name}`,
+			() => backend.checkAvailability(signal),
+		);
 		if (availability.available) {
 			context.log.line(`backend: ${name} (auto-selected)`);
 			return { effective, backend };

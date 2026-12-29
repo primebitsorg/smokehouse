@@ -14,6 +14,7 @@ import type {
 	RunnerBackend,
 } from './backend.js';
 import type { ContainerBackendConfig } from './config.js';
+import { debugOf, type Debug } from './debug.js';
 import { ConfigError } from './errors.js';
 import {
 	CONTAINER_GLOBAL_DIR,
@@ -203,6 +204,8 @@ const createContainerNodeVersionManager = (
 export class ContainerBackend implements RunnerBackend {
 	public capabilities: BackendCapabilities;
 
+	private readonly debug: Debug;
+
 	private provenance: BackendProvenance;
 
 	private readonly config: ContainerBackendConfig;
@@ -254,6 +257,7 @@ export class ContainerBackend implements RunnerBackend {
 		}
 		this.config = config;
 		this.options = options;
+		this.debug = debugOf(context.debug);
 		this.runtimeFactory =
 			options.createContainerRuntime ?? createCliContainerRuntime;
 		this.reaperFactory = options.reaperFactory ?? launchReaper;
@@ -382,7 +386,9 @@ export class ContainerBackend implements RunnerBackend {
 				runner: this.context.runner,
 				baseEnv: this.context.baseEnv,
 			});
-			const probe = await runtime.probe(this.operationOptions(signal));
+			const probe = await this.debug.step(`container probe ${name}`, () =>
+				runtime.probe(this.operationOptions(signal)),
+			);
 			return { runtime, probe };
 		};
 		const describeFailure = (
@@ -494,11 +500,15 @@ export class ContainerBackend implements RunnerBackend {
 				log.line(chunk);
 			};
 			try {
-				const info = await runtime.ensureImage(ref, {
-					timeoutMs: IMAGE_PULL_TIMEOUT_MS,
-					signal,
-					onOutput,
-				});
+				const info = await this.debug.step(
+					`container: ensure image ${ref}`,
+					() =>
+						runtime.ensureImage(ref, {
+							timeoutMs: IMAGE_PULL_TIMEOUT_MS,
+							signal,
+							onOutput,
+						}),
+				);
 				return { ref, info };
 			} catch (error) {
 				throw this.imageFailure('pull', ref, error, signal, streamed);
@@ -517,18 +527,22 @@ export class ContainerBackend implements RunnerBackend {
 			log.line(chunk);
 		};
 		try {
-			const info = await runtime.buildImage(
-				{
-					containerfile,
-					context,
-					buildArgs: environment.buildArgs,
-					tag,
-				},
-				{
-					timeoutMs: IMAGE_BUILD_TIMEOUT_MS,
-					signal,
-					onOutput,
-				},
+			const info = await this.debug.step(
+				`container: build image ${tag}`,
+				() =>
+					runtime.buildImage(
+						{
+							containerfile,
+							context,
+							buildArgs: environment.buildArgs,
+							tag,
+						},
+						{
+							timeoutMs: IMAGE_BUILD_TIMEOUT_MS,
+							signal,
+							onOutput,
+						},
+					),
 			);
 			return { ref: tag, info };
 		} catch (error) {
@@ -656,10 +670,14 @@ export class ContainerBackend implements RunnerBackend {
 			if (mount.kind !== 'volume') {
 				continue;
 			}
-			await runtime.ensureVolume(
-				mount.volume,
-				{},
-				this.operationOptions(signal),
+			await this.debug.step(
+				`container: ensure user volume ${mount.volume}`,
+				() =>
+					runtime.ensureVolume(
+						mount.volume,
+						{},
+						this.operationOptions(signal),
+					),
 			);
 		}
 	}
@@ -690,15 +708,19 @@ export class ContainerBackend implements RunnerBackend {
 		}
 		const env = this.containerBaseEnv();
 		for (const version of versions) {
-			const result = await runtime.execInContainer(
-				containerId,
-				['fnm', 'install', version],
-				{
-					cwd: CONTAINER_TMP_DIR,
-					env,
-					timeoutMs: PROVISION_TIMEOUT_MS,
-					signal: options.signal,
-				},
+			const result = await this.debug.step(
+				`container: fnm install ${version}`,
+				() =>
+					runtime.execInContainer(
+						containerId,
+						['fnm', 'install', version],
+						{
+							cwd: CONTAINER_TMP_DIR,
+							env,
+							timeoutMs: PROVISION_TIMEOUT_MS,
+							signal: options.signal,
+						},
+					),
 			);
 			if (result.exitCode !== 0) {
 				throw new Error(
@@ -715,15 +737,19 @@ export class ContainerBackend implements RunnerBackend {
 				'.bin',
 				manager.name,
 			);
-			const check = await runtime.execInContainer(
-				containerId,
-				['test', '-x', binPath],
-				{
-					cwd: CONTAINER_TMP_DIR,
-					env: { PATH: this.containerPath() },
-					timeoutMs: this.context.defaultTimeoutMs,
-					signal: options.signal,
-				},
+			const check = await this.debug.step(
+				`container: check package manager ${manager.name}@${manager.version}`,
+				() =>
+					runtime.execInContainer(
+						containerId,
+						['test', '-x', binPath],
+						{
+							cwd: CONTAINER_TMP_DIR,
+							env: { PATH: this.containerPath() },
+							timeoutMs: this.context.defaultTimeoutMs,
+							signal: options.signal,
+						},
+					),
 			);
 			if (check.exitCode === 0) {
 				continue;
@@ -734,27 +760,31 @@ export class ContainerBackend implements RunnerBackend {
 					'No Node.js version available to install package managers',
 				);
 			}
-			const result = await runtime.execInContainer(
-				containerId,
-				[
-					'fnm',
-					'exec',
-					`--using=${nodeVersion}`,
-					'--',
-					'npm',
-					'install',
-					'--prefix',
-					pmDir,
-					packageManagerRegistrySpec(manager.name, manager.version),
-					'--no-audit',
-					'--no-fund',
-				],
-				{
-					cwd: CONTAINER_TMP_DIR,
-					env,
-					timeoutMs: PROVISION_TIMEOUT_MS,
-					signal: options.signal,
-				},
+			const result = await this.debug.step(
+				`container: install package manager ${manager.name}@${manager.version}`,
+				() =>
+					runtime.execInContainer(
+						containerId,
+						[
+							'fnm',
+							'exec',
+							`--using=${nodeVersion}`,
+							'--',
+							'npm',
+							'install',
+							'--prefix',
+							pmDir,
+							packageManagerRegistrySpec(manager.name, manager.version),
+							'--no-audit',
+							'--no-fund',
+						],
+						{
+							cwd: CONTAINER_TMP_DIR,
+							env,
+							timeoutMs: PROVISION_TIMEOUT_MS,
+							signal: options.signal,
+						},
+					),
 			);
 			if (result.exitCode !== 0) {
 				throw new Error(
@@ -798,49 +828,61 @@ export class ContainerBackend implements RunnerBackend {
 				: { imageDigest: image.info.digest }),
 		};
 		const bootId = await this.readBootId();
-		await cleanupStaleContainers({
-			fs: this.context.fs,
-			runtime,
-			sessionRoot: this.sessionRoot,
-			bootId,
-			isProcessAlive: this.isProcessAlive,
-			log,
-			timeoutMs: this.context.defaultTimeoutMs,
-			signal,
-		});
+		await this.debug.step('container: cleanup stale containers', () =>
+			cleanupStaleContainers({
+				fs: this.context.fs,
+				runtime,
+				sessionRoot: this.sessionRoot,
+				bootId,
+				isProcessAlive: this.isProcessAlive,
+				log,
+				timeoutMs: this.context.defaultTimeoutMs,
+				signal,
+			}),
+		);
 		const session = new ContainerSession(this.context.fs, {
 			rootDir: this.sessionRoot,
 			bootId,
 			pid: process.pid,
 			now: this.context.now,
 		});
-		await session.start();
+		await this.debug.step('container: start session', () => session.start());
 		this.session = session;
-		this.reaper = await this.reaperFactory({
-			runtimeName: name,
-			sessionDir: session.dir,
-			sessionId: session.id,
-			baseEnv: this.context.baseEnv,
-		});
+		this.reaper = await this.debug.step(
+			'container: start reaper',
+			() =>
+				this.reaperFactory({
+					runtimeName: name,
+					sessionDir: session.dir,
+					sessionId: session.id,
+					baseEnv: this.context.baseEnv,
+				}),
+		);
 		await this.ensureUserVolumes(signal);
 		if (this.cacheEnabled()) {
 			if (this.options.flushCache === true) {
-				await runtime.removeVolumesByLabel(
-					{ [CACHE_ENV_LABEL]: this.effective.configKey },
-					this.operationOptions(signal),
+				await this.debug.step('container: flush cache volumes', () =>
+					runtime.removeVolumesByLabel(
+						{ [CACHE_ENV_LABEL]: this.effective.configKey },
+						this.operationOptions(signal),
+					),
 				);
 			}
 			const names = this.volumeNames();
 			for (const kind of CACHE_KINDS) {
-				await runtime.ensureVolume(
-					names[kind],
-					{
-						[MANAGED_LABEL]: 'true',
-						[CACHE_LABEL]: 'true',
-						[CACHE_ENV_LABEL]: this.effective.configKey,
-						[CACHE_KIND_LABEL]: kind,
-					},
-					this.operationOptions(signal),
+				await this.debug.step(
+					`container: ensure cache volume ${kind}`,
+					() =>
+						runtime.ensureVolume(
+							names[kind],
+							{
+								[MANAGED_LABEL]: 'true',
+								[CACHE_LABEL]: 'true',
+								[CACHE_ENV_LABEL]: this.effective.configKey,
+								[CACHE_KIND_LABEL]: kind,
+							},
+							this.operationOptions(signal),
+						),
 				);
 			}
 			this.cacheVolumeNames = names;
@@ -875,19 +917,20 @@ export class ContainerBackend implements RunnerBackend {
 			entrypoint: '/bin/sleep',
 			command: ['infinity'],
 		};
-		const id = await runtime.createContainer(
-			spec,
-			this.operationOptions(options.signal),
+		const id = await this.debug.step('container: provisioning create', () =>
+			runtime.createContainer(spec, this.operationOptions(options.signal)),
 		);
 		this.activeContainers.add(id);
 		await session.recordContainer({ id, name, runSlug: 'provision' });
 		try {
-			await runtime.startContainer(id, this.operationOptions(options.signal));
+			await this.debug.step('container: provisioning start', () =>
+				runtime.startContainer(id, this.operationOptions(options.signal)),
+			);
 			await this.ensureToolchainInContainer(id, runs, {
 				signal: options.signal,
 			});
 		} finally {
-			await this.teardownContainer(id, options.log);
+			await this.teardownContainer(id, options.log, 'provision');
 			this.activeContainers.delete(id);
 			try {
 				await session.removeContainer(id);
@@ -928,6 +971,7 @@ export class ContainerBackend implements RunnerBackend {
 			log: options.log,
 			keepRuns: this.context.keepRuns,
 			signal: options.signal,
+			debug: this.context.debug,
 		};
 		const ctx = createRunContext(
 			runDeps,
@@ -936,12 +980,15 @@ export class ContainerBackend implements RunnerBackend {
 			runPaths,
 		);
 		const operationOptions = this.operationOptions(options.signal);
+		const runDebug = `run ${request.runSlug}`;
 		let failure: unknown = null;
 		try {
 			await prepareRunWorkspace(ctx);
-			await ctx.deps.fs.mkdirp(runPaths.artifactRoot);
-			await ctx.deps.fs.mkdirp(hostRunDir(runPaths, 'global'));
-			await ctx.deps.fs.mkdirp(hostRunDir(runPaths, 'home'));
+			await this.debug.step(`${runDebug}: prepare run dirs`, async () => {
+				await ctx.deps.fs.mkdirp(runPaths.artifactRoot);
+				await ctx.deps.fs.mkdirp(hostRunDir(runPaths, 'global'));
+				await ctx.deps.fs.mkdirp(hostRunDir(runPaths, 'home'));
+			});
 			await stageRunFiles(ctx);
 			const name = this.containerName(request.runSlug);
 			const labels = session.labels({ [RUN_LABEL]: request.runSlug });
@@ -956,7 +1003,10 @@ export class ContainerBackend implements RunnerBackend {
 				entrypoint: '/bin/sleep',
 				command: ['infinity'],
 			};
-			const id = await runtime.createContainer(spec, operationOptions);
+			const id = await this.debug.step(
+				`${runDebug}: container create`,
+				() => runtime.createContainer(spec, operationOptions),
+			);
 			containerId = id;
 			this.activeContainers.add(id);
 			await session.recordContainer({
@@ -964,13 +1014,17 @@ export class ContainerBackend implements RunnerBackend {
 				name,
 				runSlug: request.runSlug,
 			});
-			await runtime.copyIntoContainer(
-				id,
-				path.resolve(path.posix.join(runPaths.runDir, 'container')),
-				CONTAINER_WORKSPACE_ROOT,
-				operationOptions,
+			await this.debug.step(`${runDebug}: container copy in`, () =>
+				runtime.copyIntoContainer(
+					id,
+					path.resolve(path.posix.join(runPaths.runDir, 'container')),
+					CONTAINER_WORKSPACE_ROOT,
+					operationOptions,
+				),
 			);
-			await runtime.startContainer(id, operationOptions);
+			await this.debug.step(`${runDebug}: container start`, () =>
+				runtime.startContainer(id, operationOptions),
+			);
 			if (!this.cacheEnabled()) {
 				await this.ensureToolchainInContainer(id, [containerRequest], {
 					signal: options.signal,
@@ -997,7 +1051,7 @@ export class ContainerBackend implements RunnerBackend {
 		} finally {
 			if (containerId !== null) {
 				const id = containerId;
-				await this.teardownContainer(id, options.log);
+				await this.teardownContainer(id, options.log, runDebug);
 				this.activeContainers.delete(id);
 				try {
 					await session.removeContainer(id);
@@ -1104,38 +1158,46 @@ export class ContainerBackend implements RunnerBackend {
 			return;
 		}
 		const runtime = this.requireRuntime();
-		for (const relative of ctx.task.artifacts) {
-			const source = path.posix.join(CONTAINER_WORK_DIR, relative);
-			try {
-				const check = await runtime.execInContainer(
-					containerId,
-					['test', '-e', source],
-					{
-						cwd: CONTAINER_TMP_DIR,
-						env: { PATH: this.containerPath() },
-						timeoutMs: this.context.defaultTimeoutMs,
-					},
-				);
-				if (check.exitCode !== 0) {
-					ctx.log.line(`artifacts: ${relative} not found, skipped`);
-					continue;
+		await this.debug.step(
+			`run ${path.posix.basename(ctx.paths.runDir)}: collect artifacts`,
+			async () => {
+				for (const relative of ctx.task.artifacts) {
+					const source = path.posix.join(CONTAINER_WORK_DIR, relative);
+					try {
+						const check = await runtime.execInContainer(
+							containerId,
+							['test', '-e', source],
+							{
+								cwd: CONTAINER_TMP_DIR,
+								env: { PATH: this.containerPath() },
+								timeoutMs: this.context.defaultTimeoutMs,
+							},
+						);
+						if (check.exitCode !== 0) {
+							ctx.log.line(`artifacts: ${relative} not found, skipped`);
+							continue;
+						}
+						const destination = path.posix.join(
+							ctx.paths.artifactRoot,
+							relative,
+						);
+						await ctx.deps.fs.rmrf(destination);
+						await ctx.deps.fs.mkdirp(path.posix.dirname(destination));
+						await runtime.copyFromContainer(
+							containerId,
+							source,
+							path.resolve(destination),
+							this.operationOptions(),
+						);
+						ctx.log.line(`artifacts: ${relative} saved to ${destination}`);
+					} catch (error) {
+						ctx.log.line(
+							`artifacts: failed to copy ${relative}: ${error instanceof Error ? error.message : String(error)}`,
+						);
+					}
 				}
-				const destination = path.posix.join(ctx.paths.artifactRoot, relative);
-				await ctx.deps.fs.rmrf(destination);
-				await ctx.deps.fs.mkdirp(path.posix.dirname(destination));
-				await runtime.copyFromContainer(
-					containerId,
-					source,
-					path.resolve(destination),
-					this.operationOptions(),
-				);
-				ctx.log.line(`artifacts: ${relative} saved to ${destination}`);
-			} catch (error) {
-				ctx.log.line(
-					`artifacts: failed to copy ${relative}: ${error instanceof Error ? error.message : String(error)}`,
-				);
-			}
-		}
+			},
+		);
 	}
 
 	private async exportWorkdir(
@@ -1144,12 +1206,17 @@ export class ContainerBackend implements RunnerBackend {
 		log: { line(text: string): void },
 	): Promise<void> {
 		try {
-			await ctx.deps.fs.rmrf(ctx.paths.workDir);
-			await this.requireRuntime().copyFromContainer(
-				containerId,
-				CONTAINER_WORK_DIR,
-				path.resolve(ctx.paths.workDir),
-				this.operationOptions(),
+			await this.debug.step(
+				`run ${path.posix.basename(ctx.paths.runDir)}: export workdir`,
+				async () => {
+					await ctx.deps.fs.rmrf(ctx.paths.workDir);
+					await this.requireRuntime().copyFromContainer(
+						containerId,
+						CONTAINER_WORK_DIR,
+						path.resolve(ctx.paths.workDir),
+						this.operationOptions(),
+					);
+				},
 			);
 		} catch (error) {
 			log.line(
@@ -1161,24 +1228,27 @@ export class ContainerBackend implements RunnerBackend {
 	private async teardownContainer(
 		id: string,
 		log: { line(text: string): void },
+		label = `container ${id.slice(0, 12)}`,
 	): Promise<void> {
 		const runtime = this.runtime;
 		if (runtime === null) {
 			return;
 		}
 		const options = this.operationOptions();
+		// Task and provisioning containers run `/bin/sleep infinity` as PID 1,
+		// which ignores SIGTERM, so `stop --time 5` always burns the full grace
+		// period. They have nothing to flush — kill immediately, then remove.
 		try {
-			await runtime.stopContainer(id, options);
-		} catch {
-			// Container may already be stopped.
-		}
-		try {
-			await runtime.killContainer(id, options);
+			await this.debug.step(`${label}: container kill`, () =>
+				runtime.killContainer(id, options),
+			);
 		} catch {
 			// Container may already be gone.
 		}
 		try {
-			await runtime.removeContainer(id, options);
+			await this.debug.step(`${label}: container remove`, () =>
+				runtime.removeContainer(id, options),
+			);
 		} catch (error) {
 			log.line(
 				`container cleanup failed for ${id}: ${error instanceof Error ? error.message : String(error)}`,
@@ -1217,11 +1287,15 @@ export class ContainerBackend implements RunnerBackend {
 			}
 		}
 		if (this.reaper !== null) {
-			await this.reaper.stop();
+			await this.debug.step('container: stop reaper', () =>
+				this.reaper?.stop(),
+			);
 			this.reaper = null;
 		}
 		if (this.session !== null) {
-			await this.session.stop();
+			await this.debug.step('container: stop session', () =>
+				this.session?.stop(),
+			);
 			this.session = null;
 		}
 	}

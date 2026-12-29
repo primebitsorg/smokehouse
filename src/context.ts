@@ -3,6 +3,7 @@ import type { Transcript } from './assertions.js';
 import type { BackendFactory } from './backend.js';
 import type { CommandRunner } from './command.js';
 import type { Task } from './config.js';
+import type { Debug } from './debug.js';
 import type { WorkspaceFs } from './fs.js';
 import type { Logger } from './log.js';
 import type { MatrixValue } from './matrix.js';
@@ -31,6 +32,8 @@ export type RunDeps = {
 	log: Logger;
 	keepRuns: boolean;
 	signal?: AbortSignal;
+	/** Verbose timing logger (`--debug`); no-op when omitted. */
+	debug?: Debug;
 };
 
 export type RunnerDeps = RunDeps & {

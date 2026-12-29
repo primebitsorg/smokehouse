@@ -111,6 +111,7 @@ RUN --mount=type=cache,target=/var/cache/smokehouse/npm \
 	&& rm -rf /app/pack
 
 RUN smokehouse --help | grep -q 'Usage:' \
+	&& smokehouse --version | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+' \
 	&& smokehouse completion bash | grep -q 'complete -F _smokehouse smokehouse' \
 	&& smokehouse schema | grep -q '"tasks"' \
 	&& smokehouse init \

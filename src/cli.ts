@@ -15,6 +15,7 @@ import { createNodeFs } from './fs.js';
 import { MANIFEST_FILE_NAME, writeStarterManifest } from './init.js';
 import { renderConfigSchema } from './schema.js';
 import type { CliEnvAssignment } from './variables.js';
+import { readPackageVersion } from './version.js';
 
 export type CliOptions = {
 	command: 'run' | CliCommandName;
@@ -32,8 +33,10 @@ export type CliOptions = {
 	noCache: boolean;
 	noOutput: boolean;
 	flushCache: boolean;
+	debug: boolean;
 	envFiles: string[];
 	env: CliEnvAssignment[];
+	version: boolean;
 	help: boolean;
 };
 
@@ -54,8 +57,10 @@ export function parseCliArgs(argv: string[]): CliOptions {
 		noCache: false,
 		noOutput: false,
 		flushCache: false,
+		debug: false,
 		envFiles: [],
 		env: [],
+		version: false,
 		help: false,
 	};
 	const positionals: string[] = [];
@@ -65,6 +70,10 @@ export function parseCliArgs(argv: string[]): CliOptions {
 			case '-h':
 			case '--help':
 				options.help = true;
+				break;
+			case '-v':
+			case '--version':
+				options.version = true;
 				break;
 			case '--config': {
 				const value = argv[++index];
@@ -97,6 +106,9 @@ export function parseCliArgs(argv: string[]): CliOptions {
 				break;
 			case '--flush-cache':
 				options.flushCache = true;
+				break;
+			case '--debug':
+				options.debug = true;
 				break;
 			case '--env-files': {
 				const value = argv[++index];
@@ -156,8 +168,13 @@ export function parseCliArgs(argv: string[]): CliOptions {
 export async function main(
 	argv: string[],
 	env: Record<string, string | undefined> = process.env,
+	readVersion: () => string = () => readPackageVersion(),
 ): Promise<number> {
 	const options = parseCliArgs(argv);
+	if (options.version) {
+		console.log(readVersion());
+		return 0;
+	}
 	if (options.help) {
 		console.log(renderHelp());
 		return 0;
@@ -208,6 +225,7 @@ export async function main(
 			noCache: options.noCache,
 			noOutput: options.noOutput,
 			flushCache: options.flushCache,
+			debug: options.debug,
 			env,
 			envFiles: options.envFiles,
 			envAssignments: options.env,

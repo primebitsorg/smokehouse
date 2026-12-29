@@ -11,6 +11,7 @@ import {
 } from './configloader.js';
 import type { BackendFactoryOptions } from './containerbackend.js';
 import { ConfigError } from './errors.js';
+import { createDebug } from './debug.js';
 import { createNodeFs, type WorkspaceFs } from './fs.js';
 import { createLogger, type Logger } from './log.js';
 import {
@@ -77,6 +78,8 @@ export type RunSmokehouseCommonOptions = {
 	signal?: AbortSignal;
 	/** Log sink; defaults to one line per call on `console.log`. */
 	log?: RunSmokehouseLog;
+	/** Log each intermediate step with its duration (`--debug`). */
+	debug?: boolean;
 	/** Full backend factory override (extension seam). */
 	backends?: BackendFactory;
 	/** Options for the built-in backend factory (container runtime, reaper, cache flags). */
@@ -148,6 +151,8 @@ export async function runSmokehouse(
 
 	const env = options.env ?? process.env;
 	const log = resolveLogger(options.log);
+	const now = options.now ?? (() => Date.now());
+	const debug = createDebug(log, now, options.debug === true);
 	const fs = options.fs ?? createNodeFs();
 	const srcDir = options.srcDir ?? env.SMOKE_SRC ?? process.cwd();
 	const outDir =
@@ -161,39 +166,53 @@ export async function runSmokehouse(
 		env.SMOKE_RUNS ??
 		path.posix.join(tmpdir(), 'smokehouse');
 
-	let config: SmokeConfig;
-	let manifestDir: string;
-	if (configInput !== undefined) {
-		config = configInput;
-		manifestDir = options.manifestDir ?? srcDir;
-	} else if (manifestInput !== undefined) {
-		config = loadConfig(manifestInput);
-		manifestDir = options.manifestDir ?? srcDir;
-	} else {
-		const loaded = await loadSmokehouseConfig({
-			fs,
-			srcDir,
-			configPath: configPathInput ?? null,
-			env,
-			loadModule: options.configModuleLoader,
-		});
-		config = loaded.config;
-		manifestDir = options.manifestDir ?? path.dirname(loaded.path);
-		if (loaded.ignored.length > 0) {
-			log.line(
-				`config: using ${path.posix.basename(loaded.path)} (ignored: ${loaded.ignored.join(', ')})`,
-			);
-		}
-	}
+	const loadedConfig = await debug.step(
+		'config load',
+		async (): Promise<{ config: SmokeConfig; manifestDir: string }> => {
+			if (configInput !== undefined) {
+				return {
+					config: configInput,
+					manifestDir: options.manifestDir ?? srcDir,
+				};
+			}
+			if (manifestInput !== undefined) {
+				return {
+					config: loadConfig(manifestInput),
+					manifestDir: options.manifestDir ?? srcDir,
+				};
+			}
+			const loaded = await loadSmokehouseConfig({
+				fs,
+				srcDir,
+				configPath: configPathInput ?? null,
+				env,
+				loadModule: options.configModuleLoader,
+			});
+			if (loaded.ignored.length > 0) {
+				log.line(
+					`config: using ${path.posix.basename(loaded.path)} (ignored: ${loaded.ignored.join(', ')})`,
+				);
+			}
+			return {
+				config: loaded.config,
+				manifestDir: options.manifestDir ?? path.dirname(loaded.path),
+			};
+		},
+	);
+	const { config, manifestDir } = loadedConfig;
 
-	const sources = await loadEnvSources(config, {
-		fs,
-		manifestDir,
-		cliEnvFiles: options.envFiles ?? [],
-		cliEnv: options.envAssignments ?? [],
-		ambientEnv: env,
-	});
-	const variables = resolveConfigVariables(config, sources);
+	const sources = await debug.step('load env sources', () =>
+		loadEnvSources(config, {
+			fs,
+			manifestDir,
+			cliEnvFiles: options.envFiles ?? [],
+			cliEnv: options.envAssignments ?? [],
+			ambientEnv: env,
+		}),
+	);
+	const variables = await debug.step('resolve config variables', () =>
+		resolveConfigVariables(config, sources),
+	);
 
 	let runConfig = config;
 	if (options.task !== undefined) {
@@ -204,11 +223,12 @@ export async function runSmokehouse(
 		runConfig = { ...config, tasks };
 	}
 
-	const now = options.now ?? (() => Date.now());
 	const runner = options.runner ?? new SpawnCommandRunner();
 	const nodevm =
 		options.nodevm ??
-		new FnmNodeVersionManager(runner, env.FNM_DIR ?? null, env);
+		new FnmNodeVersionManager(runner, env.FNM_DIR ?? null, env, {
+			debug,
+		});
 	const nodeReleases =
 		options.nodeReleases ?? new HttpNodeReleaseIndex(fetchNodeJson, now);
 	const packageManagerVersions =
@@ -244,6 +264,7 @@ export async function runSmokehouse(
 		baseEnv: env,
 		log,
 		now,
+		debug,
 		keepRuns: options.keep ?? false,
 		signal: options.signal,
 		variables,

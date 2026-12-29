@@ -400,7 +400,8 @@ executes each run through a `RunnerBackend` selected per task:
     `SMOKE_SRC` = `/tmp/smokehouse/work`, `SMOKE_OUT` = `/tmp/smokehouse/out`), stream output
     into the host transcript and evaluate `expect` on the host, write the failure log on the
     host, copy declared artifacts out of the container (missing skipped, copy errors warn),
-    and always remove the container (`stop --time 5` → `kill` → `rm -f`). `network: none` /
+    and always remove the container (`kill` → `rm -f`; PID 1 is `/bin/sleep infinity`, which
+    ignores SIGTERM, so a graceful `stop` would only burn its grace period). `network: none` /
     `cache: false` follow the config for task containers; the cache provisioning container
     keeps the runtime default network (`pasta`/`bridge`) so it can install Node.js and package
     managers. With `cache: false` provisioning happens inside the task container, so a
@@ -662,6 +663,7 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `--src <dir>` / `SMOKE_SRC`   | cwd                         | Repository root to test (read-only for runs)          |
 | `--out <dir>` / `SMOKE_OUT`   | `<src>/.smokehouse/out`     | Writable output directory (artifacts, failure logs)   |
 | `--no-output`                 | off                         | Skip artifact collection and persistent output; `$SMOKE_OUT` is a run-local throwaway dir (wins over `SMOKE_OUT`; conflicts with `--out`) |
+| `--debug`                     | off                         | Log every intermediate step with its duration (`debug: <label> (<n>ms)`) for diagnosing slow runs |
 | `--runs <dir>` / `SMOKE_RUNS` | `<tmpdir>/smokehouse`       | Workspace root                                        |
 | `--keep`                      | off                         | Keep workspaces after runs                            |
 | `--task <name>`               | all                         | Run only this task                                    |
@@ -672,6 +674,7 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `completion <shell>`          | —                           | Print a completion script for `bash`, `zsh` or `fish` |
 | `init`                        | —                           | Write a starter `smokehouse.yml` in cwd (`--config` selects the path, never overwrites) |
 | `schema`                      | —                           | Print a JSON Schema (draft-07) for `smokehouse.yml`   |
+| `-v`, `--version`             | —                           | Print the smokehouse version                          |
 | `-h`, `--help`                | —                           | Usage                                                 |
 | `FNM_DIR`                     | fnm's own default on a host; `/var/cache/smokehouse/fnm` in the image | Node runtime cache |
 | `SMOKE_PM_DIR`                | `${XDG_CACHE_HOME:-$HOME/.cache}/smokehouse/pm` on a host; `/var/cache/smokehouse/pm` in the image | pnpm/Yarn prefixes |
@@ -771,6 +774,7 @@ not per-source modules: `index.js` (ESM) + `index.d.ts`, `index.cjs` (CJS) + `in
 | `completions.ts`      | Render bash/zsh/fish completion scripts from the CLI option/command spec                                                                                  |
 | `schema.ts`           | Render the JSON Schema for `smokehouse.yml` from `configSchema` via `z.toJSONSchema`                                                                      |
 | `init.ts`             | Starter `smokehouse.yml` template and exclusive write (never overwrites)                                                                                  |
+| `version.ts`          | Package version read from the `package.json` beside the module (`src/` and bundled `dist/` are both one level under the package root)                    |
 | `cli.ts`              | Argument parsing, command dispatch, signal handling; delegates runs to `runSmokehouse`                                                                   |
 | `log.ts`              | `Logger`                                                                                                                                                  |
 

@@ -104,10 +104,6 @@ export interface ContainerRuntime {
 		hostPath: string,
 		options: ContainerOperationOptions,
 	): Promise<void>;
-	stopContainer(
-		id: string,
-		options: ContainerOperationOptions,
-	): Promise<void>;
 	killContainer(
 		id: string,
 		options: ContainerOperationOptions,
@@ -484,14 +480,6 @@ export class CliContainerRuntime implements ContainerRuntime {
 			options,
 		);
 		this.requireOk(result, `Container copy out ${containerPath}`);
-	}
-
-	public async stopContainer(
-		id: string,
-		options: ContainerOperationOptions,
-	): Promise<void> {
-		const result = await this.cli(['stop', '--time', '5', id], options);
-		this.requireOk(result, `Container stop ${id}`);
 	}
 
 	public async killContainer(

@@ -14,6 +14,7 @@ import {
 	commandFailureDetail,
 	isMissingCommandFailure,
 } from './command.js';
+import { debugOf } from './debug.js';
 import type { EffectiveBackend } from './policy.js';
 import {
 	packageManagerBinPath,
@@ -100,16 +101,17 @@ export class HostBackend implements RunnerBackend {
 	private async detectAvailability(
 		signal?: AbortSignal,
 	): Promise<BackendAvailability> {
+		const debug = debugOf(this.context.debug);
 		for (const requirement of HOST_REQUIREMENTS) {
-			const result = await this.context.runner.run(
-				requirement.command,
-				['--version'],
-				{
-					cwd: '/',
-					env: this.context.baseEnv,
-					timeoutMs: this.context.defaultTimeoutMs,
-					signal,
-				},
+			const result = await debug.step(
+				`host check ${requirement.command} --version`,
+				() =>
+					this.context.runner.run(requirement.command, ['--version'], {
+						cwd: '/',
+						env: this.context.baseEnv,
+						timeoutMs: this.context.defaultTimeoutMs,
+						signal,
+					}),
 			);
 			if (result.exitCode === 0) {
 				continue;
@@ -127,6 +129,7 @@ export class HostBackend implements RunnerBackend {
 		options: BackendPrepareOptions,
 	): Promise<void> {
 		const { signal } = options;
+		const debug = debugOf(this.context.debug);
 		const availability = await this.checkAvailability(signal);
 		if (!availability.available) {
 			throw new Error(
@@ -140,7 +143,9 @@ export class HostBackend implements RunnerBackend {
 			}
 		}
 		for (const version of uniqueVersions) {
-			await this.context.nodevm.ensure(version, { signal });
+			await debug.step(`host install Node.js ${version}`, () =>
+				this.context.nodevm.ensure(version, { signal }),
+			);
 		}
 		const uniqueManagers = new Map<
 			string,
@@ -179,23 +184,27 @@ export class HostBackend implements RunnerBackend {
 				manager.name,
 				manager.version,
 			);
-			const result = await this.context.nodevm.exec(
-				nodeVersion,
-				'npm',
-				[
-					'install',
-					'--prefix',
-					prefix,
-					packageManagerRegistrySpec(manager.name, manager.version),
-					'--no-audit',
-					'--no-fund',
-				],
-				{
-					cwd: '/',
-					env: this.context.baseEnv,
-					timeoutMs: this.context.defaultTimeoutMs,
-					signal,
-				},
+			const result = await debug.step(
+				`host install ${manager.name}@${manager.version}`,
+				() =>
+					this.context.nodevm.exec(
+						nodeVersion,
+						'npm',
+						[
+							'install',
+							'--prefix',
+							prefix,
+							packageManagerRegistrySpec(manager.name, manager.version),
+							'--no-audit',
+							'--no-fund',
+						],
+						{
+							cwd: '/',
+							env: this.context.baseEnv,
+							timeoutMs: this.context.defaultTimeoutMs,
+							signal,
+						},
+					),
 			);
 			if (result.exitCode === CANCELLED_EXIT_CODE) {
 				throw new Error('cancelled');

@@ -9,7 +9,9 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 
 - The CLI package is published to npm as `smokehouse` (Apache-2.0; `bin: smokehouse ->
 dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, build,
-  `make e2e`, `make cli-test` and then `npm publish` (`prepack` rebuilds `dist/`). Two Docker
+  `make cli-test` (which packs the tarball) and then `npm publish` (`prepack` rebuilds
+  `dist/` and the JSON Schema); it does not run `make e2e` — the CI release gate covers the
+  full smoke suite (`release-image.yml` passes `smoke: true`). Two Docker
   images are published to GitHub Container Registry: the CLI `ghcr.io/primebitsorg/smokehouse`
   and the worker task environment `ghcr.io/primebitsorg/smokehouse-worker`.
 - Image tags apply to both images: `latest` = newest stable release only; `X.Y.Z` immutable +
@@ -243,7 +245,8 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   with a container env allowlist; the per-run `out`, `global` and `home` dirs are
   bind-mounted at `/tmp/smokehouse/{out,global,home}`, cache volumes at their configured
   paths (`/var/cache/smokehouse/*` by default), plus user mounts; declared artifacts are
-  copied out of the container; the container is always removed (`stop`→`kill`→`rm -f`),
+  copied out of the container; the container is always removed (`kill`→`rm -f`; PID 1 is
+  `/bin/sleep infinity`, which ignores SIGTERM, so graceful `stop` is never attempted),
   `--keep` exports its workdir to the host run temp dir first; session UUID/lock/journal +
   startup GC + parent-death reaper cover cleanup; cache-enabled runs provision Node/pm once
   in a provisioning container, cache-disabled runs provision inside each run container.
@@ -264,12 +267,13 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `cli.ts` (SIGINT=130/SIGTERM=143 handlers) through `RunnerDeps.signal` into command options:
   the active group is terminated, remaining runs are skipped, the workspace is cleaned up and
   the CLI exits 130/143 (`compose.yml` sets `init: true`).
-- CLI: `--config`, `--src`, `--out`, `--no-output`, `--runs`, `--keep`, `--task <name>`, `--no-cache`,
+- CLI: `--config`, `--src`, `--out`, `--no-output`, `--runs`, `--keep`, `--task <name>`, `--no-cache`, `--debug` (`src/debug.ts` timing lines through facade/runner/backends/lifecycle; keep new slow phases wrapped in `Debug.step`),
   `--flush-cache`, `--env-files <path>` (repeatable; never name a CLI flag like Node's
   pre-scanned argv options `--env-file` / `--env-file-if-exists`: Node 22/24 scan the whole
   argv including script arguments and act on them before the CLI runs),
   `--env <name[=value]>` (repeatable;
-  no value reads the ambient env), `--help`, and commands `completion <bash|zsh|fish>` (shell completion
+  no value reads the ambient env), `-v, --version` (package version from the manifest beside the
+  module, printed alone), `-h, --help`, and commands `completion <bash|zsh|fish>` (shell completion
   script), `schema` (draft-07 JSON Schema for `smokehouse.yml` generated via `z.toJSONSchema`)
   and `init` (writes a starter `smokehouse.yml` — `lts` across npm and pnpm — in cwd,
   `--config` selects the path, never overwrites; `src/init.ts`);
@@ -317,7 +321,8 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   cleanup), `log.ts`, `runner.ts` (matrix + backend scheduling + summary), `clioptions.ts` (CLI
   option/command spec + help render), `completions.ts` (bash/zsh/fish script renderers),
   `schema.ts` (`configSchema` → JSON Schema), `init.ts` (starter manifest template + exclusive
-  write), `cli.ts` (args + command dispatch + signal/exit wrapper over the facade). `tasks.ts`,
+  write), `version.ts` (package version read from the `package.json` beside the module),
+  `cli.ts` (args + command dispatch + signal/exit wrapper over the facade). `tasks.ts`,
   `browser.ts`, `http.ts` are removed.
 - Unit tests live beside sources as `src/*.test.ts` (vitest; shared fakes in
   `src/__tests__/fakes.ts`). Rules:
@@ -369,6 +374,10 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   packs the tarball into `examples/artifacts/smokehouse.tgz`).
 - When presenting changes, attach the relevant verification subset and
   what to check; never declare done without it.
+- Clean up after yourself in the same task: remove what a change makes stale — dead methods,
+  interface members, helpers and fakes, superseded tests/assertions, outdated comments — and
+  rewrite docs/rules that describe the old behavior; never leave cleanup for the user or a
+  follow-up.
 - CI: `.github/workflows/ci.yml` is a reusable `workflow_call` single `test` job
   (`inputs.smoke` — slow container-backend tests on/off, default off; `inputs.ref` — optional
   checkout ref) running npm ci + typecheck + vitest, then `docker/build-push-action` steps
