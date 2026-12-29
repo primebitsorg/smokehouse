@@ -7,7 +7,7 @@ node: 22
 
 tasks:
   - name: defaults
-    dir: fixtures/copy-exclude
+    dir: e2e/features/fixtures/copy-exclude
     run:
       - command: find . -mindepth 1 | sort
         expect:
@@ -20,7 +20,7 @@ tasks:
             - notContains: ".smokehouse"
 
   - name: custom
-    dir: fixtures/copy-exclude
+    dir: e2e/features/fixtures/copy-exclude
     copy:
       exclude: ["*.log", "cache/**"]
     run:
@@ -34,7 +34,7 @@ tasks:
             - notContains: "cache"
 
   - name: cleared
-    dir: fixtures/copy-exclude
+    dir: e2e/features/fixtures/copy-exclude
     copy:
       exclude: []
     run:
