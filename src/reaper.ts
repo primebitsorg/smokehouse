@@ -4,7 +4,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { ContainerRuntimeName } from './containerruntime.js';
-import { isEntrypointPath } from './entrypoint.js';
 import { SESSION_LABEL } from './session.js';
 
 export type ReaperHandle = {
@@ -146,7 +145,7 @@ const parseArgs = (argv: string[]): Record<string, string> => {
 	return args;
 };
 
-const runAsReaper = (): void => {
+export const runAsReaper = (): void => {
 	const args = parseArgs(process.argv.slice(2));
 	const runtimeName = args.runtime;
 	const sessionId = args['session-id'];
@@ -211,7 +210,4 @@ const runAsReaper = (): void => {
 	});
 };
 
-const entryArg = process.argv[1];
-if (isEntrypointPath(entryArg, import.meta.url)) {
-	runAsReaper();
-}
+

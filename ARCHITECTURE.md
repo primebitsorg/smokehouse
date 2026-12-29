@@ -643,9 +643,13 @@ package path). There is no drift check: the published artifact is always generat
 
 ## Programmatic API
 
-The npm package exposes a curated, side-effect-free root entry (`exports["."]` with `types` +
-`import`, plus `main`/`types` fallbacks; ESM-only, Node.js >= 22). `tsconfig.build.json` emits
-`.d.ts` declarations next to `dist/` (covered by `files: ["dist"]`).
+The npm package exposes a curated, side-effect-free root entry built by `tsdown` (`tsdown.config.ts`,
+a devDependency; build-time Node `^22.18 || ^24.11 || >=26`). `dist/` contains only bundled entries,
+not per-source modules: `index.js` (ESM) + `index.d.ts`, `index.cjs` (CJS) + `index.d.cts`,
+`cli.js` (ESM bin with shebang) and `reaper.js` (ESM worker spawned by `launchReaper`). Runtime
+`dependencies` stay external (all are CJS/ESM-loadable: `zod`, `yaml`, `dotenv`, `mustache`,
+`semver`). `exports["."]` maps `import` to `index.js`/`index.d.ts` and `require` to
+`index.cjs`/`index.d.cts`, with `main`/`module`/`types` fallbacks; runtime Node.js >= 22.
 
 - `src/facade.ts` owns `runSmokehouse(options)`: it resolves the config input (`config` |
   `manifest` | `configPath`/`srcDir`), loads env sources/variables, applies `task` filtering and
@@ -663,9 +667,12 @@ The npm package exposes a curated, side-effect-free root entry (`exports["."]` w
 - Extension contracts are experimental until 1.0; internal modules (workspace, session, reaper,
   run lifecycle, CLI wiring) are never re-exported, and deep imports are blocked by the
   `exports` map. `runSmoke(config, deps)` remains the advanced/test seam.
-- The `examples/e2e/cli/cli.yml` `api` task installs the packed tarball as a local stub and
-  checks both runtime `import('smokehouse')` + `runSmokehouse` and a `tsc --noEmit` consumer
-  typecheck of the shipped declarations.
+- The reaper worker is split into `src/reaper-entry.ts` (bundled as `reaper.js`); `launchReaper`
+  resolves it beside the current bundle (CJS output relies on tsdown's `import.meta.url` shim), so
+  bundling never triggers the reaper inside the library or CLI.
+- The `examples/e2e/cli/cli.yml` `api` task installs the packed tarball as a local stub and checks
+  ESM `import` + `runSmokehouse`, CJS `require` + `runSmokehouse`, NodeNext ESM/CJS declaration
+  resolution (`check.ts`/`check.cts`) and `moduleResolution: bundler` typechecking.
 
 ## Module map
 
@@ -683,7 +690,8 @@ The npm package exposes a curated, side-effect-free root entry (`exports["."]` w
 | `containerruntime.ts` | `ContainerRuntime` contract + Podman/Docker CLI adapter (probe, images, volumes, containers, exec, copy, labels)                                          |
 | `containerbackend.ts` | Container backend: shared runtime availability probe, runtime/image/cache/provisioning in `prepare`, per-run container execution, artifacts, `--keep`, abort |
 | `session.ts`          | Container session (UUID, lock, atomic journal, labels), stale session GC                                                                                  |
-| `reaper.ts`           | Detached parent-death reaper process/launcher for session containers                                                                                      |
+| `reaper.ts`           | Detached parent-death reaper logic/launcher for session containers                                                                                        |
+| `reaper-entry.ts`     | Dedicated reaper worker bundle entry (spawned as `dist/reaper.js` by `launchReaper`)                                                                      |
 | `runlifecycle.ts`     | Run temp layout (`workdir`/`stubs`/`global`/`logs`), run context/env creation, staged-file + step lifecycle helpers                                       |
 | `nodeversions.ts`     | Fetch Node release index/schedule; resolve `lts`/`latest`/numeric specs to concrete versions with dedupe                                                  |
 | `packagemanagers.ts`  | Fetch pnpm/Yarn registry metadata; resolve PM versions per Node against `engines.node`; binary paths                                                      |

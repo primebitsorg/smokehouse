@@ -249,12 +249,13 @@ environment), `envFiles`, `envAssignments`, `signal`, `log` (logger or callback;
   toolchains, or inject `RunDeps`/`RunnerDeps` seams (`WorkspaceFs`, `CommandRunner`, release
   indexes) for embedding and hermetic tests. `runSmoke(config, deps)` is the low-level seam
   behind the facade.
-- **Packaging:** ESM-only (`type: module`, [Node.js](https://nodejs.org/) >= 22). The package
-  exports only the curated root entry (`exports` map with `types` + `import`) and ships `.d.ts`
-  declarations for the public surface; deep imports into internal modules are not supported.
-  Programmatic runs share the CLI's trust and runtime requirements ([fnm](https://github.com/Schniz/fnm)
-  for the host backend, rootless [Podman](https://podman.io/) or
-  [Docker](https://www.docker.com/) for containers).
+- **Packaging:** bundled ESM + CJS builds from the same package ([Node.js](https://nodejs.org/)
+  >= 22): `import` resolves the ESM bundle + `index.d.ts`, `require` resolves the CJS bundle +
+  `index.d.cts`, with `main`/`module`/`types` fallbacks for older tooling. The package exports
+  only the curated root entry and ships bundled declarations for the public surface; deep
+  imports into internal modules are not supported. Programmatic runs share the CLI's trust and
+  runtime requirements ([fnm](https://github.com/Schniz/fnm) for the host backend, rootless
+  [Podman](https://podman.io/) or [Docker](https://www.docker.com/) for containers).
 
 ## Docker Compose
 

@@ -9,5 +9,5 @@
 		"skipLibCheck": true,
 		"types": []
 	},
-	"include": ["check.ts"]
+	"include": ["check.ts", "check.cts"]
 }

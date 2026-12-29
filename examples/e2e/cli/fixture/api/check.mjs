@@ -118,7 +118,7 @@ tasks:
 	assert(!(filtered instanceof ConfigError), 'task filter is plain Error');
 
 	console.log(
-		`api-ok ok=${result.ok} outcomes=${result.outcomes.length} summary=${result.summary}`,
+		`esm-ok ok=${result.ok} outcomes=${result.outcomes.length} summary=${result.summary}`,
 	);
 } finally {
 	rmSync(tempRoot, { recursive: true, force: true });

@@ -38,12 +38,19 @@
 		"url": "https://github.com/primebitsorg/smokehouse/issues"
 	},
 	"type": "module",
-	"main": "./dist/index.js",
+	"main": "./dist/index.cjs",
+	"module": "./dist/index.js",
 	"types": "./dist/index.d.ts",
 	"exports": {
 		".": {
-			"types": "./dist/index.d.ts",
-			"import": "./dist/index.js"
+			"import": {
+				"types": "./dist/index.d.ts",
+				"default": "./dist/index.js"
+			},
+			"require": {
+				"types": "./dist/index.d.cts",
+				"default": "./dist/index.cjs"
+			}
 		}
 	},
 	"bin": {
@@ -62,7 +69,7 @@
 		"access": "public"
 	},
 	"scripts": {
-		"build": "tsc -p tsconfig.build.json",
+		"build": "tsdown",
 		"typecheck": "tsc -p tsconfig.json --noEmit",
 		"test": "vitest run",
 		"schema": "npm run build && node dist/cli.js schema > smokehouse.schema.json",
@@ -81,6 +88,7 @@
 		"@types/node": "^24.19.5",
 		"@types/semver": "^7.8.0",
 		"memfs": "^4.80.1",
+		"tsdown": "^0.23.13",
 		"typescript": "^5.8.3",
 		"vitest": "^5.1.2"
 	}

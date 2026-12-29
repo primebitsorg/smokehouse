@@ -13,7 +13,7 @@ COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm \
 	npm ci --no-audit --no-fund
 
-COPY tsconfig.json tsconfig.build.json ./
+COPY tsconfig.json tsdown.config.ts ./
 COPY src ./src
 
 # Build and pack the package; the runtime stage installs this tarball like a
