@@ -86,6 +86,7 @@ export async function selectDefaultBackend(
 			reason: availability.reason,
 			install: availability.install,
 		});
+		context.log.line(`backend: ${name} unavailable: ${availability.reason}`);
 		await backend.dispose().catch(() => undefined);
 		if (signal?.aborted) {
 			break;

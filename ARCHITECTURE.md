@@ -43,8 +43,8 @@ Consequences of that thesis:
 
 ## Config file (`smokehouse.*`)
 
-Without `--config`, smokehouse discovers a config file in `--src` (default
-`/mnt/smokehouse/src`) probing extensions in exact order: TypeScript
+Without `--config`, smokehouse discovers a config file in `--src` (default cwd, or
+`SMOKE_SRC`) probing extensions in exact order: TypeScript
 `smokehouse.mts` → `smokehouse.ts` → `smokehouse.cts`, JavaScript `smokehouse.mjs` →
 `smokehouse.js` → `smokehouse.cjs`, YAML `smokehouse.yml`, JSON `smokehouse.json` (first existing
 wins; other matches are reported as ignored; none found lists the searched names in order).
@@ -629,10 +629,10 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 
 | Flag / env                    | Default                     | Meaning                                               |
 | ----------------------------- | --------------------------- | ----------------------------------------------------- |
-| `--config <path>`             | discovered in `$SMOKE_SRC`  | Explicit config file (JS/TS/YAML/JSON); skipped discovery when omitted |
-| `--src <dir>` / `SMOKE_SRC`   | `/mnt/smokehouse/src`       | Read-only source mount                                |
-| `--out <dir>` / `SMOKE_OUT`   | `/mnt/smokehouse/out`       | Writable output directory (artifacts)                 |
-| `--runs <dir>` / `SMOKE_RUNS` | `/tmp/smokehouse`           | Workspace root                                        |
+| `--config <path>`             | discovered in `--src`       | Explicit config file (JS/TS/YAML/JSON); skipped discovery when omitted |
+| `--src <dir>` / `SMOKE_SRC`   | cwd                         | Repository root to test (read-only for runs)          |
+| `--out <dir>` / `SMOKE_OUT`   | `<src>/.smokehouse/out`     | Writable output directory (artifacts, failure logs)   |
+| `--runs <dir>` / `SMOKE_RUNS` | `<tmpdir>/smokehouse`       | Workspace root                                        |
 | `--keep`                      | off                         | Keep workspaces after runs                            |
 | `--task <name>`               | all                         | Run only this task                                    |
 | `--no-cache`                  | off                         | Do not attach container cache volumes                 |
@@ -645,6 +645,14 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `-h`, `--help`                | —                           | Usage                                                 |
 | `FNM_DIR`                     | fnm's own default on a host; `/var/cache/smokehouse/fnm` in the image | Node runtime cache |
 | `SMOKE_PM_DIR`                | `${XDG_CACHE_HOME:-$HOME/.cache}/smokehouse/pm` on a host; `/var/cache/smokehouse/pm` in the image | pnpm/Yarn prefixes |
+
+Path defaults are host-neutral and resolved in `src/facade.ts` (`SMOKE_*` env → defaults);
+`src/cli.ts` embeds no filesystem locations and only forwards explicit flags. The Docker image
+exports `SMOKE_SRC=/mnt/smokehouse/src`, `SMOKE_OUT=/mnt/smokehouse/out` and
+`SMOKE_RUNS=/tmp/smokehouse` for its mounts (compose `smoke`/`nested`). Creating `outDir` or
+`runsDir` fails before planning with a `ConfigError` naming the path and its `--flag`/`SMOKE_*`
+override instead of a raw `EACCES`; default backend auto-selection logs each skipped candidate
+(`backend: host unavailable: …`) before the chosen `backend: <name> (auto-selected)` line.
 
 Exit code: `0` if every run passed, `1` otherwise (config/usage errors currently also exit `1`;
 a distinct `2` is planned, see #24). Logging: per-run prefixed lines plus `PASS`/`FAIL` lines and
@@ -698,6 +706,7 @@ not per-source modules: `index.js` (ESM) + `index.d.ts`, `index.cjs` (CJS) + `in
 | Module                | Responsibility                                                                                                                                            |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `errors.ts`           | `ConfigError`                                                                                                                                             |
+| `paths.ts`            | Host directory guard: `ensureCreatableDir` wraps `mkdirp` failures into an actionable `ConfigError` naming the path and its `--flag`/`SMOKE_*` override |
 | `config.ts`           | Parse YAML, validate/normalize with zod (incl. `backends`/`policy`/task backend+overrides, `env`/`envFile`; structural template checks); `defineConfig`, `SmokeConfigInput`/factory types |
 | `configloader.ts`     | Config discovery order (`mts→ts→cts→mjs→js→cjs→yml→json`), explicit `--config`, YAML/JSON parsing, jiti JS/TS module/factory loading, ignored-candidate reporting |
 | `containerdefaults.ts`| Default container image and cache paths shared by `config.ts` and the built-in container backend                          |
@@ -731,7 +740,7 @@ not per-source modules: `index.js` (ESM) + `index.d.ts`, `index.cjs` (CJS) + `in
 | `completions.ts`      | Render bash/zsh/fish completion scripts from the CLI option/command spec                                                                                  |
 | `schema.ts`           | Render the JSON Schema for `smokehouse.yml` from `configSchema` via `z.toJSONSchema`                                                                      |
 | `init.ts`             | Starter `smokehouse.yml` template and exclusive write (never overwrites)                                                                                  |
-| `cli.ts`              | Argument/env parsing, command dispatch, signal handling; delegates runs to `runSmokehouse`                                                                |
+| `cli.ts`              | Argument parsing, command dispatch, signal handling; delegates runs to `runSmokehouse`                                                                   |
 | `log.ts`              | `Logger`                                                                                                                                                  |
 
 All external effects are injected through `RunnerDeps`: `WorkspaceFs`, `CommandRunner`,
@@ -748,8 +757,8 @@ keeps the browsers for examples).
 
 ## Invariants
 
-- `/src` is never written; the run temp directory is the only writable location and is deleted
-  after the run unless `--keep`.
+- The source root (`--src`) is only read, never written; the run temp directory is the only
+  scratch location and is deleted after the run unless `--keep`.
 - Stub tarballs are materialized into `<runDir>/stubs` (`file:` refs never point at `--src`);
   injected only into the copied example, never into `/src`.
 - Every spawned process gets the full ambient env + overrides; never a partial env.

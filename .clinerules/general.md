@@ -55,15 +55,26 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `smoke-npm → /var/cache/smokehouse/npm` (npm `_cacache`),
   `smoke-cache → /var/cache/smokehouse/xdg` (XDG cache),
   `smoke-pm → /var/cache/smokehouse/pm`, `smoke-browsers → /var/cache/smokehouse/browsers`.
-  Per-run workspaces are never cached — removed after each run. No invented FS-root paths:
-  outer defaults are `/mnt/smokehouse/{src,out}` and `/tmp/smokehouse`; task containers use
-  `/tmp/smokehouse/{work,stubs,global,out,home}` and `/var/cache/smokehouse/*`.
+  Per-run workspaces are never cached — removed after each run. CLI/library path defaults are
+  host-neutral and resolved in `src/facade.ts`: `srcDir` cwd, `outDir`
+  `<src>/.smokehouse/out`, `runsDir` `<tmpdir>/smokehouse`, overridden by `SMOKE_SRC`,
+  `SMOKE_OUT`, `SMOKE_RUNS`; `src/cli.ts` embeds no filesystem locations. `/mnt/smokehouse/*`
+  and `/tmp/smokehouse` are only the Docker image's exported env/mount contract (compose
+  `smoke`/`nested`); task containers use `/tmp/smokehouse/{work,stubs,global,out,home}` and
+  `/var/cache/smokehouse/*`. Unwritable `out`/`runs` directories fail before planning with a
+  `ConfigError` naming the path and its `--flag`/`SMOKE_*` override (`src/paths.ts`);
+  auto-selection logs skipped candidates (`backend: host unavailable: …`) before the chosen
+  `backend: <name> (auto-selected)` line.
 - **Examples never touch the host**: every example and self-test runs smokehouse inside
   Docker — host-backend manifests via compose `smoke`, container-backend manifests via compose
   `nested` (rootless Podman inside the CLI image). Host-side steps are only container
   lifecycle (`deps`, `pack`, `build`, `ci-images`, save/load). Never mount the Docker socket
   into a smokehouse container. One feature per self-test manifest, grouped by meaning in
   `examples/e2e/<group>/` (`cli`, `features`, `container-backend`); no "everything" manifests.
+- **Self-tests cover host defaults**: the CLI self-test (`examples/e2e/cli/cli.yml`) runs the
+  installed binary with `SMOKE_SRC`/`SMOKE_OUT`/`SMOKE_RUNS` unset (`env -u …`) to assert cwd
+  discovery, `.smokehouse/out` and the unwritable-path error; never rely on the image's env to
+  cover path defaults.
 - **Host-manageable output**: smokehouse normalizes everything it copies into `$SMOKE_OUT`
   (artifacts and `smokehouse.log`): it chowns the run output tree to the `out` directory's
   owner when privileged (containers running as root), otherwise it chmods the copied
@@ -84,7 +95,7 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   without `PATH` cannot resolve `/usr/local/bin/fnm` (`spawn fnm ENOENT`). Hence
   `FnmNodeVersionManager` takes `baseEnv` in its constructor and `resolvePackages` /
   `readPackageIdentity` take `env`.
-- Config file: discovery in `--src` probes `smokehouse.mts → .ts → .cts → .mjs → .js → .cjs → .yml → .json`
+- Config file: discovery in `--src` (default cwd or `SMOKE_SRC`) probes `smokehouse.mts → .ts → .cts → .mjs → .js → .cjs → .yml → .json`
   (first existing wins; ignored candidates reported; none found lists searched names); explicit
   `--config <path>` skips discovery (`.yaml` unsupported); YAML/JSON/JS/TS all go through the same
   zod validation/normalization (`src/config.ts`, `src/configloader.ts`). JS/TS default export is

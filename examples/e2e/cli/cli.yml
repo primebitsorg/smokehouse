@@ -32,6 +32,10 @@ tasks:
             - contains: "--env-files <path>"
             - contains: "--env <name[=value]>"
             - contains: "-h, --help"
+            - contains: "(default: discovered in --src)"
+            - contains: "(default: $SMOKE_SRC or cwd)"
+            - contains: "(default: $SMOKE_OUT or <src>/.smokehouse/out)"
+            - contains: "(default: $SMOKE_RUNS or <tmpdir>/smokehouse)"
 
   # Shell completion scripts: emitted source, bash's completion contract
   # (registration + COMP_WORDS/COMP_CWORD, exactly what readline passes on Tab)
@@ -119,7 +123,9 @@ tasks:
     run:
       - command: smokehouse init
         expect:
-          contains: "Created smokehouse.yml"
+          all:
+            - contains: "Created smokehouse.yml"
+            - contains: "Next: edit smokehouse.yml and run `smokehouse`."
       - command: cat smokehouse.yml
         expect:
           all:
@@ -194,6 +200,42 @@ tasks:
           all:
             - exitCode: 1
             - contains: "Unknown argument: --bogus"
+              stream: stderr
+
+  # Host-neutral path defaults: with the path env vars removed, the installed
+  # binary discovers the manifest in cwd and writes output under
+  # `<cwd>/.smokehouse/out`; an unwritable `--out` fails with an actionable error.
+  # The manifest `env:` / `--env` feature cannot express this: `SMOKE_*` names are
+  # reserved for the runner (config error), and any value — even an empty string —
+  # short-circuits the facade's `SMOKE_* ?? default` fallback instead of unsetting it.
+  - name: defaults
+    dir: e2e/cli/fixture
+    timeoutMs: 240000
+    run:
+      - command: env -u SMOKE_SRC -u SMOKE_OUT -u SMOKE_RUNS smokehouse
+        expect:
+          all:
+            - contains: "PASS echo @ node v22"
+            - contains: "PASS second @ node v22"
+            - contains: "Summary: 2 passed, 0 failed (of 2)"
+            - notContains: "/mnt/smokehouse"
+      - command: env -u SMOKE_SRC -u SMOKE_OUT -u SMOKE_RUNS smokehouse --config failing.yml
+        expect:
+          all:
+            - exitCode: 1
+            - contains: "transcript: saved to"
+            - contains: ".smokehouse/out/"
+            - notContains: "/mnt/smokehouse"
+      - command: find .smokehouse/out -name smokehouse.log -print -quit
+        expect:
+          contains: ".smokehouse/out/"
+      - command: env -u SMOKE_SRC -u SMOKE_OUT -u SMOKE_RUNS smokehouse --config smokehouse.yml --out /proc/smokehouse-out
+        expect:
+          all:
+            - exitCode: 1
+            - contains: "cannot create output directory /proc/smokehouse-out"
+              stream: stderr
+            - contains: "(set --out or SMOKE_OUT)"
               stream: stderr
 
   # Programmatic API from the packed tarball: a local stub install makes

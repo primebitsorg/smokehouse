@@ -124,6 +124,9 @@ describe('discoverConfigFile', () => {
 		expect(message).toContain(
 			`searched: ${CONFIG_CANDIDATE_NAMES.join(', ')}`,
 		);
+		expect(message).toContain(
+			'run `smokehouse init` to create one or pass --config <path>',
+		);
 	});
 });
 

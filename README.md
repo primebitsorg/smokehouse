@@ -180,20 +180,27 @@ Put your tests next to the manifest:
 └── README.md                # reachable inside the container as $SMOKE_SRC/README.md
 ```
 
-Run the CLI (the Docker image below needs no host prerequisites):
+Run it from the project root:
 
 ```sh
-smokehouse --src "$PWD" --out ./out --runs /tmp/smokehouse
+smokehouse
 ```
 
-The host backend needs Node.js 22+ and `fnm` on `PATH`; pass `--src`, `--out` and `--runs`
-explicitly outside the container (in the image `$SMOKE_SRC`, `$SMOKE_OUT` and `$SMOKE_RUNS`
-default to `/mnt/smokehouse/src`, `/mnt/smokehouse/out` and `/tmp/smokehouse`). The
-`container` backend additionally needs a host/CI-side rootless Podman
-(or explicit `runtime: docker`) — see [Container backend](#container-backend).
+Without flags smokehouse tests the current directory: the manifest is discovered there, runs
+read the repo through `$SMOKE_SRC`, and output (artifacts and failed-run logs) lands in
+`.smokehouse/out` — add `.smokehouse/` to `.gitignore`. Per-run workspaces live under the OS
+temp directory (`<tmpdir>/smokehouse`) and are deleted after each run (keep them with
+`--keep`). Override any path with `--src`, `--out`, `--runs` or the `SMOKE_SRC`, `SMOKE_OUT`,
+`SMOKE_RUNS` environment variables.
+
+The host backend needs Node.js 22+ and `fnm` on `PATH`. The `container` backend additionally
+needs a host/CI-side rootless Podman (or explicit `runtime: docker`) — see
+[Container backend](#container-backend).
 
 Or run the prebuilt Docker image, which bundles Node.js, fnm and the Chromium system
-libraries (browser binaries are installed by browser examples on demand):
+libraries (browser binaries are installed by browser examples on demand). The image exports
+`SMOKE_SRC=/mnt/smokehouse/src`, `SMOKE_OUT=/mnt/smokehouse/out` and
+`SMOKE_RUNS=/tmp/smokehouse` for its mounts:
 
 ```sh
 docker run --rm \

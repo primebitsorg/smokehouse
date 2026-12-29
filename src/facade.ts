@@ -51,7 +51,7 @@ export type RunSmokehouseConfigInput =
 export type RunSmokehouseCommonOptions = {
 	/** Repository root mounted as `$SMOKE_SRC`; default `SMOKE_SRC` or cwd. */
 	srcDir?: string;
-	/** Writable output directory for artifacts and failure logs; default `<srcDir>/out`. */
+	/** Writable output directory for artifacts and failure logs; default `SMOKE_OUT` or `<srcDir>/.smokehouse/out`. */
 	outDir?: string;
 	/** Root directory for per-run workspaces; default `SMOKE_RUNS` or `<tmp>/smokehouse`. */
 	runsDir?: string;
@@ -144,7 +144,9 @@ export async function runSmokehouse(
 	const fs = options.fs ?? createNodeFs();
 	const srcDir = options.srcDir ?? env.SMOKE_SRC ?? process.cwd();
 	const outDir =
-		options.outDir ?? env.SMOKE_OUT ?? path.posix.join(srcDir, 'out');
+		options.outDir ??
+		env.SMOKE_OUT ??
+		path.posix.join(srcDir, '.smokehouse', 'out');
 	const runsDir =
 		options.runsDir ??
 		env.SMOKE_RUNS ??
