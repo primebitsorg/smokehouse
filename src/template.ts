@@ -15,11 +15,141 @@ export type TemplateInspection = {
 	variables: TemplateVariable[];
 };
 
+export type TemplateNamespace = 'env' | 'vars' | 'matrix';
+
+export type TemplateNameSets = Partial<
+	Record<TemplateNamespace, ReadonlySet<string>>
+>;
+
+export type TemplateCheckOptions = {
+	allowed: readonly TemplateNamespace[];
+	/** Per-namespace known names; omit a namespace to skip name-existence checks. */
+	names?: TemplateNameSets;
+	/** Add env <-> vars cross-namespace hints to unknown-variable errors. */
+	hints?: boolean;
+};
+
 const TEMPLATE_TAGS: [string, string] = ['${{', '}}'];
 const ESCAPED_OPEN = '$${{';
 const ESCAPED_OPEN_SENTINEL = '\u0000smokehouse-template-open\u0000';
 const variablePattern = /^([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)$/;
-const envHint = '${{ env.<NAME> }}';
+
+const namespaceToken = (namespace: TemplateNamespace): string =>
+	namespace === 'matrix' ? '<name>' : '<NAME>';
+
+const formHint = (allowed: readonly TemplateNamespace[]): string =>
+	allowed
+		.map(
+			(namespace) =>
+				`\${{ ${namespace}.${namespaceToken(namespace)} }}`,
+		)
+		.join(' or ');
+
+const knownSuffix = (
+	namespace: TemplateNamespace,
+	available: string[],
+): string => {
+	if (namespace === 'matrix') {
+		return available.length === 0
+			? 'no matrix dimensions are declared'
+			: `declared: ${available.join(', ')}`;
+	}
+	if (namespace === 'env') {
+		return available.length === 0
+			? 'no environment variables are known'
+			: `known: ${available.join(', ')}`;
+	}
+	return available.length === 0
+		? 'no manifest variables are known'
+		: `known: ${available.join(', ')}`;
+};
+
+const unknownVariableMessage = (
+	namespace: TemplateNamespace,
+	name: string,
+	options: TemplateCheckOptions,
+): string => {
+	const names = options.names?.[namespace] ?? new Set<string>();
+	const suffix = knownSuffix(namespace, [...names]);
+	const base = `unknown ${namespace} variable "${name}" (${suffix})`;
+	if (options.hints !== true) {
+		return base;
+	}
+	if (namespace === 'env') {
+		const vars = options.names?.vars;
+		if (vars !== undefined && vars.has(name)) {
+			return `${base}; it is available in vars: use \${{ vars.${name} }} or forward it via envFile:, env: or --env`;
+		}
+		return base;
+	}
+	if (namespace === 'vars') {
+		const env = options.names?.env;
+		if (env !== undefined && env.has(name)) {
+			return `${base}; it is available in env: use \${{ env.${name} }}`;
+		}
+	}
+	return base;
+};
+
+export function templateError(
+	template: string,
+	options: TemplateCheckOptions,
+): string | null {
+	const inspected = inspectTemplate(template);
+	if (inspected.issue !== null) {
+		if (inspected.issue.kind === 'parse') {
+			return `invalid template: ${inspected.issue.message}`;
+		}
+		if (inspected.issue.kind === 'tag') {
+			return `unsupported template tag "${inspected.issue.type}"; only ${formHint(options.allowed)} tags are allowed`;
+		}
+		return `template variable "${inspected.issue.name}" must use the form ${formHint(options.allowed)}`;
+	}
+	for (const variable of inspected.variables) {
+		const namespace = variable.root as TemplateNamespace;
+		if (!options.allowed.includes(namespace)) {
+			return `template variable "${variable.root}.${variable.name}" must use the form ${formHint(options.allowed)}`;
+		}
+		const names = options.names?.[namespace];
+		if (names !== undefined && !names.has(variable.name)) {
+			return unknownVariableMessage(namespace, variable.name, options);
+		}
+	}
+	return null;
+}
+
+export function templateHasVariables(template: string): boolean {
+	return inspectTemplate(template).variables.length > 0;
+}
+
+export function renderStrictTemplate(
+	template: string,
+	view: Partial<
+		Record<TemplateNamespace, Record<string, string | undefined>>
+	>,
+): string {
+	const inspected = inspectTemplate(template);
+	if (inspected.issue !== null) {
+		throw new Error(
+			templateError(template, {
+				allowed: ['env', 'vars', 'matrix'],
+			}) ?? 'invalid template',
+		);
+	}
+	const values: Record<string, Record<string, string>> = {};
+	for (const variable of inspected.variables) {
+		const namespace = variable.root as TemplateNamespace;
+		const value = view[namespace]?.[variable.name];
+		if (value === undefined) {
+			throw new Error(
+				`unknown ${variable.root} variable "${variable.name}"`,
+			);
+		}
+		const bucket = (values[variable.root] ??= {});
+		bucket[variable.name] = value;
+	}
+	return renderTemplate(template, values);
+}
 
 const protectEscapes = (template: string): string =>
 	template.replaceAll(ESCAPED_OPEN, ESCAPED_OPEN_SENTINEL);
@@ -74,58 +204,19 @@ export function envTemplateError(
 	template: string,
 	envNames: ReadonlySet<string>,
 ): string | null {
-	const inspected = inspectTemplate(template);
-	if (inspected.issue !== null) {
-		if (inspected.issue.kind === 'parse') {
-			return `invalid template: ${inspected.issue.message}`;
-		}
-		if (inspected.issue.kind === 'tag') {
-			return `unsupported template tag "${inspected.issue.type}"; only ${envHint} tags are allowed`;
-		}
-		return `template variable "${inspected.issue.name}" must use the form ${envHint}`;
-	}
-	for (const variable of inspected.variables) {
-		if (variable.root !== 'env') {
-			return `template variable "${variable.root}.${variable.name}" must use the form ${envHint}`;
-		}
-		if (!envNames.has(variable.name)) {
-			const available = [...envNames];
-			const suffix =
-				available.length === 0
-					? 'no environment variables are known'
-					: `known: ${available.join(', ')}`;
-			return `unknown env variable "${variable.name}" (${suffix})`;
-		}
-	}
-	return null;
+	return templateError(template, {
+		allowed: ['env'],
+		names: { env: envNames },
+	});
 }
 
 export function envTemplateHasVariables(template: string): boolean {
-	return inspectTemplate(template).variables.length > 0;
+	return templateHasVariables(template);
 }
 
 export function renderEnvTemplate(
 	template: string,
 	env: Record<string, string | undefined>,
 ): string {
-	const inspected = inspectTemplate(template);
-	if (inspected.issue !== null) {
-		throw new Error(
-			envTemplateError(template, new Set()) ?? 'invalid template',
-		);
-	}
-	const values: Record<string, string> = {};
-	for (const variable of inspected.variables) {
-		if (variable.root !== 'env') {
-			throw new Error(
-				`template variable "${variable.root}.${variable.name}" must use the form ${envHint}`,
-			);
-		}
-		const value = env[variable.name];
-		if (value === undefined) {
-			throw new Error(`unknown env variable "${variable.name}"`);
-		}
-		values[variable.name] = value;
-	}
-	return renderTemplate(template, { env: values });
+	return renderStrictTemplate(template, { env });
 }

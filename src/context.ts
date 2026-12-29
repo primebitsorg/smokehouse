@@ -13,6 +13,7 @@ import type {
 import type { PeerVersionIndex, ResolvedPeer } from './peers.js';
 import type { NodeReleaseIndex } from './nodeversions.js';
 import type { NodeVersionManager } from './nodevm.js';
+import type { ConfigVariables, ResolvedVariables } from './variables.js';
 
 export type RunnerPaths = {
 	srcDir: string;
@@ -39,6 +40,8 @@ export type RunnerDeps = RunDeps & {
 	backends: BackendFactory;
 	availableParallelism: () => number;
 	now: () => number;
+	/** Resolved per-task `vars` / forwarded `env` maps (defaults to empty maps). */
+	variables?: ConfigVariables;
 };
 
 export type RunExecPaths = {
@@ -69,6 +72,7 @@ export type RunContext = {
 	peers: ResolvedPeer[];
 	paths: RunPaths;
 	env: Record<string, string | undefined>;
+	variables: ResolvedVariables;
 	log: Logger;
 	packages: ResolvedPackage[];
 };

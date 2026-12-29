@@ -1,0 +1,41 @@
+# Environment variables from files and literals (#60): `envFile:` and `env:`
+# literals are forwarded into runs, `${{ vars.* }}` exposes CLI-resolved
+# variables, `${{ env.* }}` the effective run env, and the auto-loaded `.env`
+# next to this manifest is template-only (not forwarded automatically).
+# Run alone with `make e2e-config CONFIG=e2e/features/env-vars.yml`.
+node: 22
+
+envFile:
+  - fixtures/env-vars/base.env
+
+env:
+  E2E_LITERAL: literal-value
+  E2E_OVERRIDE: from-env
+  E2E_FROM_DOTENV: '${{ vars.E2E_DOTENV_VALUE }}'
+
+tasks:
+  - name: env-vars
+    envFile: fixtures/env-vars/task.env
+    env:
+      E2E_TASK_LITERAL: task-literal
+    run:
+      # envFile: values are forwarded; env: overrides a value from the file.
+      - command: 'printf "file=%s override=%s\n" "$E2E_FILE_URL" "$E2E_OVERRIDE"'
+        expect:
+          contains: "file=http://file override=from-env"
+      # An env: template forwards a CLI-visible variable.
+      - command: 'printf "from-dotenv=%s\n" "$E2E_FROM_DOTENV"'
+        expect:
+          contains: "from-dotenv=from-dotenv"
+      # Task-level envFile: and env: entries apply to this task.
+      - command: 'printf "task-file=%s task-literal=%s\n" "$E2E_TASK_FILE" "$E2E_TASK_LITERAL"'
+        expect:
+          contains: "task-file=task-file-value task-literal=task-literal"
+      # The auto-loaded .env resolves in templates (`vars.*`) but not in the run env.
+      - command: 'printf "vars=%s env=%s literal=%s\n" "${{ vars.E2E_DOTENV_VALUE }}" "${E2E_DOTENV_VALUE-<unset>}" "$E2E_LITERAL"'
+        expect:
+          contains: "vars=from-dotenv env=<unset> literal=literal-value"
+      # `env.*` renders the effective run environment as the process sees it.
+      - command: 'printf "env-override=%s env-file=%s\n" "${{ env.E2E_OVERRIDE }}" "${{ env.E2E_FILE_URL }}"'
+        expect:
+          contains: "env-override=from-env env-file=http://file"

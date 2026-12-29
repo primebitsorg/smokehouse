@@ -24,6 +24,11 @@ import {
 	HttpNodeReleaseIndex,
 } from './nodeversions.js';
 import {
+	loadEnvSources,
+	resolveConfigVariables,
+	type CliEnvAssignment,
+} from './variables.js';
+import {
 	fetchJson as fetchPackageManagerJson,
 	HttpPackageManagerVersionIndex,
 } from './packagemanagers.js';
@@ -44,6 +49,8 @@ export type CliOptions = {
 	taskFilter: string | null;
 	noCache: boolean;
 	flushCache: boolean;
+	envFiles: string[];
+	env: CliEnvAssignment[];
 	help: boolean;
 };
 
@@ -73,6 +80,8 @@ export function parseCliArgs(
 		taskFilter: null,
 		noCache: false,
 		flushCache: false,
+		envFiles: [],
+		env: [],
 		help: false,
 	};
 	const positionals: string[] = [];
@@ -108,6 +117,30 @@ export function parseCliArgs(
 			case '--flush-cache':
 				options.flushCache = true;
 				break;
+			case '--env-files': {
+				const value = argv[++index];
+				if (value === undefined) {
+					throw new Error('Missing value for --env-files');
+				}
+				options.envFiles.push(value);
+				break;
+			}
+			case '--env': {
+				const raw = argv[++index];
+				if (raw === undefined) {
+					throw new Error('Missing value for --env');
+				}
+				const separator = raw.indexOf('=');
+				const name = separator === -1 ? raw : raw.slice(0, separator);
+				if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+					throw new Error(`Invalid --env variable name: ${name}`);
+				}
+				options.env.push({
+					name,
+					value: separator === -1 ? null : raw.slice(separator + 1),
+				});
+				break;
+			}
 			default:
 				if (arg.startsWith('-')) {
 					throw new Error(`Unknown argument: ${String(arg)}`);
@@ -183,6 +216,15 @@ export async function main(
 
 	try {
 		const config = loadConfig(await readFile(options.configPath, 'utf8'));
+		const fs = createNodeFs();
+		const sources = await loadEnvSources(config, {
+			fs,
+			manifestDir: path.dirname(options.configPath),
+			cliEnvFiles: options.envFiles,
+			cliEnv: options.env,
+			ambientEnv: env,
+		});
+		const variables = resolveConfigVariables(config, sources);
 		if (options.taskFilter !== null) {
 			const tasks = config.tasks.filter(
 				(task) => task.name === options.taskFilter,
@@ -195,7 +237,7 @@ export async function main(
 
 		const runner = new SpawnCommandRunner();
 		const outcomes = await runSmoke(config, {
-			fs: createNodeFs(),
+			fs,
 			runner,
 			nodevm: new FnmNodeVersionManager(
 				runner,
@@ -225,6 +267,7 @@ export async function main(
 			now: () => Date.now(),
 			keepRuns: options.keepRuns,
 			signal: controller.signal,
+			variables,
 		});
 
 		if (signalExitCode !== null) {

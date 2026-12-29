@@ -8,9 +8,14 @@ import {
 } from './assertions.js';
 
 const ENV = {
-	SMOKE_NODE_VERSION: '22.20.0',
-	SMOKE_PM_VERSION: '10.9.2',
-	SMOKE_RAW: 'a&b"c',
+	env: {
+		SMOKE_NODE_VERSION: '22.20.0',
+		SMOKE_PM_VERSION: '10.9.2',
+		SMOKE_RAW: 'a&b"c',
+	},
+	vars: {
+		PACKAGE_NAME: 'demo',
+	},
 };
 
 describe('normalizeOutput', () => {
@@ -211,6 +216,28 @@ describe('evaluateExpect', () => {
 		).toEqual({
 			path: 'run[0].expect.contains',
 			message: 'unknown env variable "NOPE"',
+		});
+	});
+
+	it('renders vars templates next to env templates', () => {
+		expect(
+			evaluateExpect(
+				{ contains: 'pkg=${{ vars.PACKAGE_NAME }} node=${{ env.SMOKE_NODE_VERSION }}' },
+				'pkg=demo node=22.20.0',
+				ENV,
+				'expect',
+			),
+		).toBeNull();
+		expect(
+			evaluateExpect(
+				{ contains: '${{ vars.NOPE }}' },
+				'x',
+				ENV,
+				'run[0].expect',
+			),
+		).toEqual({
+			path: 'run[0].expect.contains',
+			message: 'unknown vars variable "NOPE"',
 		});
 	});
 

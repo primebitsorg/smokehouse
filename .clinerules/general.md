@@ -93,19 +93,33 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   manifest `dependencies` + per-manager override fields alongside local stubs, labels/dirs
   append `· name@version` / `-<peerSlug>` when peers are present; no match fails fast before
   installs; `matrix:` maps identifier names to scalars or non-empty scalar lists (strings;
-  duplicates rejected), per-task replace/clear; `${{ matrix.<name> }}` is rendered by mustache
-  (custom delimiters `${{`/`}}`, raw output, only `matrix.*` tags, `$${{` escape) in
-  `scripts`/`run` only and validated at load; expansion is outermost
+  duplicates rejected), per-task replace/clear; `${{ matrix.<name> }}`, `${{ env.<NAME> }}` and
+  `${{ vars.<NAME> }}` are rendered by mustache (custom delimiters `${{`/`}}`, raw output,
+  `$${{` escape): `scripts`/`run` allow all three roots (rendered at run time in `runStep` so
+  `env.*` reflects the real run env), `expect` allows `env`/`vars`, `env:` values allow `vars`
+  only; structural root/form checks at load, name checks in `resolveConfigVariables`; expansion
+  is outermost
   (`task → matrix → node → pm → peers`; `runs = Π(matrix) × nodes × pm × Π(peers)`), labels
   insert `[name=value, …]` after the task name, dirs/artifacts append `-<matrixSlug>` after
   peers, env adds `SMOKE_MATRIX_<name>`; task/step `expect` (one-key `all`/`anyOf`/`not`,
   `contains`/`notContains`, `matches`/`notMatches` + flags `i m s u v`) asserts captured
-  stdout+stderr (arrival order, ANSI/CRLF normalized); matcher strings use mustache
-  `${{ env.NAME }}` templates from known per-run vars; step expect runs after each successful
+  stdout+stderr (arrival order, ANSI/CRLF normalized); step expect runs after each successful
   step, task expect after all steps (install output excluded); failed runs save the full
   normalized transcript to `smokehouse.log` in run dir + `$SMOKE_OUT/<runSlug>` (no truncation,
   independent of `--keep`); `timeoutMs` default 120000; `node` default `22`. No task types,
   no `setup`, no page/browser contract (`ARCHITECTURE.md` is the normative spec).
+- Environment variables (`env:`, `envFile:`; `src/envfile.ts`, `src/variables.ts`):
+  `envFile:` (string or list, resolved relative to the **manifest directory**; task entries
+  appended) and CLI `--env-files <path>` (repeatable, CWD relative) merge env files parsed with
+  dotenv (quotes/comments supported; `env file <path>:<line>` errors) and are forwarded into
+  runs; `env:` literals/templates (global then task, per-name override) override files; ambient
+  CLI env overrides values of declared names only; `--env NAME=VALUE` / `--env NAME` (ambient
+  lookup) is highest; auto `<manifest dir>/.env` is template-only and never forwarded; `SMOKE_*`
+  names are reserved (config error). Namespaces: `${{ env.NAME }}` = effective run env
+  (forwarded keys + runner vars), `${{ vars.NAME }}` = all CLI-resolved keys; unknown names
+  and `env:` literal template errors fail config before runs (with cross-namespace hints);
+  forwarded keys merge in `createRunEnv` after base env and before `PATH`/`npm_config_prefix`/
+  `SMOKE_*`; `expect` evaluates with `{ env: ctx.env, vars }`.
 - Stub packages (`packages:` global + per-task): `packages[].file` is an abstract source path;
   identity (`name`, `version`) is read from the tarball's `package/package.json` via
   `tar -xOzf`; task entries override global by package name. Each run materializes stubs into
@@ -183,7 +197,11 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   the active group is terminated, remaining runs are skipped, the workspace is cleaned up and
   the CLI exits 130/143 (`compose.yml` sets `init: true`).
 - CLI: `--config`, `--src`, `--out`, `--runs`, `--keep`, `--task <name>`, `--no-cache`,
-  `--flush-cache`, `--help`, and commands `completion <bash|zsh|fish>` (shell completion
+  `--flush-cache`, `--env-files <path>` (repeatable; never name a CLI flag like Node's
+  pre-scanned argv options `--env-file` / `--env-file-if-exists`: Node 22/24 scan the whole
+  argv including script arguments and act on them before the CLI runs),
+  `--env <name[=value]>` (repeatable;
+  no value reads the ambient env), `--help`, and commands `completion <bash|zsh|fish>` (shell completion
   script), `schema` (draft-07 JSON Schema for `smokehouse.yml` generated via `z.toJSONSchema`)
   and `init` (writes a starter `smokehouse.yml` — `lts` across npm and pnpm — in cwd,
   `--config` selects the path, never overwrites; `src/init.ts`);
@@ -216,8 +234,10 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   layout + context/env + staged-files/step orchestration), `nodeversions.ts` (Node release index +
   node spec resolution), `packagemanagers.ts` (pnpm/Yarn registry index + per-Node version
   resolution + binary paths), `peers.ts` (peer package registry versions + range
-  resolution/combinations + labels/slugs), `template.ts` (shared mustache template
-  validation/render + `$${{` escape), `matrix.ts` (custom matrix combinations +
+  resolution/combinations + labels/slugs), `envfile.ts` (dotenv parsing + `WorkspaceFs` env-file
+  reads), `variables.ts` (env source loading, precedence into per-task `vars`/`env`, template
+  name validation), `template.ts` (shared mustache multi-namespace validation/strict render +
+  `$${{` escape), `matrix.ts` (custom matrix combinations +
   labels/slugs/env), `assertions.ts` (`expect` evaluator + output normalization + full
   transcript), `artifacts.ts` (tgz identity, resolve/merge stub packages), `nodevm.ts` (fnm),
   `fs.ts` (fs adapter + `copyDir`), `workspace.ts` (example copy, stub materialization/pin

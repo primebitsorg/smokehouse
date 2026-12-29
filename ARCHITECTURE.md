@@ -64,6 +64,10 @@ matrix: # optional custom matrix dimensions, default {}
   bundler: [vite, esbuild, webpack]
   db: [sqlite, postgres]
 
+envFile: [smoke.env] # optional env file(s), relative to the manifest dir; forwarded into runs
+env: # optional literal env vars forwarded into runs; values may use ${{ vars.NAME }}
+  API_URL: http://127.0.0.1:3000
+
 backends: # optional named backends; built-in names: host (reserved) and container
   local: { type: host }
   containers:
@@ -128,15 +132,21 @@ args?, ignoreScripts?, onIncompatible? }`; `version` is rejected for `npm` (npm 
   values in one list are rejected; per-task `matrix` replaces the global map and `{}` clears
   it; `${{ matrix.<name> }}` placeholders in `scripts`/`run` must reference an effective
   matrix name and are validated at load.
+- `envFile` is a string or list of relative POSIX paths (no `..`, no leading `/`) resolved
+  against the **manifest file's directory** (parent of `--config`), not `--src`; task entries
+  are appended after the top-level list. `env` maps env-var names (`[A-Za-z_][A-Za-z0-9_]*`,
+  `SMOKE_` prefix reserved) to string values; task entries override top-level entries by name.
+  `env` values may use `${{ vars.<NAME> }}` templates (see Environment variables below).
 - `expect` (task-level and per-step on `{ script, expect? }` / `{ command, expect? }` objects)
   is a one-key expression tree: `all`/`anyOf` (non-empty lists), `not`, `contains`,
   `notContains`, `matches`/`notMatches` (regex string or strict `{ pattern, flags? }`). Allowed
   flags are `i`, `m`, `s`, `u`, `v` (duplicates and `g`/`y`/`d` are rejected); flags and
   static regex patterns compile at load, patterns with templates compile after per-run env
-  expansion. Matcher strings support `${{ env.<NAME> }}` templates (see below); unknown env
-  variables are config errors.
+  expansion. Matcher strings support `${{ env.<NAME> }}` and `${{ vars.<NAME> }}` templates
+  (see below); unknown variables are config errors.
 - Paths (`dir`, `artifacts`, `packages[].file`) are relative POSIX paths without `..` and
-  without leading `/`; `artifacts` entries cannot be `.`.
+  without leading `/`; `artifacts` entries cannot be `.`. (`envFile` is manifest-relative, see
+  above.)
 - `timeoutMs` is a positive integer; `install` is `'local' | 'global'`.
 - Package strings are a shorthand for `{ file, install: 'local' }`.
 - `backends` maps backend names (`[A-Za-z0-9._-]+`, not `.`/`..`; `host` is reserved for
@@ -259,6 +269,45 @@ tasks:
   `name-value` pairs joined by `_` (e.g. `bundle@node22.20.0-npm-bundler-vite_db-sqlite`);
   `SMOKE_MATRIX_<name>` exports each value to the run and `RunOutcome.matrix` records the
   combination.
+
+### Environment variables (`env`, `envFile`)
+
+Two template namespaces, rendered raw with the shared [mustache](https://github.com/janl/mustache.js)
+engine (custom delimiters `${{` / `}}`, `$${{` escape):
+
+- `${{ env.<NAME> }}` — effective run environment: forwarded keys (env files, `env:` literals,
+  `--env`) plus the runner-owned `SMOKE_*` / `SMOKE_MATRIX_<name>` names. Backend-independent
+  contract (host ambient inheritance is not part of it).
+- `${{ vars.<NAME> }}` — manifest-visible variables: every key the CLI resolved for templating.
+
+Sources, lowest → highest precedence per name:
+
+| # | Source | `vars` | forwarded (`env`) |
+|---|---|---|---|
+| 1 | auto `<manifest dir>/.env` (optional, [dotenv](https://github.com/motdotla/dotenv) format) | yes | no |
+| 2 | manifest `envFile:` files (manifest dir; global then task, later wins) | yes | yes |
+| 3 | CLI `--env-files <path>` (repeatable, CWD relative, later wins) | yes | yes |
+| 4 | manifest `env:` literals (global → task, per-name merge) | yes | yes |
+| 5 | ambient CLI env (overrides values of already-declared names only) | yes | same value for forwarded keys |
+| 6 | CLI `--env NAME=VALUE` / `--env NAME` (ambient lookup), repeatable | yes | yes |
+| 7 | `SMOKE_*`, `SMOKE_MATRIX_*` | no | runner-owned, highest; declaring/overriding is a config error |
+
+- `env:` value templates resolve against the non-literal layers only (same-map references are
+  not supported, so cycles cannot occur). Env files are parsed into `{name: value}` maps via
+  dotenv; malformed lines report `env file <path>:<line>`; missing explicit files are errors,
+  a missing auto `.env` is fine.
+- `run:`/`scripts:` templates render at execution time in `runStep` with
+  `{ matrix, vars, env: ctx.env }` so `${{ env.SMOKE_SRC }}`/`SMOKE_WORK`/`SMOKE_OUT` reflect the
+  actual backend run environment. `expect` evaluates with `{ env: ctx.env, vars }` (never
+  mutating the task process env).
+- Forwarded keys are merged into the run env in `createRunEnv` after `baseEnv`/container base
+  env and before runner-controlled keys (`PATH`, `npm_config_prefix`, `SMOKE_*`), so host and
+  container runs receive them while the runner keeps control of bin paths. Auto-`.env`-only keys
+  never enter the run env.
+- Validation is split: `loadConfig` checks structure (allowed roots per field, tag syntax,
+  matrix names, reserved `SMOKE_` prefixes), while `resolveConfigVariables` (after files are
+  read) resolves literal templates and validates every `env`/`vars` name, reporting config
+  errors with task/field paths and cross-namespace hints.
 
 ### Execution backends (`backends`, `policy`)
 
@@ -400,11 +449,12 @@ tasks:
   `contains`, `notContains` (literal substrings) and `matches`, `notMatches` (regex string or
   `{ pattern, flags? }`).
 - Matcher strings reuse the shared [mustache](https://github.com/janl/mustache.js) template
-  engine with custom delimiters `${{` / `}}`, raw output and `$${{` escaping. Only
-  `${{ env.<NAME> }}` tags are allowed; known names are the per-run vars (`SMOKE_SRC`,
+  engine with custom delimiters `${{` / `}}`, raw output and `$${{` escaping. `${{ env.<NAME> }}`
+  and `${{ vars.<NAME> }}` tags are allowed; known `env` names are the per-run vars (`SMOKE_SRC`,
   `SMOKE_WORK`, `SMOKE_OUT`, `SMOKE_NODE_VERSION`, `SMOKE_PM`, `SMOKE_PM_VERSION`,
-  `SMOKE_PM_BIN`, `SMOKE_PEERS` and `SMOKE_MATRIX_<name>` for the task's matrix). A literal
-  `${{` is written `$${{`.
+  `SMOKE_PM_BIN`, `SMOKE_PEERS` and `SMOKE_MATRIX_<name>` for the task's matrix) plus forwarded
+  keys, and `vars` names are the resolved manifest-visible variables. A literal `${{` is
+  written `$${{`.
 - Matching text is the command output (`stdout` + `stderr`) captured in arrival order,
   normalized by stripping ANSI escape sequences and converting `\r\n` to `\n`. Step `expect`
   sees only that step's normalized output; task `expect` sees the normalized concatenation of
@@ -551,6 +601,8 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `--task <name>`               | all                         | Run only this task                                    |
 | `--no-cache`                  | off                         | Do not attach container cache volumes                 |
 | `--flush-cache`               | off                         | Remove environment cache volumes first                |
+| `--env-files <path>`          | —                           | Extra env file forwarded to runs (repeatable, CWD relative) |
+| `--env <name[=value]>`        | —                           | Set a run env var; without `=value` reads the ambient env (repeatable) |
 | `completion <shell>`          | —                           | Print a completion script for `bash`, `zsh` or `fish` |
 | `init`                        | —                           | Write a starter `smokehouse.yml` in cwd (`--config` selects the path, never overwrites) |
 | `schema`                      | —                           | Print a JSON Schema (draft-07) for `smokehouse.yml`   |
@@ -575,8 +627,10 @@ package path). There is no drift check: the published artifact is always generat
 | Module                | Responsibility                                                                                                                                            |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `errors.ts`           | `ConfigError`                                                                                                                                             |
-| `config.ts`           | Parse YAML, validate/normalize with zod (incl. `backends`/`policy`/task backend+overrides)                                                                |
+| `config.ts`           | Parse YAML, validate/normalize with zod (incl. `backends`/`policy`/task backend+overrides, `env`/`envFile`; structural template checks)                 |
 | `containerdefaults.ts`| Default container image and cache paths shared by `config.ts` and the built-in container backend                          |
+| `envfile.ts`          | Dotenv content parsing (path/line errors) and env-file reading through `WorkspaceFs`                                                                      |
+| `variables.ts`        | Env source loading (`envFile`/`--env-files`/`.env`/ambient/`--env`), precedence resolution into per-task `vars`/`env`, template-name validation           |
 | `policy.ts`           | Effective backend resolution (built-in host/container configs, policy/task scopes, shallow override, switch reset, implicit flag), validation, config keys |
 | `backend.ts`          | `RunnerBackend` contract, capabilities, availability type, `RunRequest`/`RunResult`, provenance, backend factory types                                     |
 | `backendfactory.ts`   | Default preference order, built-in candidate selection + no-usable-backend error; build backends from effective config (host or container)                |
@@ -589,7 +643,7 @@ package path). There is no drift check: the published artifact is always generat
 | `nodeversions.ts`     | Fetch Node release index/schedule; resolve `lts`/`latest`/numeric specs to concrete versions with dedupe                                                  |
 | `packagemanagers.ts`  | Fetch pnpm/Yarn registry metadata; resolve PM versions per Node against `engines.node`; binary paths                                                      |
 | `peers.ts`            | Fetch peer package versions; resolve ranges into peer combinations; labels/slugs                                                                          |
-| `template.ts`         | Shared mustache template engine: token validation, `${{ env.* }}`/`${{ matrix.* }}` rendering, `$${{` escaping                                            |
+| `template.ts`         | Shared mustache template engine: token validation, multi-namespace `${{ env.* }}`/`${{ vars.* }}`/`${{ matrix.* }}` checks + strict rendering, hints, `$${{` escaping |
 | `matrix.ts`           | Resolve custom matrix combinations; matrix template wrappers; matrix labels/slugs/env                                                                     |
 | `assertions.ts`       | Evaluate `expect` expression trees; normalize output (ANSI/CRLF); full transcript accumulation                                                            |
 | `artifacts.ts`        | Read stub identity from tarballs; resolve/merge stub sets                                                                                                 |

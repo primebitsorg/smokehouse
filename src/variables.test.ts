@@ -1,0 +1,325 @@
+import { describe, expect, it } from 'vitest';
+
+import { createMemfsFs } from './__tests__/fakes.js';
+import { loadConfig } from './config.js';
+import {
+	loadEnvSources,
+	resolveConfigVariables,
+	resolveTaskVariables,
+	type CliEnvAssignment,
+} from './variables.js';
+
+const build = async (
+	manifest: string,
+	files: Record<string, string>,
+	options: {
+		manifestDir?: string;
+		cliEnvFiles?: string[];
+		cliEnv?: CliEnvAssignment[];
+		ambientEnv?: Record<string, string | undefined>;
+	} = {},
+) => {
+	const config = loadConfig(manifest);
+	const { fs } = createMemfsFs(files);
+	const sources = await loadEnvSources(config, {
+		fs,
+		manifestDir: options.manifestDir ?? '/src',
+		cliEnvFiles: options.cliEnvFiles ?? [],
+		cliEnv: options.cliEnv ?? [],
+		ambientEnv: options.ambientEnv ?? {},
+	});
+	return { config, sources };
+};
+
+describe('loadEnvSources', () => {
+	it('reads auto .env, manifest files relative to the manifest dir, CLI files and --env', async () => {
+		const { config, sources } = await build(
+			`envFile: smoke.env
+tasks:
+  - name: app
+    run: echo hi
+`,
+			{
+				'/repo/config/.env': 'AUTO=auto\n',
+				'/repo/config/smoke.env': 'FILE=file\n',
+				'/cwd/cli.env': 'CLI_FILE=cli-file\n',
+			},
+			{
+				manifestDir: '/repo/config',
+				cliEnvFiles: ['/cwd/cli.env'],
+				cliEnv: [
+					{ name: 'FLAG', value: 'from-flag' },
+					{ name: 'AMBIENT', value: null },
+				],
+				ambientEnv: { AMBIENT: 'from-ambient' },
+			},
+		);
+
+		expect(config.envFiles).toEqual(['smoke.env']);
+		expect(sources.autoDotenv).toEqual({
+			path: '/repo/config/.env',
+			values: { AUTO: 'auto' },
+		});
+		expect(sources.manifestFiles.get('/repo/config/smoke.env')).toEqual({
+			FILE: 'file',
+		});
+		expect(sources.cliFiles).toEqual([
+			{ path: '/cwd/cli.env', values: { CLI_FILE: 'cli-file' } },
+		]);
+		expect(sources.cliEnv).toEqual({
+			FLAG: 'from-flag',
+			AMBIENT: 'from-ambient',
+		});
+	});
+
+	it('treats a missing auto .env as fine and a missing explicit file as an error', async () => {
+		const { sources } = await build(
+			`tasks:
+  - name: app
+    run: echo hi
+`,
+			{},
+		);
+		expect(sources.autoDotenv).toBeNull();
+
+		await expect(
+			build(
+				`envFile: missing.env
+tasks:
+  - name: app
+    run: echo hi
+`,
+				{},
+			),
+		).rejects.toThrow('env file /src/missing.env: file not found');
+	});
+
+	it('errors when --env NAME has no ambient value', async () => {
+		await expect(
+			build(
+				`tasks:
+  - name: app
+    run: echo hi
+`,
+				{},
+				{ cliEnv: [{ name: 'MISSING', value: null }] },
+			),
+		).rejects.toThrow('--env: variable "MISSING" is not set in the environment');
+	});
+});
+
+describe('resolveTaskVariables', () => {
+	const files = {
+		'/src/.env': 'FROM_AUTO=auto\nSHARED=auto\nAMBIENT_OVERRIDE=auto\n',
+		'/src/one.env': 'FROM_FILE=one\nSHARED=one\nFILE_ONLY=file\n',
+		'/src/two.env': 'FROM_FILE=two\n',
+		'/src/task.env': 'FROM_TASK_FILE=task-file\nTASK_VS_CLI=task-file\n',
+		'/cwd/cli.env': 'FROM_CLI_FILE=cli-file\nSHARED=cli-file\nTASK_VS_CLI=cli-file\n',
+	};
+	const manifest = `envFile: [one.env, two.env]
+env:
+  LITERAL: literal
+  FROM_VARS: '\${{ vars.FROM_FILE }}'
+  OVERRIDE_ME: from-env
+  AMBIENT_OVERRIDE: literal-default
+tasks:
+  - name: first
+    envFile: task.env
+    env:
+      OVERRIDE_ME: task-env
+    run: echo hi
+  - name: second
+    run: echo hi
+`;
+	const options = {
+		cliEnvFiles: ['/cwd/cli.env'],
+		cliEnv: [{ name: 'CLI_VAR', value: 'cli' }] as CliEnvAssignment[],
+		ambientEnv: {
+			AMBIENT_OVERRIDE: 'ambient',
+			AMBIENT_ONLY: 'ignored',
+		},
+	};
+
+	it('merges sources with the documented precedence', async () => {
+		const { config, sources } = await build(manifest, files, options);
+		const first = resolveTaskVariables(
+			config.tasks[0] as (typeof config.tasks)[number],
+			sources,
+			'task "first"',
+		);
+
+		expect(first.resolved.vars).toEqual({
+			FROM_AUTO: 'auto',
+			SHARED: 'cli-file',
+			AMBIENT_OVERRIDE: 'ambient',
+			FROM_FILE: 'two',
+			FILE_ONLY: 'file',
+			FROM_TASK_FILE: 'task-file',
+			TASK_VS_CLI: 'cli-file',
+			FROM_CLI_FILE: 'cli-file',
+			LITERAL: 'literal',
+			FROM_VARS: 'two',
+			OVERRIDE_ME: 'task-env',
+			CLI_VAR: 'cli',
+		});
+		expect('AMBIENT_ONLY' in first.resolved.vars).toBe(false);
+
+		expect(first.resolved.env).toEqual({
+			FROM_FILE: 'two',
+			SHARED: 'cli-file',
+			FILE_ONLY: 'file',
+			FROM_TASK_FILE: 'task-file',
+			TASK_VS_CLI: 'cli-file',
+			FROM_CLI_FILE: 'cli-file',
+			LITERAL: 'literal',
+			FROM_VARS: 'two',
+			OVERRIDE_ME: 'task-env',
+			AMBIENT_OVERRIDE: 'ambient',
+			CLI_VAR: 'cli',
+		});
+		expect('FROM_AUTO' in first.resolved.env).toBe(false);
+	});
+
+	it('applies task env files and literals only to that task', async () => {
+		const { config, sources } = await build(manifest, files, options);
+		const second = resolveTaskVariables(
+			config.tasks[1] as (typeof config.tasks)[number],
+			sources,
+			'task "second"',
+		);
+
+		expect('FROM_TASK_FILE' in second.resolved.env).toBe(false);
+		expect('FROM_TASK_FILE' in second.resolved.vars).toBe(false);
+		expect(second.resolved.env.OVERRIDE_ME).toBe('from-env');
+	});
+
+	it('resolves env: literal templates from lower layers only', async () => {
+		const { config, sources } = await build(
+			`env:
+  A: literal-a
+  B: '\${{ vars.A }}'
+tasks:
+  - name: app
+    run: echo hi
+`,
+			{},
+		);
+		expect(() => resolveConfigVariables(config, sources)).toThrow(
+			'task "app": env: B: unknown vars variable "A"',
+		);
+	});
+});
+
+describe('resolveConfigVariables — validation', () => {
+	it('rejects unknown env variables with a vars hint when not forwarded', async () => {
+		const { config, sources } = await build(
+			`tasks:
+  - name: app
+    run: echo \${{ env.FROM_AUTO }}
+`,
+			{ '/src/.env': 'FROM_AUTO=auto\n' },
+		);
+		expect(() => resolveConfigVariables(config, sources)).toThrow(
+			'task "app": run[0]: unknown env variable "FROM_AUTO"',
+		);
+		expect(() => resolveConfigVariables(config, sources)).toThrow(
+			'available in vars: use ${{ vars.FROM_AUTO }}',
+		);
+	});
+
+	it('accepts forwarded env and vars in steps and expect', async () => {
+		const { config, sources } = await build(
+			`env:
+  API_URL: http://api
+tasks:
+  - name: app
+    matrix:
+      flavor: [alpha]
+    expect:
+      contains: 'url=\${{ vars.API_URL }} env=\${{ env.API_URL }}'
+    run:
+      - echo \${{ vars.API_URL }} \${{ env.API_URL }} \${{ env.SMOKE_NODE_VERSION }} \${{ matrix.flavor }}
+`,
+			{},
+		);
+		const variables = resolveConfigVariables(config, sources);
+		expect(variables.get('app')?.vars.API_URL).toBe('http://api');
+		expect(variables.get('app')?.env.API_URL).toBe('http://api');
+	});
+
+	it('reports unknown vars and env names at their matcher paths', async () => {
+		const unknownVars = await build(
+			`tasks:
+  - name: app
+    run: echo \${{ vars.NOPE }}
+`,
+			{},
+		);
+		expect(() =>
+			resolveConfigVariables(unknownVars.config, unknownVars.sources),
+		).toThrow('task "app": run[0]: unknown vars variable "NOPE"');
+
+		const unknownExpect = await build(
+			`tasks:
+  - name: app
+    expect:
+      all:
+        - contains: '\${{ env.MISSING }}'
+    run: echo hi
+`,
+			{},
+		);
+		expect(() =>
+			resolveConfigVariables(unknownExpect.config, unknownExpect.sources),
+		).toThrow('task "app": expect.all[0].contains: unknown env variable "MISSING"');
+	});
+
+	it('rejects reserved SMOKE_ names in every source', async () => {
+		const auto = await build(
+			`tasks:
+  - name: app
+    run: echo hi
+`,
+			{ '/src/.env': 'SMOKE_SRC=/custom\n' },
+		);
+		expect(() =>
+			resolveConfigVariables(auto.config, auto.sources),
+		).toThrow('env file /src/.env: "SMOKE_SRC" is reserved for the runner');
+
+		const manifestFile = await build(
+			`envFile: smoke.env
+tasks:
+  - name: app
+    run: echo hi
+`,
+			{ '/src/smoke.env': 'SMOKE_PM=npm\n' },
+		);
+		expect(() =>
+			resolveConfigVariables(manifestFile.config, manifestFile.sources),
+		).toThrow('env file /src/smoke.env: "SMOKE_PM" is reserved for the runner');
+
+		const cliFile = await build(
+			`tasks:
+  - name: app
+    run: echo hi
+`,
+			{ '/cwd/cli.env': 'SMOKE_OUT=/out\n' },
+			{ cliEnvFiles: ['/cwd/cli.env'] },
+		);
+		expect(() =>
+			resolveConfigVariables(cliFile.config, cliFile.sources),
+		).toThrow('env file /cwd/cli.env: "SMOKE_OUT" is reserved for the runner');
+
+		const flag = await build(
+			`tasks:
+  - name: app
+    run: echo hi
+`,
+			{},
+			{ cliEnv: [{ name: 'SMOKE_NODE_VERSION', value: '22' }] },
+		);
+		expect(() =>
+			resolveConfigVariables(flag.config, flag.sources),
+		).toThrow('--env: "SMOKE_NODE_VERSION" is reserved for the runner');
+	});
+});

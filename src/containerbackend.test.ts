@@ -316,6 +316,7 @@ const createRequest = (
 		packages,
 		timeoutMs: 1000,
 		environmentKey: effective.configKey,
+		variables: { vars: {}, env: {} },
 	};
 };
 
