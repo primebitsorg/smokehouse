@@ -400,7 +400,8 @@ executes each run through a `RunnerBackend` selected per task:
     `SMOKE_SRC` = `/tmp/smokehouse/work`, `SMOKE_OUT` = `/tmp/smokehouse/out`), stream output
     into the host transcript and evaluate `expect` on the host, write the failure log on the
     host, copy declared artifacts out of the container (missing skipped, copy errors warn),
-    and always remove the container (`stop --time 5` → `kill` → `rm -f`). `network: none` /
+    and always remove the container (`kill` → `rm -f`; PID 1 is `/bin/sleep infinity`, which
+    ignores SIGTERM, so a graceful `stop` would only burn its grace period). `network: none` /
     `cache: false` follow the config for task containers; the cache provisioning container
     keeps the runtime default network (`pasta`/`bridge`) so it can install Node.js and package
     managers. With `cache: false` provisioning happens inside the task container, so a

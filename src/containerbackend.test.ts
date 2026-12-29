@@ -68,7 +68,6 @@ type FakeRuntimeCalls = {
 	execs: Array<{ id: string; argv: string[]; options: ContainerExecOptions }>;
 	copiesIn: Array<{ id: string; hostPath: string; containerPath: string }>;
 	copiesOut: Array<{ id: string; containerPath: string; hostPath: string }>;
-	stops: string[];
 	kills: string[];
 	removes: string[];
 	listFilters: Record<string, string>[];
@@ -102,7 +101,6 @@ const createFakeRuntime = (options: FakeRuntimeOptions) => {
 		execs: [],
 		copiesIn: [],
 		copiesOut: [],
-		stops: [],
 		kills: [],
 		removes: [],
 		listFilters: [],
@@ -176,9 +174,6 @@ const createFakeRuntime = (options: FakeRuntimeOptions) => {
 		copyFromContainer: async (id, containerPath, hostPath) => {
 			calls.copiesOut.push({ id, containerPath, hostPath });
 			options.onCopyFrom?.(containerPath, hostPath);
-		},
-		stopContainer: async (id) => {
-			calls.stops.push(id);
 		},
 		killContainer: async (id) => {
 			calls.kills.push(id);
@@ -951,7 +946,6 @@ describe('ContainerBackend — execute', () => {
 		});
 		expect(calls?.removes).toContain('cid-2');
 		expect(calls?.kills).toContain('cid-2');
-		expect(calls?.stops).toEqual([]);
 		expect(harness.memfs.exists(`/runs/${request.runSlug}`)).toBe(false);
 		expect(harness.memfs.exists(`/out/${request.runSlug}`)).toBe(true);
 		await harness.backend.dispose();

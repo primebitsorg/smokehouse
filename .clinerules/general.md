@@ -9,7 +9,9 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 
 - The CLI package is published to npm as `smokehouse` (Apache-2.0; `bin: smokehouse ->
 dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, build,
-  `make e2e`, `make cli-test` and then `npm publish` (`prepack` rebuilds `dist/`). Two Docker
+  `make cli-test` (which packs the tarball) and then `npm publish` (`prepack` rebuilds
+  `dist/` and the JSON Schema); it does not run `make e2e` — the CI release gate covers the
+  full smoke suite (`release-image.yml` passes `smoke: true`). Two Docker
   images are published to GitHub Container Registry: the CLI `ghcr.io/primebitsorg/smokehouse`
   and the worker task environment `ghcr.io/primebitsorg/smokehouse-worker`.
 - Image tags apply to both images: `latest` = newest stable release only; `X.Y.Z` immutable +
@@ -243,7 +245,8 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   with a container env allowlist; the per-run `out`, `global` and `home` dirs are
   bind-mounted at `/tmp/smokehouse/{out,global,home}`, cache volumes at their configured
   paths (`/var/cache/smokehouse/*` by default), plus user mounts; declared artifacts are
-  copied out of the container; the container is always removed (`stop`→`kill`→`rm -f`),
+  copied out of the container; the container is always removed (`kill`→`rm -f`; PID 1 is
+  `/bin/sleep infinity`, which ignores SIGTERM, so graceful `stop` is never attempted),
   `--keep` exports its workdir to the host run temp dir first; session UUID/lock/journal +
   startup GC + parent-death reaper cover cleanup; cache-enabled runs provision Node/pm once
   in a provisioning container, cache-disabled runs provision inside each run container.
