@@ -51,8 +51,10 @@ export type RunSmokehouseConfigInput =
 export type RunSmokehouseCommonOptions = {
 	/** Repository root mounted as `$SMOKE_SRC`; default `SMOKE_SRC` or cwd. */
 	srcDir?: string;
-	/** Writable output directory for artifacts and failure logs; default `<srcDir>/out`. */
+	/** Writable output directory for artifacts and failure logs; default `SMOKE_OUT` or `<srcDir>/.smokehouse/out`. */
 	outDir?: string;
+	/** Do not create or write persistent output; artifacts are skipped (`$SMOKE_OUT` becomes a run-local throwaway dir). */
+	noOutput?: boolean;
 	/** Root directory for per-run workspaces; default `SMOKE_RUNS` or `<tmp>/smokehouse`. */
 	runsDir?: string;
 	/** Directory used to resolve manifest-relative `envFile:` entries; defaults to the config file directory or `srcDir`. */
@@ -138,13 +140,22 @@ export async function runSmokehouse(
 			'runSmokehouse: provide only one of config, manifest or configPath',
 		);
 	}
+	if (options.noOutput === true && options.outDir !== undefined) {
+		throw new ConfigError(
+			'runSmokehouse: provide only one of noOutput or outDir',
+		);
+	}
 
 	const env = options.env ?? process.env;
 	const log = resolveLogger(options.log);
 	const fs = options.fs ?? createNodeFs();
 	const srcDir = options.srcDir ?? env.SMOKE_SRC ?? process.cwd();
 	const outDir =
-		options.outDir ?? env.SMOKE_OUT ?? path.posix.join(srcDir, 'out');
+		options.noOutput === true
+			? null
+			: (options.outDir ??
+				env.SMOKE_OUT ??
+				path.posix.join(srcDir, '.smokehouse', 'out'));
 	const runsDir =
 		options.runsDir ??
 		env.SMOKE_RUNS ??

@@ -1,3 +1,6 @@
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -43,6 +46,7 @@ const createOptions = (
 	options: RunSmokehouseCommonOptions;
 	lines: string[];
 	nodevm: ReturnType<typeof createFakeNodeVersionManager>;
+	memfs: ReturnType<typeof createMemfsFs>;
 } => {
 	const memfs = createMemfsFs(files);
 	const commandRunner = createFakeCommandRunner(() => ({
@@ -74,7 +78,7 @@ const createOptions = (
 		outDir: '/out',
 		runsDir: '/runs',
 	};
-	return { options, lines, nodevm };
+	return { options, lines, nodevm, memfs };
 };
 
 const APP_MANIFEST = `node: 22
@@ -84,6 +88,12 @@ tasks:
       - command: echo hi
         expect:
           contains: hi
+`;
+
+const PLAIN_MANIFEST = `node: 22
+tasks:
+  - name: app
+    run: echo hi
 `;
 
 describe('runSmokehouse', () => {
@@ -342,5 +352,226 @@ tasks:
 		expect(result.outcomes.map((outcome) => outcome.taskName)).toEqual([
 			'factory-alpha',
 		]);
+	});
+
+	it('resolves host-neutral defaults from cwd, a project-local output dir and the OS temp dir', async () => {
+		const cwd = process.cwd();
+		const { options, nodevm, memfs } = createOptions();
+
+		const result = await runSmokehouse({
+			...options,
+			srcDir: undefined,
+			outDir: undefined,
+			runsDir: undefined,
+			env: { PATH: '/usr/bin', HOME: '/home/test' },
+			manifest: PLAIN_MANIFEST,
+			keep: true,
+		});
+
+		expect(result.ok).toBe(true);
+		const env = nodevm.execs.find(
+			(exec) => exec.command === 'bash',
+		)?.options.env;
+		expect(env?.SMOKE_SRC).toBe(cwd);
+		expect(env?.SMOKE_OUT).toBe(
+			path.posix.join(cwd, '.smokehouse', 'out'),
+		);
+		expect(
+			await memfs.fs.exists(
+				path.posix.join(tmpdir(), 'smokehouse', 'app@node22.20.0-npm'),
+			),
+		).toBe(true);
+	});
+
+	it('lets SMOKE_* environment variables override the default paths', async () => {
+		const { options, nodevm } = createOptions();
+
+		const result = await runSmokehouse({
+			...options,
+			srcDir: undefined,
+			outDir: undefined,
+			runsDir: undefined,
+			env: {
+				PATH: '/usr/bin',
+				HOME: '/home/test',
+				SMOKE_SRC: '/repo',
+				SMOKE_OUT: '/dist-out',
+				SMOKE_RUNS: '/tmp/runs',
+			},
+			manifest: PLAIN_MANIFEST,
+		});
+
+		expect(result.ok).toBe(true);
+		const exec = nodevm.execs.find((call) => call.command === 'bash');
+		expect(exec?.options.cwd).toBe('/tmp/runs/app@node22.20.0-npm/workdir');
+		expect(exec?.options.env?.SMOKE_SRC).toBe('/repo');
+		expect(exec?.options.env?.SMOKE_OUT).toBe('/dist-out');
+	});
+
+	it('lets declared SMOKE_ env override the child env without changing runner paths', async () => {
+		const { options, nodevm, memfs } = createOptions({
+			'/src/app/dist/out.txt': 'artifact',
+		});
+		const manifest = `env:
+  SMOKE_OUT: /override-out
+  SMOKE_NODE_VERSION: overridden
+tasks:
+  - name: app
+    dir: app
+    artifacts: [dist/out.txt]
+    run: echo hi
+`;
+
+		const result = await runSmokehouse({ ...options, manifest });
+
+		expect(result.ok).toBe(true);
+		const exec = nodevm.execs.find((call) => call.command === 'bash');
+		expect(exec?.options.cwd).toBe('/runs/app@node22.20.0-npm/workdir');
+		expect(exec?.options.env?.SMOKE_OUT).toBe('/override-out');
+		expect(exec?.options.env?.SMOKE_NODE_VERSION).toBe('overridden');
+		expect(exec?.options.env?.SMOKE_SRC).toBe('/src');
+		expect(exec?.options.env?.SMOKE_WORK).toBe(
+			'/runs/app@node22.20.0-npm/workdir',
+		);
+		expect(
+			memfs.exists('/out/app@node22.20.0-npm/dist/out.txt'),
+		).toBe(true);
+		expect(
+			memfs.readText('/out/app@node22.20.0-npm/dist/out.txt'),
+		).toBe('artifact');
+	});
+
+	it('removes null-declared SMOKE_ variables from the child env while paths stay resolved', async () => {
+		const { options, nodevm } = createOptions();
+
+		const result = await runSmokehouse({
+			...options,
+			srcDir: undefined,
+			outDir: undefined,
+			runsDir: undefined,
+			env: {
+				PATH: '/usr/bin',
+				HOME: '/home/test',
+				SMOKE_SRC: '/repo',
+				SMOKE_OUT: '/dist-out',
+				SMOKE_RUNS: '/tmp/runs',
+			},
+			manifest: `env:
+  SMOKE_OUT: null
+tasks:
+  - name: app
+    run: echo hi
+`,
+		});
+
+		expect(result.ok).toBe(true);
+		const exec = nodevm.execs.find((call) => call.command === 'bash');
+		expect(exec?.options.cwd).toBe('/tmp/runs/app@node22.20.0-npm/workdir');
+		expect(exec?.options.env?.SMOKE_SRC).toBe('/repo');
+		expect(exec?.options.env?.SMOKE_OUT).toBeUndefined();
+	});
+
+	it('skips persistent output with noOutput while exposing a run-local SMOKE_OUT', async () => {
+		const { options, nodevm, memfs, lines } = createOptions({
+			'/src/app/dist/out.txt': 'artifact',
+		});
+
+		const result = await runSmokehouse({
+			...options,
+			outDir: undefined,
+			noOutput: true,
+			env: { PATH: '/usr/bin', HOME: '/home/test', SMOKE_OUT: '/dist-out' },
+			manifest: `tasks:
+  - name: app
+    dir: app
+    artifacts: [dist/out.txt]
+    run: echo hi
+`,
+		});
+
+		expect(result.ok).toBe(true);
+		const exec = nodevm.execs.find((call) => call.command === 'bash');
+		expect(exec?.options.env?.SMOKE_OUT).toBe(
+			'/runs/app@node22.20.0-npm/out',
+		);
+		expect(lines).toContain('artifacts: output disabled, skipped');
+		expect(await memfs.fs.exists('/dist-out')).toBe(false);
+		expect(await memfs.fs.exists('/src/.smokehouse')).toBe(false);
+	});
+
+	it('keeps failed-run transcripts in the run workspace when output is disabled', async () => {
+		const { options, memfs, lines } = createOptions(
+			{},
+			{
+				respond: (call) =>
+					call.command === 'bash'
+						? { exitCode: 1, stdout: '', stderr: 'boom\n' }
+						: undefined,
+				output: (call) =>
+					call.command === 'bash'
+						? [{ stream: 'stderr', text: 'boom\n' }]
+						: [],
+			},
+		);
+
+		const result = await runSmokehouse({
+			...options,
+			outDir: undefined,
+			noOutput: true,
+			keep: true,
+			env: { PATH: '/usr/bin', HOME: '/home/test' },
+			manifest: `tasks:
+  - name: app
+    run: echo fail
+`,
+		});
+
+		expect(result.ok).toBe(false);
+		expect(lines).toContain(
+			'transcript: saved to /runs/app@node22.20.0-npm/logs/smokehouse.log',
+		);
+		expect(
+			await memfs.fs.exists(
+				'/runs/app@node22.20.0-npm/logs/smokehouse.log',
+			),
+		).toBe(true);
+		expect(await memfs.fs.exists('/src/.smokehouse')).toBe(false);
+	});
+
+	it('rejects combining noOutput with an explicit outDir', async () => {
+		const { options } = createOptions();
+
+		const caught = await runSmokehouse({
+			...options,
+			outDir: '/out',
+			noOutput: true,
+			manifest: PLAIN_MANIFEST,
+		}).catch((error: unknown) => error);
+
+		expect(caught).toBeInstanceOf(ConfigError);
+		const message = caught instanceof Error ? caught.message : '';
+		expect(message).toContain('provide only one of noOutput or outDir');
+	});
+
+	it('fails with an actionable ConfigError when the output directory cannot be created', async () => {
+		const cwd = process.cwd();
+		const outDir = path.posix.join(cwd, '.smokehouse', 'out');
+		const { options } = createOptions({
+			[path.posix.join(cwd, '.smokehouse')]: 'not a directory\n',
+		});
+
+		const caught = await runSmokehouse({
+			...options,
+			srcDir: undefined,
+			outDir: undefined,
+			runsDir: undefined,
+			env: { PATH: '/usr/bin', HOME: '/home/test' },
+			manifest: PLAIN_MANIFEST,
+		}).catch((error: unknown) => error);
+
+		expect(caught).toBeInstanceOf(ConfigError);
+		const message = caught instanceof Error ? caught.message : '';
+		expect(message).toContain(`cannot create output directory ${outDir}`);
+		expect(message).toContain('(set --out or SMOKE_OUT)');
 	});
 });

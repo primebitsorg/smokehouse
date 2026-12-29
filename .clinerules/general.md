@@ -39,7 +39,9 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   self-contained: `src/Dockerfile` is the CLI image on `node:26-trixie-slim` (Node.js + fnm +
   rootless Podman + `buildah` + Chromium system libraries via
   `playwright@1.66.1 install-deps chromium`; default `USER root`, uid 2000 `smoke` ready for
-  nested compose extras; compose `smoke` and `nested`), and `src/Dockerfile.worker` is the
+  compose non-root services; compose `smoke`, `unprivileged` (non-root host-backend CLI
+  self-test) and `nested`; `/var/cache/smokehouse/*` dirs owned by `smoke` with `.keep`
+  markers so fresh named volumes inherit that ownership), and `src/Dockerfile.worker` is the
   worker image on `debian:trixie-slim` (`DEFAULT_CONTAINER_IMAGE`; fnm + `git` + Chromium
   system libraries derived from the same Playwright `install-deps` in a throwaway Node build
   stage; no Node.js, no smokehouse, no Podman; root, no entrypoint). Layer order keeps
@@ -55,21 +57,38 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `smoke-npm → /var/cache/smokehouse/npm` (npm `_cacache`),
   `smoke-cache → /var/cache/smokehouse/xdg` (XDG cache),
   `smoke-pm → /var/cache/smokehouse/pm`, `smoke-browsers → /var/cache/smokehouse/browsers`.
-  Per-run workspaces are never cached — removed after each run. No invented FS-root paths:
-  outer defaults are `/mnt/smokehouse/{src,out}` and `/tmp/smokehouse`; task containers use
-  `/tmp/smokehouse/{work,stubs,global,out,home}` and `/var/cache/smokehouse/*`.
+  The `unprivileged` service uses separate named volumes (`smoke-unprivileged-*`) that are
+  never overridden by the CI host-mount cache envs (their ownership is the CI runner user).
+  Per-run workspaces are never cached — removed after each run. CLI/library path defaults are
+  host-neutral and resolved in `src/facade.ts`: `srcDir` cwd, `outDir`
+  `<src>/.smokehouse/out`, `runsDir` `<tmpdir>/smokehouse`, overridden by `SMOKE_SRC`,
+  `SMOKE_OUT`, `SMOKE_RUNS`; `src/cli.ts` embeds no filesystem locations. `/mnt/smokehouse/*`
+  and `/tmp/smokehouse` are only the Docker image's exported env/mount contract (compose
+  `smoke`/`nested`); task containers use `/tmp/smokehouse/{work,stubs,global,out,home}` and
+  `/var/cache/smokehouse/*`. Unwritable `out`/`runs` directories fail before planning with a
+  `ConfigError` naming the path and its `--flag`/`SMOKE_*` override (`src/paths.ts`);
+  auto-selection logs skipped candidates (`backend: host unavailable: …`) before the chosen
+  `backend: <name> (auto-selected)` line.
 - **Examples never touch the host**: every example and self-test runs smokehouse inside
-  Docker — host-backend manifests via compose `smoke`, container-backend manifests via compose
-  `nested` (rootless Podman inside the CLI image). Host-side steps are only container
+  Docker — host-backend manifests via compose `smoke` (the CLI self-test via `unprivileged`,
+  uid 2000), container-backend manifests via compose `nested` (rootless Podman inside the CLI
+  image). Host-side steps are only container
   lifecycle (`deps`, `pack`, `build`, `ci-images`, save/load). Never mount the Docker socket
   into a smokehouse container. One feature per self-test manifest, grouped by meaning in
   `examples/e2e/<group>/` (`cli`, `features`, `container-backend`); no "everything" manifests.
+- **Self-tests cover host defaults without root**: the CLI self-test
+  (`examples/e2e/cli/cli.yml`, `make cli-test`) runs in the `unprivileged` compose service as
+  uid/gid 2000 (so root-only permission bugs fail), declares `SMOKE_SRC`/`SMOKE_OUT`/`SMOKE_RUNS:
+  null` in the task `env:` (unset markers) so the nested installed binary sees no path
+  variables, and asserts cwd discovery, `.smokehouse/out` and the unwritable-path error; never
+  rely on the image's env to cover path defaults.
 - **Host-manageable output**: smokehouse normalizes everything it copies into `$SMOKE_OUT`
   (artifacts and `smokehouse.log`): it chowns the run output tree to the `out` directory's
   owner when privileged (containers running as root), otherwise it chmods the copied
   directories 0777 (rootless `nested` uid 2000) so the host user can always `rm -rf out`.
-  Targets pre-create `out` as the host user and delete only fixed repo paths (`out`,
-  `out/nested`); never mount arbitrary host paths into root containers for cleanup. Shell
+  Targets pre-create `out` as the host user (chmod 0777 for non-root `nested`/`unprivileged`
+  output dirs) and delete only fixed repo paths (`out`, `out/nested`, `out/unprivileged`);
+  never mount arbitrary host paths into root containers for cleanup. Shell
   orchestration lives in `scripts/run-configs.sh`; the Makefile stays a thin target menu.
 
 ## Runner mechanics
@@ -79,12 +98,14 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `fnm exec --using=<resolved version> -- <cmd>`; `fnm install <version>` once per unique
   resolved version, deduped, in the backend `prepare` before that group's runs.
   `FNM_LOGLEVEL=error`.
-- Every spawned process gets the full ambient env (the `env` passed into `main`,
-  `deps.baseEnv`) plus its own overrides — never a partial env such as `env: {}`: a child env
-  without `PATH` cannot resolve `/usr/local/bin/fnm` (`spawn fnm ENOENT`). Hence
-  `FnmNodeVersionManager` takes `baseEnv` in its constructor and `resolvePackages` /
-  `readPackageIdentity` take `env`.
-- Config file: discovery in `--src` probes `smokehouse.mts → .ts → .cts → .mjs → .js → .cjs → .yml → .json`
+- Orchestrator spawns get the full ambient env (the `env` passed into `main`,
+  `deps.baseEnv`) plus overrides — never a partial env such as `env: {}`: a child env
+  without `PATH` cannot resolve `/usr/local/bin/fnm` (`spawn fnm ENOENT`). Run commands get
+  the composed run env (ambient base with declared overrides/unsets); `FnmNodeVersionManager`
+  takes `baseEnv` for `ensure`, while `exec` uses the caller env as authoritative (no ambient
+  re-merge, so `env: { NAME: null }` stays unset); `resolvePackages` / `readPackageIdentity`
+  take `env`.
+- Config file: discovery in `--src` (default cwd or `SMOKE_SRC`) probes `smokehouse.mts → .ts → .cts → .mjs → .js → .cjs → .yml → .json`
   (first existing wins; ignored candidates reported; none found lists searched names); explicit
   `--config <path>` skips discovery (`.yaml` unsupported); YAML/JSON/JS/TS all go through the same
   zod validation/normalization (`src/config.ts`, `src/configloader.ts`). JS/TS default export is
@@ -95,7 +116,11 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   helper exported from the root; `SmokeConfigInput`/`SmokeConfigFactory` derive from
   `configSchema`; `ConfigModuleLoader` on facade options is the unit-test seam. **Strict**
   (unknown keys rejected), paths relative without `..`, a task needs `scripts` or `run`. One flat task shape:
-  `name`, `dir?`, `packages?`, `scripts?`, `run?`, `artifacts?`, `node?`, `timeoutMs?`;
+  `name`, `dir?`, `copy?`, `packages?`, `scripts?`, `run?`, `artifacts?`, `node?`, `timeoutMs?`;
+  `copy.exclude` globs (`*`/`?`/`**`, no leading `/`/`..`, patterns without `/` match names at
+  any depth, trailing `/` = dirs only) filter `dir` copies with matched directories pruned;
+  built-in defaults `node_modules`, `.git`, `.hg`, `.svn`, `.smokehouse`; global replaces
+  defaults, task replaces global, `[]` copies everything (`src/globs.ts`);
   `scripts`/`run` accept a string or a list. Node specs are numeric (`22`, `22.12.3`, optional
   `v`), `latest` (newest release) or `lts` (newest patch of every active LTS line); resolved to
   concrete versions before runs via the Node dist index + Release schedule
@@ -140,13 +165,17 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   appended) and CLI `--env-files <path>` (repeatable, CWD relative) merge env files parsed with
   dotenv (quotes/comments supported; `env file <path>:<line>` errors) and are forwarded into
   runs; `env:` literals/templates (global then task, per-name override) override files; ambient
-  CLI env overrides values of declared names only; `--env NAME=VALUE` / `--env NAME` (ambient
-  lookup) is highest; auto `<manifest dir>/.env` is template-only and never forwarded; `SMOKE_*`
-  names are reserved (config error). Namespaces: `${{ env.NAME }}` = effective run env
-  (forwarded keys + runner vars), `${{ vars.NAME }}` = all CLI-resolved keys; unknown names
-  and `env:` literal template errors fail config before runs (with cross-namespace hints);
-  forwarded keys merge in `createRunEnv` after base env and before `PATH`/`npm_config_prefix`/
-  `SMOKE_*`; `expect` evaluates with `{ env: ctx.env, vars }`.
+  CLI env overrides values of declared names only, except declared `SMOKE_*` names (ambient
+  `SMOKE_*` values are runner defaults: declared layers win); `--env NAME=VALUE` / `--env NAME` (ambient
+  lookup) is highest; auto `<manifest dir>/.env` is template-only and never forwarded. Namespaces:
+  `${{ env.NAME }}` = effective run env (forwarded keys + runner defaults), `${{ vars.NAME }}` =
+  all CLI-resolved keys; unknown names and `env:` literal template errors fail config before runs
+  (with cross-namespace hints). Run env order in `createRunEnv`: base env → runner `SMOKE_*`/
+  `SMOKE_MATRIX_*` defaults → forwarded keys (declared `SMOKE_*` names override the defaults for
+  the child and `${{ env.* }}`; runner copy/mount/artifact paths stay internal) → manager
+  defaults → unset markers (`env: { NAME: null }` remove the name from child env and template
+  namespaces, overriding files/ambient/defaults; CLI `--env` re-adds) → runner
+  `PATH`/`npm_config_prefix`; `expect` evaluates with `{ env: ctx.env, vars }`.
 - Stub packages (`packages:` global + per-task): `packages[].file` is an abstract source path;
   identity (`name`, `version`) is read from the tarball's `package/package.json` via
   `tar -xOzf`; task entries override global by package name. Each run materializes stubs into
@@ -160,6 +189,9 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   run gets a fresh temp directory
   `/tmp/smokehouse/<slug(task)>@node<version>-<pm label>[-<peerSlug>][-<matrixSlug>]` with
   `workdir/` (copy of `task.dir`), `stubs/`, `global/` and `logs/` (`--keep` retains it).
+  `--no-output` disables persistent output: no out dir is created, artifacts are skipped
+  (`artifacts: output disabled, skipped`), `$SMOKE_OUT` points at `<runDir>/out`, and failure
+  transcripts stay only in `<runDir>/logs/`; it conflicts with `--out` and wins over `SMOKE_OUT`.
 - Run lifecycle: fresh run temp dir → copy example into `workdir/` → materialize stubs →
   inject stubs (local manifest + global installs) → `npm install` if a `package.json` exists →
   `scripts` (`npm run <name>`) → `run` (`bash -c` lines) → collect `artifacts` from `workdir/`
@@ -223,7 +255,7 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `cli.ts` (SIGINT=130/SIGTERM=143 handlers) through `RunnerDeps.signal` into command options:
   the active group is terminated, remaining runs are skipped, the workspace is cleaned up and
   the CLI exits 130/143 (`compose.yml` sets `init: true`).
-- CLI: `--config`, `--src`, `--out`, `--runs`, `--keep`, `--task <name>`, `--no-cache`,
+- CLI: `--config`, `--src`, `--out`, `--no-output`, `--runs`, `--keep`, `--task <name>`, `--no-cache`,
   `--flush-cache`, `--env-files <path>` (repeatable; never name a CLI flag like Node's
   pre-scanned argv options `--env-file` / `--env-file-if-exists`: Node 22/24 scan the whole
   argv including script arguments and act on them before the CLI runs),

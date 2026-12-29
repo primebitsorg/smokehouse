@@ -293,17 +293,135 @@ tasks:
 		);
 	});
 
-	it('rejects reserved SMOKE_ names in every source', async () => {
-		const auto = await build(
-			`tasks:
+	it('removes null env entries from env and vars across files, ambient and defaults', async () => {
+		const built = await build(
+			`envFile: smoke.env
+env:
+  UNSET_ME: null
+  KEEP: keep
+tasks:
+  - name: app
+    env:
+      UNSET_FILE: null
+    run: echo hi
+`,
+			{
+				'/src/smoke.env':
+					'UNSET_ME=file\nUNSET_FILE=file\nKEEP=file\nAMBIENT_UNSET=file\n',
+			},
+			{
+				ambientEnv: {
+					UNSET_ME: 'ambient',
+					UNSET_FILE: 'ambient',
+					AMBIENT_UNSET: 'ambient',
+				},
+			},
+		);
+		const task = built.config.tasks[0] as (typeof built.config.tasks)[number];
+		const resolved = resolveTaskVariables(task, built.sources, 'task "app"');
+
+		expect(resolved.resolved.env).toEqual({
+			KEEP: 'keep',
+			AMBIENT_UNSET: 'ambient',
+		});
+		expect(resolved.resolved.vars).toEqual({
+			KEEP: 'keep',
+			AMBIENT_UNSET: 'ambient',
+		});
+		expect(resolved.resolved.unset).toEqual(['UNSET_ME', 'UNSET_FILE']);
+		expect(resolved.envNames.has('UNSET_ME')).toBe(false);
+
+		const templated = await build(
+			`env:
+  UNSET_ME: null
+tasks:
+  - name: app
+    run: echo '\${{ env.UNSET_ME }}'
+`,
+			{},
+		);
+		expect(() =>
+			resolveConfigVariables(templated.config, templated.sources),
+		).toThrow('unknown env variable "UNSET_ME"');
+
+		const readded = await build(
+			`env:
+  UNSET_ME: null
+tasks:
   - name: app
     run: echo hi
 `,
-			{ '/src/.env': 'SMOKE_SRC=/custom\n' },
+			{},
+			{ cliEnv: [{ name: 'UNSET_ME', value: 'from-cli' }] },
 		);
-		expect(() =>
-			resolveConfigVariables(auto.config, auto.sources),
-		).toThrow('env file /src/.env: "SMOKE_SRC" is reserved for the runner');
+		const readdedTask =
+			readded.config.tasks[0] as (typeof readded.config.tasks)[number];
+		const readdedResolved = resolveTaskVariables(
+			readdedTask,
+			readded.sources,
+			'task "app"',
+		);
+		expect(readdedResolved.resolved.env.UNSET_ME).toBe('from-cli');
+		expect(readdedResolved.resolved.unset).toBeUndefined();
+	});
+
+	it('lets declared SMOKE_ names override ambient SMOKE_ defaults', async () => {
+		const built = await build(
+			`envFile: smoke.env
+env:
+  SMOKE_OUT: /from-literal
+  SMOKE_NODE_VERSION: from-literal
+tasks:
+  - name: app
+    env:
+      SMOKE_PM: from-task
+    run: echo hi
+`,
+			{
+				'/src/smoke.env': 'SMOKE_PM=from-file\nSMOKE_SRC=from-file\n',
+			},
+			{
+				ambientEnv: {
+					SMOKE_OUT: '/ambient-default',
+					SMOKE_NODE_VERSION: 'ambient',
+					SMOKE_PM: 'ambient',
+					SMOKE_SRC: '/ambient-default',
+				},
+			},
+		);
+		const task = built.config.tasks[0] as (typeof built.config.tasks)[number];
+		const resolved = resolveTaskVariables(task, built.sources, 'task "app"');
+
+		expect(resolved.resolved.env).toEqual({
+			SMOKE_OUT: '/from-literal',
+			SMOKE_NODE_VERSION: 'from-literal',
+			SMOKE_PM: 'from-task',
+			SMOKE_SRC: 'from-file',
+		});
+		expect(resolved.resolved.vars.SMOKE_OUT).toBe('/from-literal');
+	});
+
+	it('lets every env source declare SMOKE_ names as run-env overrides', async () => {
+		const manifest = `tasks:
+  - name: app
+    run: echo hi
+`;
+		const firstTask = (
+			config: Awaited<ReturnType<typeof build>>['config'],
+			sources: Awaited<ReturnType<typeof build>>['sources'],
+		) =>
+			resolveTaskVariables(
+				config.tasks[0] as (typeof config.tasks)[number],
+				sources,
+				'task "app"',
+			);
+
+		const auto = await build(manifest, {
+			'/src/.env': 'SMOKE_SRC=/custom\n',
+		});
+		const autoTask = firstTask(auto.config, auto.sources);
+		expect(autoTask.resolved.vars.SMOKE_SRC).toBe('/custom');
+		expect('SMOKE_SRC' in autoTask.resolved.env).toBe(false);
 
 		const manifestFile = await build(
 			`envFile: smoke.env
@@ -313,32 +431,28 @@ tasks:
 `,
 			{ '/src/smoke.env': 'SMOKE_PM=npm\n' },
 		);
-		expect(() =>
-			resolveConfigVariables(manifestFile.config, manifestFile.sources),
-		).toThrow('env file /src/smoke.env: "SMOKE_PM" is reserved for the runner');
+		expect(
+			firstTask(manifestFile.config, manifestFile.sources).resolved.env
+				.SMOKE_PM,
+		).toBe('npm');
 
 		const cliFile = await build(
-			`tasks:
-  - name: app
-    run: echo hi
-`,
+			manifest,
 			{ '/cwd/cli.env': 'SMOKE_OUT=/out\n' },
 			{ cliEnvFiles: ['/cwd/cli.env'] },
 		);
-		expect(() =>
-			resolveConfigVariables(cliFile.config, cliFile.sources),
-		).toThrow('env file /cwd/cli.env: "SMOKE_OUT" is reserved for the runner');
+		expect(
+			firstTask(cliFile.config, cliFile.sources).resolved.env,
+		).toMatchObject({ SMOKE_OUT: '/out' });
 
-		const flag = await build(
-			`tasks:
-  - name: app
-    run: echo hi
-`,
-			{},
-			{ cliEnv: [{ name: 'SMOKE_NODE_VERSION', value: '22' }] },
-		);
+		const flag = await build(manifest, {}, {
+			cliEnv: [{ name: 'SMOKE_NODE_VERSION', value: 'overridden' }],
+		});
+		const flagTask = firstTask(flag.config, flag.sources);
+		expect(flagTask.resolved.env.SMOKE_NODE_VERSION).toBe('overridden');
+		expect(flagTask.envNames.has('SMOKE_NODE_VERSION')).toBe(true);
 		expect(() =>
 			resolveConfigVariables(flag.config, flag.sources),
-		).toThrow('--env: "SMOKE_NODE_VERSION" is reserved for the runner');
+		).not.toThrow();
 	});
 });

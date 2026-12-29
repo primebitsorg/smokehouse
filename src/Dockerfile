@@ -80,6 +80,9 @@ RUN --mount=type=cache,target=/var/cache/smokehouse/npm \
 
 # Nested-Podman readiness for the non-root `smoke` user (uid/gid 2000), which
 # compose services opt into via `user: "2000:2000"` and `HOME=/home/smoke`.
+# The cache directories are owned by that user so fresh named volumes inherit
+# their ownership (a `.keep` marker makes the directory non-empty for volume
+# population), letting the non-root CLI self-test use the toolchain caches.
 # newuidmap/newgidmap get file capabilities because the setuid bit does not
 # grant CAP_SETUID inside Docker; the user containers.conf disables cgroups
 # without affecting the root default. Default USER stays root.
@@ -92,6 +95,10 @@ RUN chmod 0755 /usr/bin/newuidmap /usr/bin/newgidmap \
 	&& install -d -o smoke -g smoke \
 		/home/smoke/.config/containers \
 		/home/smoke/.local/share/containers \
+	&& for dir in fnm npm xdg pm browsers; do \
+		install -d -o smoke -g smoke "/var/cache/smokehouse/$dir"; \
+		install -o smoke -g smoke /dev/null "/var/cache/smokehouse/$dir/.keep"; \
+	done \
 	&& printf '[containers]\ncgroups = "disabled"\n' > /home/smoke/.config/containers/containers.conf \
 	&& chown -R smoke:smoke /home/smoke \
 	&& test -z "$(find /home/smoke ! -user smoke -print -quit)"

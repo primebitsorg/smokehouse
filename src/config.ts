@@ -7,6 +7,7 @@ import {
 	DEFAULT_CONTAINER_IMAGE,
 } from './containerdefaults.js';
 import { ConfigError } from './errors.js';
+import { DEFAULT_COPY_EXCLUDE } from './globs.js';
 import {
 	isIdiomaticContainerPath,
 	isReservedContainerPath,
@@ -173,8 +174,10 @@ export type Task = {
 	overrides: BackendOverride | null;
 	/** Effective env files: top-level list followed by task-specific entries. */
 	envFiles: string[];
-	/** Effective literal env entries: top-level entries overridden per name. */
-	env: Record<string, string>;
+	/** Effective literal env entries: top-level entries overridden per name; `null` unsets. */
+	env: Record<string, string | null>;
+	/** Effective exclude globs for this task's dir copy. */
+	copyExclude: string[];
 };
 
 export type SmokeConfig = {
@@ -185,7 +188,10 @@ export type SmokeConfig = {
 	peers: PeerSpec[];
 	matrix: MatrixSpec[];
 	envFiles: string[];
-	env: Record<string, string>;
+	/** Literal env entries; `null` marks a variable to unset in runs. */
+	env: Record<string, string | null>;
+	/** Effective exclude globs for task dir copies (global list). */
+	copyExclude: string[];
 	backends: Record<string, BackendConfig>;
 	policy: BackendPolicySpec;
 	tasks: Task[];
@@ -506,9 +512,38 @@ const backendPolicySchema = z.strictObject({
 const backendsSchema = z.record(backendNameSchema, backendDefinitionSchema);
 
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const copyExcludePatternSchema = z
+	.string()
+	.min(1)
+	.refine(
+		(value) => {
+			const body = value.endsWith('/') ? value.slice(0, -1) : value;
+			return (
+				body.length > 0 &&
+				!value.startsWith('/') &&
+				body
+					.split('/')
+					.every((segment) => segment.length > 0 && segment !== '..')
+			);
+		},
+		{ message: 'must be a relative glob without ".." segments' },
+	)
+	.describe(
+		'Glob relative to the task dir (*, ?, **; patterns without / match at any depth)',
+	);
+const copyConfigSchema = z.strictObject({
+	exclude: z
+		.array(copyExcludePatternSchema)
+		.optional()
+		.describe(
+			'Glob patterns excluded from task dir copies; replaces the defaults or global list',
+		),
+});
 const envEntriesSchema = z.record(
 	z.string(),
-	z.string().describe('Literal value or a ${{ vars.NAME }} template'),
+	z
+		.union([z.string(), z.null()])
+		.describe('Literal value, a ${{ vars.NAME }} template, or null to unset'),
 );
 const envFileListSchema = z.union([
 	relativePathSchema,
@@ -547,7 +582,12 @@ const taskSchema = z
 		env: envEntriesSchema
 			.optional()
 			.describe(
-				'Per-task literal environment variables overriding the top-level env: entries by name',
+				'Per-task literal environment variables overriding the top-level env: entries by name; null unsets the variable',
+			),
+		copy: copyConfigSchema
+			.optional()
+			.describe(
+				'Exclusions for this task dir copy; replaces the global copy.exclude list',
 			),
 		expect: z
 			.unknown()
@@ -626,7 +666,12 @@ export const configSchema = z
 		env: envEntriesSchema
 			.optional()
 			.describe(
-				'Literal environment variables forwarded into runs; values may use ${{ vars.NAME }} templates',
+				'Literal environment variables forwarded into runs; values may use ${{ vars.NAME }} templates; null unsets the variable',
+			),
+		copy: copyConfigSchema
+			.optional()
+			.describe(
+				'Exclusions for task dir copies; replaces the built-in defaults (node_modules, .git, .hg, .svn, .smokehouse)',
 			),
 		backends: backendsSchema
 			.optional()
@@ -688,20 +733,19 @@ const normalizeEnvFiles = (
 	value === undefined ? [] : Array.isArray(value) ? [...value] : [value];
 
 const normalizeEnvEntries = (
-	value: Record<string, string> | undefined,
+	value: Record<string, string | null> | undefined,
 	scopePrefix: string,
-): Record<string, string> => {
-	const normalized: Record<string, string> = {};
+): Record<string, string | null> => {
+	const normalized: Record<string, string | null> = {};
 	for (const [name, raw] of Object.entries(value ?? {})) {
 		if (!ENV_NAME_PATTERN.test(name)) {
 			throw new ConfigError(
 				`${scopePrefix}env: "${name}": must be a valid environment variable name ([A-Za-z_][A-Za-z0-9_]*)`,
 			);
 		}
-		if (name.startsWith('SMOKE_')) {
-			throw new ConfigError(
-				`${scopePrefix}env: "${name}" is reserved for the runner`,
-			);
+		if (raw === null) {
+			normalized[name] = null;
+			continue;
 		}
 		const error = templateError(raw, { allowed: ['vars'] });
 		if (error !== null) {
@@ -1325,6 +1369,10 @@ export function validateConfig(
 	const matrix = raw.matrix === undefined ? [] : normalizeMatrix(raw.matrix);
 	const envFiles = normalizeEnvFiles(raw.envFile);
 	const env = normalizeEnvEntries(raw.env, '');
+	const copyExclude =
+		raw.copy?.exclude === undefined
+			? [...DEFAULT_COPY_EXCLUDE]
+			: [...raw.copy.exclude];
 	const rawBackends = raw.backends ?? {};
 	if (Object.hasOwn(rawBackends, 'host')) {
 		throw new ConfigError(
@@ -1360,6 +1408,10 @@ export function validateConfig(
 		const matrixNames = new Set(taskMatrix.map((spec) => spec.name));
 		const taskEnv = normalizeEnvEntries(task.env, `task "${task.name}": `);
 		const taskEnvFiles = normalizeEnvFiles(task.envFile);
+		const taskCopyExclude =
+			task.copy?.exclude === undefined
+				? [...copyExclude]
+				: [...task.copy.exclude];
 		const scripts = normalizeScripts(
 			task.scripts as RawScriptStep | RawScriptStep[] | undefined,
 			task.name,
@@ -1405,6 +1457,7 @@ export function validateConfig(
 					: normalizeBackendOverride(task.overrides),
 			envFiles: [...envFiles, ...taskEnvFiles],
 			env: { ...env, ...taskEnv },
+			copyExclude: taskCopyExclude,
 		};
 	});
 
@@ -1417,6 +1470,7 @@ export function validateConfig(
 		matrix,
 		envFiles,
 		env,
+		copyExclude,
 		backends,
 		policy,
 		tasks,

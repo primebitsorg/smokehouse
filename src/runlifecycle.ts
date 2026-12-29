@@ -51,17 +51,26 @@ export function createHostRunPaths(
 	const stubsDir = path.posix.join(runDir, 'stubs');
 	const globalDir = path.posix.join(runDir, 'global');
 	const logsDir = path.posix.join(runDir, 'logs');
+	const outDir = paths.outDir;
+	const outputDisabled = outDir === null;
+	// With output disabled `$SMOKE_OUT` is a throwaway dir inside the run
+	// workspace: commands can write to it and the container out mount has a
+	// host source, but nothing is collected into a persistent output directory.
+	const execOutDir = outputDisabled ? path.posix.join(runDir, 'out') : outDir;
 	return {
 		runDir,
 		workDir,
 		stubsDir,
 		logsDir,
-		artifactRoot: path.posix.join(paths.outDir, runSlug),
+		artifactRoot: outputDisabled
+			? execOutDir
+			: path.posix.join(outDir, runSlug),
+		outputDisabled,
 		exec: {
 			workDir,
 			stubsDir,
 			globalDir,
-			outDir: paths.outDir,
+			outDir: execOutDir,
 			srcDir: paths.srcDir,
 		},
 	};
@@ -80,6 +89,7 @@ export function createRunContext(
 		peers: request.peers,
 		matrix: request.matrix,
 		forwardedEnv: request.variables.env,
+		unsetEnv: request.variables.unset ?? [],
 	});
 	return {
 		deps,

@@ -113,6 +113,9 @@ self-tests for the runner in `examples/e2e/` (one feature per manifest, grouped 
   override further. `${{ env.NAME }}` renders the effective run environment, `${{ vars.NAME }}`
   the CLI-visible variables (including the auto-loaded `<manifest dir>/.env`, which is never
   forwarded into runs automatically), and unknown variables fail the config before any run.
+  Runner `SMOKE_*` values are defaults injected first, so a task may override them like any
+  other variable without affecting the runner's own paths; a `null` value in `env:` unsets the
+  variable for that task instead.
 - **Execution backends.** Without an explicit backend selection, smokehouse picks the first
   available built-in backend (`host`, then `container`); `host` runs in the CLI environment,
   while `container` runs every task in its own ephemeral rootless Podman/Docker container
@@ -180,20 +183,30 @@ Put your tests next to the manifest:
 └── README.md                # reachable inside the container as $SMOKE_SRC/README.md
 ```
 
-Run the CLI (the Docker image below needs no host prerequisites):
+Run it from the project root:
 
 ```sh
-smokehouse --src "$PWD" --out ./out --runs /tmp/smokehouse
+smokehouse
 ```
 
-The host backend needs Node.js 22+ and `fnm` on `PATH`; pass `--src`, `--out` and `--runs`
-explicitly outside the container (in the image `$SMOKE_SRC`, `$SMOKE_OUT` and `$SMOKE_RUNS`
-default to `/mnt/smokehouse/src`, `/mnt/smokehouse/out` and `/tmp/smokehouse`). The
-`container` backend additionally needs a host/CI-side rootless Podman
-(or explicit `runtime: docker`) — see [Container backend](#container-backend).
+Without flags smokehouse tests the current directory: the manifest is discovered there, runs
+read the repo through `$SMOKE_SRC`, and output (artifacts and failed-run logs) lands in
+`.smokehouse/out` — add `.smokehouse/` to `.gitignore`. Per-run workspaces live under the OS
+temp directory (`<tmpdir>/smokehouse`) and are deleted after each run (keep them with
+`--keep`). Override any path with `--src`, `--out`, `--runs` or the `SMOKE_SRC`, `SMOKE_OUT`,
+`SMOKE_RUNS` environment variables. Pass `--no-output` to skip artifact collection and persistent
+output entirely: no output directory is created or written, `$SMOKE_OUT` becomes a throwaway
+directory inside the run workspace (retained only with `--keep`), and failed-run transcripts are
+saved only in that workspace's `logs/` directory.
+
+The host backend needs Node.js 22+ and `fnm` on `PATH`. The `container` backend additionally
+needs a host/CI-side rootless Podman (or explicit `runtime: docker`) — see
+[Container backend](#container-backend).
 
 Or run the prebuilt Docker image, which bundles Node.js, fnm and the Chromium system
-libraries (browser binaries are installed by browser examples on demand):
+libraries (browser binaries are installed by browser examples on demand). The image exports
+`SMOKE_SRC=/mnt/smokehouse/src`, `SMOKE_OUT=/mnt/smokehouse/out` and
+`SMOKE_RUNS=/tmp/smokehouse` for its mounts:
 
 ```sh
 docker run --rm \
@@ -291,7 +304,7 @@ Two images are published to GitHub Container Registry with the same tag scheme:
 
 | Image  | Repository                            | Contents and role                                                                                                                                                                                                |
 | ------ | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| CLI    | `ghcr.io/primebitsorg/smokehouse`     | `smokehouse` itself: Node.js, fnm, rootless [Podman](https://podman.io/) (nested container-backend runs) and Chromium system libraries. Used by `docker run`, compose `smoke`, CI and end users.                  |
+| CLI    | `ghcr.io/primebitsorg/smokehouse`     | `smokehouse` itself: Node.js, fnm, rootless [Podman](https://podman.io/) (nested container-backend runs) and Chromium system libraries. Used by `docker run`, compose `smoke`/`unprivileged`/`nested`, CI and end users. |
 | Worker | `ghcr.io/primebitsorg/smokehouse-worker` | Default task environment for the `container` backend (`DEFAULT_CONTAINER_IMAGE`): Debian slim, fnm and Chromium system libraries. No Node.js, no smokehouse, no Podman — the CLI drives it via `exec`.          |
 
 | Tag              | Meaning                                                                | Moves?                  |
@@ -471,7 +484,8 @@ tasks:
 
 Every task runs once per combination of its matrix dimensions
 (`task → matrix → node → pm → peers`). Each run gets a fresh temp directory with a copy of
-`dir`, materialized stub tarballs and logs; commands run in the copied project with `SMOKE_SRC`,
+`dir` (`copy.exclude` globs skip `node_modules`, VCS metadata and `.smokehouse` by default),
+materialized stub tarballs and logs; commands run in the copied project with `SMOKE_SRC`,
 `SMOKE_WORK`, `SMOKE_OUT`, `SMOKE_NODE_VERSION`, `SMOKE_PM`, `SMOKE_PM_VERSION`, `SMOKE_PM_BIN`,
 `SMOKE_PEERS` and `SMOKE_MATRIX_*` in the environment. Task and step `expect` assertions check
 captured stdout/stderr; a failed run saves its full transcript to `smokehouse.log` in the run
@@ -487,11 +501,12 @@ Field reference:
 | `peers`                                    | top level / task | `{}`      | Peer dependency matrix: `packageName -> semverRange \| semverRange[]`. Ranges resolve to exact registry versions, pinned in the manifest and exported as `SMOKE_PEERS`. Task value replaces the global map (`{}` clears).                                        |
 | `matrix`                                   | top level / task | `{}`      | Custom matrix dimensions: `name -> scalar \| scalar[]`. `${{ matrix.<name> }}` ([mustache](https://github.com/janl/mustache.js)) is rendered in `scripts`/`run`; values are exported as `SMOKE_MATRIX_<name>`. Task value replaces the global map (`{}` clears). |
 | `envFile`                                  | top level / task | `[]`      | Env file(s) relative to the manifest directory (`string \| string[]`); variables are merged and forwarded into runs. Task files append after the global list. |
-| `env`                                      | top level / task | `{}`      | Literal env vars forwarded into runs; values may use `${{ vars.NAME }}` templates. Task entries override global entries by name. |
+| `env`                                      | top level / task | `{}`      | Literal env vars forwarded into runs; values may use `${{ vars.NAME }}` templates; `null` unsets the variable. Task entries override global entries by name. |
+| `copy`                                     | top level / task | built-in  | `{ exclude: string[] }` globs (patterns without `/` match names at any depth; `*`, `?`, `**`; trailing `/` = dirs only) skipped when copying `tasks[].dir`. Built-in defaults exclude `node_modules`, `.git`, `.hg`, `.svn`, `.smokehouse`; global replaces defaults, task replaces global, `[]` copies everything. |
 | `backends`                                 | top level        | `{}`      | Named execution backends: `name -> { type: host }` or `{ type: container, runtime?, concurrency?, environment?, network?, limits?, cache?, mounts? }`. `host` is reserved; `container` is the built-in container backend and may be declared to override its defaults. |
 | `policy`                                   | top level        | none      | Global backend selection: `{ backend?, overrides? }`; `backend` is `host`, `container` or a declared name. Without any backend selection/overrides, the first available built-in candidate (`host`, then `container`) is auto-selected. Overrides shallow-replace top-level backend config keys. |
 | `tasks[].name`                             | task             | —         | Unique task name used in labels and run directories.                                                                                                                                                                                                             |
-| `tasks[].dir`                              | task             | none      | Example project directory relative to the source root; copied into each run workspace.                                                                                                                                                                           |
+| `tasks[].dir`                              | task             | none      | Example project directory relative to the source root; copied into each run workspace with `copy.exclude` filtering (excluded directories are pruned).                                                                                                           |
 | `tasks[].packages[]`                       | task             | `[]`      | Per-task stub overrides (by package name).                                                                                                                                                                                                                       |
 | `tasks[].scripts[]`                        | task             | `[]`      | npm scripts (`npm run <name>`), strings or `{ script, expect? }` objects in order.                                                                                                                                                                               |
 | `tasks[].run[]`                            | task             | `[]`      | Shell lines (`bash -c`), strings or `{ command, expect? }` objects in order.                                                                                                                                                                                     |
@@ -507,8 +522,8 @@ Two template namespaces are available in `run:`, `scripts:`, `expect:` matchers 
 values (rendered raw; `$${{` escapes a literal `${{`):
 
 - `${{ env.NAME }}` — **effective run environment**: variables the task process receives:
-  forwarded env files, `env:` literals, `--env` and the runner-owned `SMOKE_*` /
-  `SMOKE_MATRIX_*` names.
+  forwarded env files, `env:` literals, `--env`, and runner defaults for `SMOKE_*` /
+  `SMOKE_MATRIX_*` (declared values with those names override them).
 - `${{ vars.NAME }}` — **manifest-visible variables**: everything the smokehouse CLI resolved for
   templating, including the automatically loaded `.env` next to the manifest (never forwarded
   into runs unless declared or inlined) and ambient env overrides for declared names.
@@ -516,13 +531,19 @@ values (rendered raw; `$${{` escapes a literal `${{`):
 Sources merge in this order (lowest → highest): auto `<manifest dir>/.env` (template-only) →
 manifest `envFile:` files (string or list, relative to the manifest directory; later files win) →
 CLI `--env-files <path>` (repeatable, CWD relative) → manifest `env:` literals (global then task)
-→ ambient CLI environment (overrides already-declared names only) → CLI `--env NAME=VALUE` /
+→ ambient CLI environment (overrides already-declared names only, except `SMOKE_*` names, whose
+ambient values act as runner defaults and never override declared env) → CLI `--env NAME=VALUE` /
 `--env NAME` (repeatable; without a value it reads the ambient environment). Env files are parsed
-with [dotenv](https://github.com/motdotla/dotenv); `SMOKE_*` names are reserved and rejected.
-Unknown `${{ env.* }}` / `${{ vars.* }}` references are config errors before any run (an `env`
-name defined only in `vars` gets a forwarding hint), and malformed or missing explicit env files
-fail with the resolved path. `env:` values are strings and may reference `${{ vars.* }}` from the
-lower (non-literal) layers only.
+with [dotenv](https://github.com/motdotla/dotenv). Runner-provided `SMOKE_*` / `SMOKE_MATRIX_*`
+values are defaults injected into the child env first, so a declared value (env file, `env:`,
+`--env`) with such a name overrides it for that task/run; the runner's own copy, mount and
+artifact paths keep using its internal values. A `null` value in `env:` (`NAME: null`) unsets
+the variable for that task: it is removed from the child env and from `${{ env.* }}`/
+`${{ vars.* }}` even if an env file, ambient env or runner default defines it (an explicit
+`--env NAME=...` still re-adds it). Unknown `${{ env.* }}` / `${{ vars.* }}` references are
+config errors before any run (an `env` name defined only in `vars` gets a forwarding hint), and
+malformed or missing explicit env files fail with the resolved path. `env:` values are strings
+or `null`; string values may reference `${{ vars.* }}` from the lower (non-literal) layers only.
 
 ### Container backend
 

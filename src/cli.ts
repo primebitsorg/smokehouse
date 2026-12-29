@@ -21,35 +21,38 @@ export type CliOptions = {
 	completionShell: string | null;
 	configPath: string | null;
 	configSpecified: boolean;
-	srcDir: string;
-	outDir: string;
-	runsDir: string;
+	/** Explicit `--src` flag, or null when the facade should resolve env/cwd. */
+	srcDir: string | null;
+	/** Explicit `--out` flag, or null when the facade should resolve env/default. */
+	outDir: string | null;
+	/** Explicit `--runs` flag, or null when the facade should resolve env/default. */
+	runsDir: string | null;
 	keepRuns: boolean;
 	taskFilter: string | null;
 	noCache: boolean;
+	noOutput: boolean;
 	flushCache: boolean;
 	envFiles: string[];
 	env: CliEnvAssignment[];
 	help: boolean;
 };
 
-export function parseCliArgs(
-	argv: string[],
-	env: Record<string, string | undefined>,
-): CliOptions {
-	const srcDir = env.SMOKE_SRC ?? '/mnt/smokehouse/src';
-	const outDir = env.SMOKE_OUT ?? '/mnt/smokehouse/out';
+export function parseCliArgs(argv: string[]): CliOptions {
+	// The CLI embeds no filesystem locations: path defaults (`SMOKE_SRC`,
+	// `SMOKE_OUT`, `SMOKE_RUNS`, cwd, `<src>/.smokehouse/out`, tmpdir) are
+	// resolved by the facade so host and container-image behavior stay aligned.
 	const options: CliOptions = {
 		command: 'run',
 		completionShell: null,
 		configPath: null,
 		configSpecified: false,
-		srcDir,
-		outDir,
-		runsDir: env.SMOKE_RUNS ?? '/tmp/smokehouse',
+		srcDir: null,
+		outDir: null,
+		runsDir: null,
 		keepRuns: false,
 		taskFilter: null,
 		noCache: false,
+		noOutput: false,
 		flushCache: false,
 		envFiles: [],
 		env: [],
@@ -76,6 +79,9 @@ export function parseCliArgs(
 				break;
 			case '--out':
 				options.outDir = argv[++index] ?? options.outDir;
+				break;
+			case '--no-output':
+				options.noOutput = true;
 				break;
 			case '--runs':
 				options.runsDir = argv[++index] ?? options.runsDir;
@@ -123,6 +129,9 @@ export function parseCliArgs(
 				positionals.push(arg);
 		}
 	}
+	if (options.noOutput && options.outDir !== null) {
+		throw new Error('--no-output cannot be combined with --out');
+	}
 	if (positionals.length > 0) {
 		const [commandName, commandArg, ...rest] = positionals;
 		const command = CLI_COMMANDS.find(
@@ -148,7 +157,7 @@ export async function main(
 	argv: string[],
 	env: Record<string, string | undefined> = process.env,
 ): Promise<number> {
-	const options = parseCliArgs(argv, env);
+	const options = parseCliArgs(argv);
 	if (options.help) {
 		console.log(renderHelp());
 		return 0;
@@ -171,9 +180,7 @@ export async function main(
 			throw new Error(`${target} already exists`);
 		}
 		console.log(`Created ${target}`);
-		console.log(
-			`Next: edit ${target} and run \`smokehouse --src . --out ./out\`.`,
-		);
+		console.log(`Next: edit ${target} and run \`smokehouse\`.`);
 		return 0;
 	}
 
@@ -193,12 +200,13 @@ export async function main(
 	try {
 		const result = await runSmokehouse({
 			configPath: options.configPath ?? undefined,
-			srcDir: options.srcDir,
-			outDir: options.outDir,
-			runsDir: options.runsDir,
+			srcDir: options.srcDir ?? undefined,
+			outDir: options.outDir ?? undefined,
+			runsDir: options.runsDir ?? undefined,
 			task: options.taskFilter ?? undefined,
 			keep: options.keepRuns,
 			noCache: options.noCache,
+			noOutput: options.noOutput,
 			flushCache: options.flushCache,
 			env,
 			envFiles: options.envFiles,

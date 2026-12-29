@@ -1,0 +1,18 @@
+# Manifest consumed by examples/e2e/cli/cli.yml (`--no-output`): one task
+# writes into `$SMOKE_OUT` and declares an artifact, another fails so the run
+# saves a transcript. With `--no-output` nothing persistent is written.
+node: 22
+
+tasks:
+  - name: writes-out
+    artifacts: [dist/out.txt]
+    run:
+      - command: 'printf "out=%s\n" "$SMOKE_OUT"; test -d "$SMOKE_OUT" && mkdir -p dist && printf artifact > dist/out.txt && printf "out-ready\n"'
+        expect:
+          all:
+            - contains: "out=/tmp/smokehouse/writes-out@node"
+            - contains: "out-ready"
+
+  - name: fails
+    run:
+      - command: "sh -c 'echo boom >&2; exit 3'"

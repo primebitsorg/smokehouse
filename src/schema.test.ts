@@ -47,6 +47,7 @@ describe('renderConfigSchema', () => {
 				'matrix',
 				'envFile',
 				'env',
+				'copy',
 				'backends',
 				'policy',
 				'tasks',
@@ -70,6 +71,7 @@ describe('renderConfigSchema', () => {
 			[
 				'name',
 				'dir',
+				'copy',
 				'packages',
 				'pm',
 				'peers',

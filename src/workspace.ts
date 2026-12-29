@@ -12,6 +12,7 @@ import {
 import type { StepSpec } from './config.js';
 import type { RunContext, RunDeps, RunPaths } from './context.js';
 import { copyDir, type FileStat, type WorkspaceFs } from './fs.js';
+import { createExcludeMatcher } from './globs.js';
 import type { Logger } from './log.js';
 import {
 	matrixEnv,
@@ -35,6 +36,8 @@ export type RunEnvOptions = {
 	peers: ResolvedPeer[];
 	matrix: MatrixValue[];
 	forwardedEnv: Record<string, string>;
+	/** Names removed from the child env after defaults and forwarded values merge. */
+	unsetEnv?: readonly string[];
 };
 
 export function createRunEnv(
@@ -69,12 +72,11 @@ export function createRunEnv(
 	if (cacheBase !== null && options.packageManager.name === 'pnpm') {
 		managerEnv.XDG_DATA_HOME = path.posix.join(cacheBase, 'pnpm-data');
 	}
-	return {
-		...deps.baseEnv,
-		...options.forwardedEnv,
-		...managerEnv,
-		npm_config_prefix: paths.exec.globalDir,
-		PATH: [...binDirs, basePath].filter((part) => part.length > 0).join(':'),
+	// Runner-owned `SMOKE_*` names are defaults for the child process only:
+	// user-declared env (`env:`/env files/`--env`) may override them, while the
+	// runner keeps using its internal paths for copying, mounts and artifact
+	// collection. `PATH` and `npm_config_prefix` stay runner-controlled.
+	const smokeDefaults: Record<string, string> = {
 		SMOKE_SRC: paths.exec.srcDir,
 		SMOKE_WORK: paths.exec.workDir,
 		SMOKE_OUT: paths.exec.outDir,
@@ -85,6 +87,18 @@ export function createRunEnv(
 		SMOKE_PEERS: formatPeersLabel(options.peers),
 		...matrixEnv(options.matrix),
 	};
+	const env: Record<string, string | undefined> = {
+		...deps.baseEnv,
+		...smokeDefaults,
+		...options.forwardedEnv,
+		...managerEnv,
+	};
+	for (const name of options.unsetEnv ?? []) {
+		delete env[name];
+	}
+	env.npm_config_prefix = paths.exec.globalDir;
+	env.PATH = [...binDirs, basePath].filter((part) => part.length > 0).join(':');
+	return env;
 }
 
 export const stubRelativePath = (pkg: ResolvedPackage): string =>
@@ -210,7 +224,10 @@ export async function copyExample(ctx: RunContext): Promise<void> {
 	if (!(await ctx.deps.fs.exists(source))) {
 		throw new Error(`Example directory not found: ${source}`);
 	}
-	await copyDir(ctx.deps.fs, source, ctx.paths.workDir);
+	const isExcluded = createExcludeMatcher(ctx.task.copyExclude);
+	await copyDir(ctx.deps.fs, source, ctx.paths.workDir, {
+		include: (relative, entry) => !isExcluded(relative, entry.directory),
+	});
 }
 
 export async function materializeStubs(
@@ -475,6 +492,10 @@ export async function saveFailureLog(ctx: RunContext): Promise<void> {
 	try {
 		await ctx.deps.fs.mkdirp(ctx.paths.logsDir);
 		await ctx.deps.fs.writeText(runLogPath, text);
+		if (ctx.paths.outputDisabled) {
+			ctx.log.line(`transcript: saved to ${runLogPath}`);
+			return;
+		}
 		await ctx.deps.fs.mkdirp(path.posix.dirname(outLogPath));
 		await ctx.deps.fs.writeText(outLogPath, text);
 		ctx.log.line(`transcript: saved to ${outLogPath}`);
@@ -486,6 +507,12 @@ export async function saveFailureLog(ctx: RunContext): Promise<void> {
 }
 
 export async function collectArtifacts(ctx: RunContext): Promise<void> {
+	if (ctx.paths.outputDisabled) {
+		if (ctx.task.artifacts.length > 0) {
+			ctx.log.line('artifacts: output disabled, skipped');
+		}
+		return;
+	}
 	const targetRoot = runArtifactRoot(ctx);
 	for (const relative of ctx.task.artifacts) {
 		const source = path.posix.join(ctx.paths.workDir, relative);

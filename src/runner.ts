@@ -42,6 +42,7 @@ import {
 	resolvePeerCombinations,
 	type ResolvedPeer,
 } from './peers.js';
+import { ensureCreatableDir } from './paths.js';
 import { resolveEffectiveBackend, type EffectiveBackend } from './policy.js';
 import { formatRunSlug } from './runlifecycle.js';
 import type { ResolvedVariables } from './variables.js';
@@ -158,6 +159,18 @@ export async function runSmoke(
 	if (deps.signal?.aborted) {
 		return [];
 	}
+	if (deps.paths.outDir !== null) {
+		await ensureCreatableDir(deps.fs, deps.paths.outDir, {
+			label: 'output directory',
+			flag: '--out',
+			envName: 'SMOKE_OUT',
+		});
+	}
+	await ensureCreatableDir(deps.fs, deps.paths.runsDir, {
+		label: 'runs directory',
+		flag: '--runs',
+		envName: 'SMOKE_RUNS',
+	});
 	let releases: NodeRelease[];
 	try {
 		releases = await deps.nodeReleases.list();
@@ -442,7 +455,6 @@ export async function runSmoke(
 			);
 			taskPackages.set(task, mergeStubs(globalPackages, taskOverrides));
 		}
-		await deps.fs.mkdirp(deps.paths.outDir);
 	} catch (caught) {
 		await releasePreselected();
 		throw caught;

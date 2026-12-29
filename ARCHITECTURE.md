@@ -43,8 +43,8 @@ Consequences of that thesis:
 
 ## Config file (`smokehouse.*`)
 
-Without `--config`, smokehouse discovers a config file in `--src` (default
-`/mnt/smokehouse/src`) probing extensions in exact order: TypeScript
+Without `--config`, smokehouse discovers a config file in `--src` (default cwd, or
+`SMOKE_SRC`) probing extensions in exact order: TypeScript
 `smokehouse.mts` → `smokehouse.ts` → `smokehouse.cts`, JavaScript `smokehouse.mjs` →
 `smokehouse.js` → `smokehouse.cjs`, YAML `smokehouse.yml`, JSON `smokehouse.json` (first existing
 wins; other matches are reported as ignored; none found lists the searched names in order).
@@ -151,9 +151,17 @@ args?, ignoreScripts?, onIncompatible? }`; `version` is rejected for `npm` (npm 
   matrix name and are validated at load.
 - `envFile` is a string or list of relative POSIX paths (no `..`, no leading `/`) resolved
   against the **manifest file's directory** (parent of `--config`), not `--src`; task entries
-  are appended after the top-level list. `env` maps env-var names (`[A-Za-z_][A-Za-z0-9_]*`,
-  `SMOKE_` prefix reserved) to string values; task entries override top-level entries by name.
-  `env` values may use `${{ vars.<NAME> }}` templates (see Environment variables below).
+  are appended after the top-level list. `env` maps env-var names (`[A-Za-z_][A-Za-z0-9_]*`;
+  `SMOKE_*` names are allowed and override the runner defaults in the child env) to string
+  values or `null` (unset the variable for runs); task entries override top-level entries by
+  name. String values may use `${{ vars.<NAME> }}` templates (see Environment variables below).
+- `copy` is `{ exclude: string[] }` for `dir` copies: globs relative to the task dir (`*`/`?`
+  stay in a segment, `**` crosses directories; patterns without `/` match a file or directory
+  name at any depth; a trailing `/` matches directories only; no leading `/` or `..`). A
+  matched directory is pruned (not descended). Built-in defaults are `node_modules`, `.git`,
+  `.hg`, `.svn`, `.smokehouse`; global `copy.exclude` replaces the defaults, task
+  `copy.exclude` replaces the global list, and `[]` copies everything. Patterns are literal
+  (no template rendering).
 - `expect` (task-level and per-step on `{ script, expect? }` / `{ command, expect? }` objects)
   is a strict expression tree: every node has exactly one assertion key (`all`/`anyOf` with
   non-empty lists, `not`, `contains`, `notContains`, `matches`/`notMatches` with a regex string
@@ -297,8 +305,9 @@ Two template namespaces, rendered raw with the shared [mustache](https://github.
 engine (custom delimiters `${{` / `}}`, `$${{` escape):
 
 - `${{ env.<NAME> }}` — effective run environment: forwarded keys (env files, `env:` literals,
-  `--env`) plus the runner-owned `SMOKE_*` / `SMOKE_MATRIX_<name>` names. Backend-independent
-  contract (host ambient inheritance is not part of it).
+  `--env`) plus runner defaults for `SMOKE_*` / `SMOKE_MATRIX_<name>` (declared values with
+  those names override the defaults). Backend-independent contract (host ambient inheritance
+  is not part of it).
 - `${{ vars.<NAME> }}` — manifest-visible variables: every key the CLI resolved for templating.
 
 Sources, lowest → highest precedence per name:
@@ -309,9 +318,10 @@ Sources, lowest → highest precedence per name:
 | 2 | manifest `envFile:` files (manifest dir; global then task, later wins) | yes | yes |
 | 3 | CLI `--env-files <path>` (repeatable, CWD relative, later wins) | yes | yes |
 | 4 | manifest `env:` literals (global → task, per-name merge) | yes | yes |
-| 5 | ambient CLI env (overrides values of already-declared names only) | yes | same value for forwarded keys |
+| 5 | ambient CLI env (overrides values of already-declared names only; never overrides declared `SMOKE_*` names — ambient `SMOKE_*` values are runner defaults) | yes | same value for forwarded keys |
 | 6 | CLI `--env NAME=VALUE` / `--env NAME` (ambient lookup), repeatable | yes | yes |
-| 7 | `SMOKE_*`, `SMOKE_MATRIX_*` | no | runner-owned, highest; declaring/overriding is a config error |
+| 7 | runner defaults `SMOKE_*`, `SMOKE_MATRIX_*` | no | injected into the child env first; declared values (layers 2-6) with those names override them per name |
+| 8 | unset markers (`env: { NAME: null }`) | no | remove the name from the child env and both namespaces, overriding files/ambient/defaults; explicit CLI `--env` re-adds it |
 
 - `env:` value templates resolve against the non-literal layers only (same-map references are
   not supported, so cycles cannot occur). Env files are parsed into `{name: value}` maps via
@@ -321,14 +331,16 @@ Sources, lowest → highest precedence per name:
   `{ matrix, vars, env: ctx.env }` so `${{ env.SMOKE_SRC }}`/`SMOKE_WORK`/`SMOKE_OUT` reflect the
   actual backend run environment. `expect` evaluates with `{ env: ctx.env, vars }` (never
   mutating the task process env).
-- Forwarded keys are merged into the run env in `createRunEnv` after `baseEnv`/container base
-  env and before runner-controlled keys (`PATH`, `npm_config_prefix`, `SMOKE_*`), so host and
-  container runs receive them while the runner keeps control of bin paths. Auto-`.env`-only keys
-  never enter the run env.
+- The child env is composed in `createRunEnv` as base env (or the container base env) →
+  runner defaults (`SMOKE_*`, `SMOKE_MATRIX_*`) → forwarded keys → manager defaults →
+  unset markers (`env: { NAME: null }` delete the name) → runner-controlled
+  `PATH`/`npm_config_prefix`. Declared env may therefore override or unset `SMOKE_*` for that
+  task/run and in `${{ env.* }}` templates, while the runner's copy/mount/artifact paths keep
+  using its internal values. Auto-`.env`-only keys never enter the run env.
 - Validation is split: `loadConfig` checks structure (allowed roots per field, tag syntax,
-  matrix names, reserved `SMOKE_` prefixes), while `resolveConfigVariables` (after files are
-  read) resolves literal templates and validates every `env`/`vars` name, reporting config
-  errors with task/field paths and cross-namespace hints.
+  matrix names), while `resolveConfigVariables` (after files are read) resolves literal
+  templates and validates every `env`/`vars` name, reporting config errors with task/field
+  paths and cross-namespace hints.
 
 ### Execution backends (`backends`, `policy`)
 
@@ -425,8 +437,12 @@ executes each run through a `RunnerBackend` selected per task:
     (`docker save ... | podman load`), either by name or extended through a Containerfile; the
     built-in `container` backend selection is covered with no declaration
     (`builtin-container.yml`) and with a declared `backends.container` override
-    (`container-override.yml`). All
-    host-backend self-tests (including the named host backend selection in
+    (`container-override.yml`). Non-root host mode runs the CLI self-test
+    (`examples/e2e/cli/cli.yml`, `make cli-test`) in the compose `unprivileged` service: the
+    same CLI image as uid/gid 2000 with `HOME=/home/smoke`, its own `out/unprivileged` mount
+    and dedicated named cache volumes (`smoke-unprivileged-*`, never the CI host-mounted
+    caches), so permission-dependent assertions and host-default behavior are exercised
+    without root. Other host-backend self-tests (including the named host backend selection in
     `examples/e2e/features/backends.yml`) run inside the default `smoke` service (Docker is the
     isolation boundary there); nothing from `examples/` executes on the host.
 - Runs are grouped by effective backend config; each group's `prepare` runs once before
@@ -504,8 +520,9 @@ tasks:
   written without truncation to `<runDir>/smokehouse.log` and
   `<outDir>/<slug>@node<version>-<pm label>[-<peer slug>][-<matrix slug>]/smokehouse.log`
   before cleanup, independent of `--keep`; a `transcript: saved to <path>` line is logged.
-  Successful runs and `SKIP` outcomes do not write the file; write errors warn and never mask
-  the run error.
+  With `--no-output` only `<runDir>/logs/smokehouse.log` is written (no `<outDir>` copy) and the
+  logged path is that run-local file. Successful runs and `SKIP` outcomes do not write the file;
+  write errors warn and never mask the run error.
 
 ### Node version resolution
 
@@ -552,7 +569,9 @@ Duplicate names inside one list are an error.
    `name`, `version`), fail on missing/invalid tarballs.
 6. For each run, in matrix order:
    1. **Fresh run temp directory** — `<runsDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]` is `rm -rf`'d and created with its `workdir/`; `stubs/`, `global/` and `logs/` are created as needed. `workdir/` is the copy of the target; `packages[].file` is an abstract source materialized into `stubs/`; the whole directory is removed after the run unless `--keep`.
-   2. **Copy example** — if `task.dir` is set, its contents are copied into `workdir/`.
+   2. **Copy example** — if `task.dir` is set, its contents are copied into `workdir/`,
+       skipping entries matched by the task's resolved `copy.exclude` globs and pruning matched
+       directories.
    3. **Resolve stubs** — merge global + task stubs.
    4. **Materialize and inject stubs** —
       - stub tarballs are copied to `<runDir>/stubs/<name>/<version>.tgz` (the execution
@@ -580,15 +599,16 @@ Duplicate names inside one list are an error.
       any) against the per-stream normalized output of the declared steps (output-only; no
       `exitCode` leaves).
    9. **Preserve failure log** — on failure, write the complete normalized transcript to
-      `<runDir>/logs/smokehouse.log` and
+      `<runDir>/logs/smokehouse.log` and (unless `--no-output`)
       `<outDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]/smokehouse.log`
       before cleanup, regardless of `--keep`, and log the saved path.
    10. **Collect artifacts** — for each `artifacts` entry that exists in the execution
        workdir, copy it to
        `<outDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]/<entry>` (structure preserved). Missing
        paths are skipped with a log line; copy errors are warnings and never change the run
-       result.
-       Collection happens on success **and** failure, **before** cleanup.
+       result. Collection happens on success **and** failure, **before** cleanup. With
+       `--no-output` collection is skipped (`artifacts: output disabled, skipped`) and
+       `$SMOKE_OUT` points at a throwaway dir inside the run workspace.
    11. **Teardown & cleanup** — kill the run's process group, then delete the run temp
        directory unless `--keep`.
 
@@ -600,8 +620,11 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 
 ## Environment and process contract
 
-- Every child process receives the **full ambient environment** of the CLI process plus its
-  overrides — never a partial env (a child env without `PATH` cannot resolve `fnm`).
+- Orchestrator spawns (availability probes, `fnm install`, package-manager provisioning)
+  receive the full ambient environment of the CLI process plus required overrides — never a
+  partial env (a child env without `PATH` cannot resolve `fnm`). Run commands receive the env
+  composed by `createRunEnv` (ambient base with declared overrides/unsets applied); the fnm
+  wrapper does not merge the ambient env back, so unset names stay unset.
 - Per-run environment adds:
   - `PATH` prefixed with `<exec workdir>/node_modules/.bin`, `<exec global dir>/bin` and the
     selected manager's bin dir (pnpm/Yarn targets);
@@ -629,10 +652,11 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 
 | Flag / env                    | Default                     | Meaning                                               |
 | ----------------------------- | --------------------------- | ----------------------------------------------------- |
-| `--config <path>`             | discovered in `$SMOKE_SRC`  | Explicit config file (JS/TS/YAML/JSON); skipped discovery when omitted |
-| `--src <dir>` / `SMOKE_SRC`   | `/mnt/smokehouse/src`       | Read-only source mount                                |
-| `--out <dir>` / `SMOKE_OUT`   | `/mnt/smokehouse/out`       | Writable output directory (artifacts)                 |
-| `--runs <dir>` / `SMOKE_RUNS` | `/tmp/smokehouse`           | Workspace root                                        |
+| `--config <path>`             | discovered in `--src`       | Explicit config file (JS/TS/YAML/JSON); skipped discovery when omitted |
+| `--src <dir>` / `SMOKE_SRC`   | cwd                         | Repository root to test (read-only for runs)          |
+| `--out <dir>` / `SMOKE_OUT`   | `<src>/.smokehouse/out`     | Writable output directory (artifacts, failure logs)   |
+| `--no-output`                 | off                         | Skip artifact collection and persistent output; `$SMOKE_OUT` is a run-local throwaway dir (wins over `SMOKE_OUT`; conflicts with `--out`) |
+| `--runs <dir>` / `SMOKE_RUNS` | `<tmpdir>/smokehouse`       | Workspace root                                        |
 | `--keep`                      | off                         | Keep workspaces after runs                            |
 | `--task <name>`               | all                         | Run only this task                                    |
 | `--no-cache`                  | off                         | Do not attach container cache volumes                 |
@@ -645,6 +669,14 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `-h`, `--help`                | —                           | Usage                                                 |
 | `FNM_DIR`                     | fnm's own default on a host; `/var/cache/smokehouse/fnm` in the image | Node runtime cache |
 | `SMOKE_PM_DIR`                | `${XDG_CACHE_HOME:-$HOME/.cache}/smokehouse/pm` on a host; `/var/cache/smokehouse/pm` in the image | pnpm/Yarn prefixes |
+
+Path defaults are host-neutral and resolved in `src/facade.ts` (`SMOKE_*` env → defaults);
+`src/cli.ts` embeds no filesystem locations and only forwards explicit flags. The Docker image
+exports `SMOKE_SRC=/mnt/smokehouse/src`, `SMOKE_OUT=/mnt/smokehouse/out` and
+`SMOKE_RUNS=/tmp/smokehouse` for its mounts (compose `smoke`/`nested`). Creating `outDir` or
+`runsDir` fails before planning with a `ConfigError` naming the path and its `--flag`/`SMOKE_*`
+override instead of a raw `EACCES`; default backend auto-selection logs each skipped candidate
+(`backend: host unavailable: …`) before the chosen `backend: <name> (auto-selected)` line.
 
 Exit code: `0` if every run passed, `1` otherwise (config/usage errors currently also exit `1`;
 a distinct `2` is planned, see #24). Logging: per-run prefixed lines plus `PASS`/`FAIL` lines and
@@ -698,6 +730,7 @@ not per-source modules: `index.js` (ESM) + `index.d.ts`, `index.cjs` (CJS) + `in
 | Module                | Responsibility                                                                                                                                            |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `errors.ts`           | `ConfigError`                                                                                                                                             |
+| `paths.ts`            | Host directory guard: `ensureCreatableDir` wraps `mkdirp` failures into an actionable `ConfigError` naming the path and its `--flag`/`SMOKE_*` override |
 | `config.ts`           | Parse YAML, validate/normalize with zod (incl. `backends`/`policy`/task backend+overrides, `env`/`envFile`; structural template checks); `defineConfig`, `SmokeConfigInput`/factory types |
 | `configloader.ts`     | Config discovery order (`mts→ts→cts→mjs→js→cjs→yml→json`), explicit `--config`, YAML/JSON parsing, jiti JS/TS module/factory loading, ignored-candidate reporting |
 | `containerdefaults.ts`| Default container image and cache paths shared by `config.ts` and the built-in container backend                          |
@@ -722,7 +755,8 @@ not per-source modules: `index.js` (ESM) + `index.d.ts`, `index.cjs` (CJS) + `in
 | `artifacts.ts`        | Read stub identity from tarballs; resolve/merge stub sets                                                                                                 |
 | `nodevm.ts`           | fnm wrapper: `ensure(version)` (deduped installs), `exec(version, cmd, args, opts)`                                                                       |
 | `command.ts`          | `SpawnCommandRunner`: process-group spawn, timeout kill, output streaming                                                                                 |
-| `fs.ts`               | `WorkspaceFs` adapter over `node:fs` (+ `copyDir`)                                                                                                        |
+| `fs.ts`               | `WorkspaceFs` adapter over `node:fs` (+ `copyDir` with include filter; ancestor-walking `mkdirp` avoids Node's recursive-mkdir hang on pseudo filesystems) |
+| `globs.ts`            | `dir` copy exclude matcher: minimal glob compiler (`*`, `?`, `**`, name-at-any-depth, dir-only) and built-in `DEFAULT_COPY_EXCLUDE`                      |
 | `workspace.ts`        | Run env construction, stub materialization/injection into `package.json`, `npm install`/script/command runners, failure log, artifact collection, cleanup |
 | `runner.ts`           | Orchestration: resolve stubs, resolve effective backends, group/prepare/schedule runs with concurrency, collect outcomes, provenance, summary             |
 | `facade.ts`           | `runSmokehouse(options)`: config discovery/loading (YAML/JSON/JS/TS), env/variable loading, task filter, real `RunnerDeps` wiring, `{ outcomes, summary, ok }` result |
@@ -731,7 +765,7 @@ not per-source modules: `index.js` (ESM) + `index.d.ts`, `index.cjs` (CJS) + `in
 | `completions.ts`      | Render bash/zsh/fish completion scripts from the CLI option/command spec                                                                                  |
 | `schema.ts`           | Render the JSON Schema for `smokehouse.yml` from `configSchema` via `z.toJSONSchema`                                                                      |
 | `init.ts`             | Starter `smokehouse.yml` template and exclusive write (never overwrites)                                                                                  |
-| `cli.ts`              | Argument/env parsing, command dispatch, signal handling; delegates runs to `runSmokehouse`                                                                |
+| `cli.ts`              | Argument parsing, command dispatch, signal handling; delegates runs to `runSmokehouse`                                                                   |
 | `log.ts`              | `Logger`                                                                                                                                                  |
 
 All external effects are injected through `RunnerDeps`: `WorkspaceFs`, `CommandRunner`,
@@ -748,8 +782,8 @@ keeps the browsers for examples).
 
 ## Invariants
 
-- `/src` is never written; the run temp directory is the only writable location and is deleted
-  after the run unless `--keep`.
+- The source root (`--src`) is only read, never written; the run temp directory is the only
+  scratch location and is deleted after the run unless `--keep`.
 - Stub tarballs are materialized into `<runDir>/stubs` (`file:` refs never point at `--src`);
   injected only into the copied example, never into `/src`.
 - Every spawned process gets the full ambient env + overrides; never a partial env.

@@ -1008,6 +1008,12 @@ export class ContainerBackend implements RunnerBackend {
 		ctx: RunContext,
 		containerId: string,
 	): Promise<void> {
+		if (ctx.paths.outputDisabled) {
+			if (ctx.task.artifacts.length > 0) {
+				ctx.log.line('artifacts: output disabled, skipped');
+			}
+			return;
+		}
 		const runtime = this.requireRuntime();
 		for (const relative of ctx.task.artifacts) {
 			const source = path.posix.join(CONTAINER_WORK_DIR, relative);

@@ -1,0 +1,47 @@
+# `dir` copy exclusions: the built-in defaults skip `node_modules`, VCS metadata
+# (`.git`, `.hg`, `.svn`) and `.smokehouse` at any depth; global `copy.exclude`
+# replaces the defaults and a task `copy.exclude` replaces the global list
+# (`exclude: []` copies everything).
+# Run alone with `make e2e-config CONFIG=e2e/features/copy-exclude.yml`.
+node: 22
+
+tasks:
+  - name: defaults
+    dir: e2e/features/fixtures/copy-exclude
+    run:
+      - command: find . -mindepth 1 | sort
+        expect:
+          all:
+            - contains: "./keep.txt"
+            - contains: "./sub/keep.txt"
+            - contains: "./skip.log"
+            - contains: "./cache/data.bin"
+            - notContains: ".hg"
+            - notContains: ".smokehouse"
+
+  - name: custom
+    dir: e2e/features/fixtures/copy-exclude
+    copy:
+      exclude: ["*.log", "cache/**"]
+    run:
+      - command: find . -mindepth 1 | sort
+        expect:
+          all:
+            - contains: "./keep.txt"
+            - contains: "./.hg/HEAD"
+            - contains: "./.smokehouse/old.txt"
+            - notContains: "skip.log"
+            - notContains: "cache"
+
+  - name: cleared
+    dir: e2e/features/fixtures/copy-exclude
+    copy:
+      exclude: []
+    run:
+      - command: find . -mindepth 1 | sort
+        expect:
+          all:
+            - contains: "./.hg/HEAD"
+            - contains: "./.smokehouse/old.txt"
+            - contains: "./cache/data.bin"
+            - contains: "./skip.log"

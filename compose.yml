@@ -19,6 +19,29 @@ services:
       # package manager versions provisioned on demand (npm-installed prefixes)
       - ${SMOKE_PM_CACHE:-smoke-pm}:/var/cache/smokehouse/pm
 
+  # Non-root host-backend run (`make cli-test`): the CLI itself runs as the
+  # unprivileged `smoke` user (uid/gid 2000) so permission-dependent assertions
+  # and host-default behavior are exercised without root. It uses dedicated
+  # named cache volumes (never the CI host-mounted ones above, whose ownership
+  # belongs to the CI runner user) and its own output mount.
+  unprivileged:
+    init: true
+    build:
+      context: .
+      dockerfile: src/Dockerfile
+    image: localhost/smokehouse-cli:local
+    user: "2000:2000"
+    environment:
+      HOME: /home/smoke
+    volumes:
+      - ./examples:/mnt/smokehouse/src:ro
+      - ./out/unprivileged:/mnt/smokehouse/out
+      - smoke-unprivileged-fnm:/var/cache/smokehouse/fnm
+      - smoke-unprivileged-npm:/var/cache/smokehouse/npm
+      - smoke-unprivileged-xdg:/var/cache/smokehouse/xdg
+      - smoke-unprivileged-pm:/var/cache/smokehouse/pm
+      - smoke-unprivileged-browsers:/var/cache/smokehouse/browsers
+
   # Worker image built locally for the nested container-backend run
   # (`make e2e-container-backend`): `make` saves it and loads it into the
   # nested Podman store (`podman load`), where tasks start from it as their
@@ -66,3 +89,8 @@ volumes:
   smoke-browsers:
   smoke-pm:
   smoke-podman:
+  smoke-unprivileged-fnm:
+  smoke-unprivileged-npm:
+  smoke-unprivileged-xdg:
+  smoke-unprivileged-pm:
+  smoke-unprivileged-browsers:

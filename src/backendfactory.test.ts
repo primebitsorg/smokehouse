@@ -91,7 +91,10 @@ describe('selectDefaultBackend', () => {
 		expect(fake.records.created).toEqual(['host', 'container']);
 		expect(fake.records.checked).toEqual(['host', 'container']);
 		expect(fake.records.disposed).toBe(1);
-		expect(lines).toContain('backend: container (auto-selected)');
+		expect(lines).toEqual([
+			'backend: host unavailable: fnm was not found on PATH (required to install Node.js versions)',
+			'backend: container (auto-selected)',
+		]);
 	});
 
 	it('uses a declared container override for the candidate', async () => {
@@ -170,7 +173,10 @@ tasks:
 		);
 		expect(fake.records.checked).toEqual(['host', 'container']);
 		expect(fake.records.disposed).toBe(2);
-		expect(lines).toEqual([]);
+		expect(lines).toEqual([
+			'backend: host unavailable: fnm was not found on PATH (required to install Node.js versions)',
+			'backend: container unavailable: podman is not usable: rootless mode is required; docker is not available',
+		]);
 	});
 
 	it('follows a reordered preference list', async () => {

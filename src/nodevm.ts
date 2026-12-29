@@ -47,7 +47,10 @@ export class FnmNodeVersionManager implements NodeVersionManager {
 			['exec', `--using=${version}`, '--', command, ...args],
 			{
 				...options,
-				env: this.fnmEnv(options.env),
+				// `options.env` is the complete run env (already derived from the
+				// ambient env with explicit overrides/unsets applied), so the fnm
+				// wrapper must not merge the ambient env back underneath it.
+				env: this.execEnv(options.env),
 			},
 		);
 	}
@@ -55,8 +58,19 @@ export class FnmNodeVersionManager implements NodeVersionManager {
 	private fnmEnv(
 		env: Record<string, string | undefined>,
 	): Record<string, string | undefined> {
+		return this.withFnmEnv({ ...this.baseEnv, ...env });
+	}
+
+	private execEnv(
+		env: Record<string, string | undefined>,
+	): Record<string, string | undefined> {
+		return this.withFnmEnv({ ...env });
+	}
+
+	private withFnmEnv(
+		env: Record<string, string | undefined>,
+	): Record<string, string | undefined> {
 		return {
-			...this.baseEnv,
 			...env,
 			...(this.fnmDir === null ? {} : { FNM_DIR: this.fnmDir }),
 			FNM_LOGLEVEL: 'error',

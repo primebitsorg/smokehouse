@@ -8,51 +8,44 @@ import {
 	SCHEMA_COMMAND,
 	optionFlag,
 	optionShortFlag,
+	renderHelp,
 } from './clioptions.js';
 
 describe('parseCliArgs', () => {
-	it('resolves defaults from env', () => {
-		expect(
-			parseCliArgs([], {
-				SMOKE_SRC: '/repo',
-				SMOKE_OUT: '/dist-out',
-				SMOKE_RUNS: '/tmp/runs',
-			}),
-		).toMatchObject({
+	it('leaves path flags unset so the facade resolves env and host defaults', () => {
+		expect(parseCliArgs([])).toMatchObject({
 			command: 'run',
 			completionShell: null,
 			configPath: null,
 			configSpecified: false,
-			srcDir: '/repo',
-			outDir: '/dist-out',
-			runsDir: '/tmp/runs',
+			srcDir: null,
+			outDir: null,
+			runsDir: null,
 			keepRuns: false,
 			taskFilter: null,
 			noCache: false,
+			noOutput: false,
 			flushCache: false,
 			help: false,
 		});
 	});
 
 	it('parses flags and values', () => {
-		const options = parseCliArgs(
-			[
-				'--config',
-				'custom.yml',
-				'--src',
-				'/src',
-				'--out',
-				'/out',
-				'--runs',
-				'/runs',
-				'--task',
-				'demo',
-				'--keep',
-				'--no-cache',
-				'--flush-cache',
-			],
-			{},
-		);
+		const options = parseCliArgs([
+			'--config',
+			'custom.yml',
+			'--src',
+			'/src',
+			'--out',
+			'/out',
+			'--runs',
+			'/runs',
+			'--task',
+			'demo',
+			'--keep',
+			'--no-cache',
+			'--flush-cache',
+		]);
 		expect(options).toMatchObject({
 			command: 'run',
 			configPath: 'custom.yml',
@@ -67,22 +60,29 @@ describe('parseCliArgs', () => {
 		});
 	});
 
+	it('parses --no-output and rejects combining it with --out', () => {
+		expect(parseCliArgs(['--no-output'])).toMatchObject({
+			noOutput: true,
+			outDir: null,
+		});
+		expect(() =>
+			parseCliArgs(['--no-output', '--out', '/out']),
+		).toThrowError('--no-output cannot be combined with --out');
+	});
+
 	it('parses repeated --env-files and --env flags', () => {
-		const options = parseCliArgs(
-			[
-				'--env-files',
-				'a.env',
-				'--env-files',
-				'b.env',
-				'--env',
-				'FOO=bar',
-				'--env',
-				'BAZ=a=b',
-				'--env',
-				'FROM_AMBIENT',
-			],
-			{},
-		);
+		const options = parseCliArgs([
+			'--env-files',
+			'a.env',
+			'--env-files',
+			'b.env',
+			'--env',
+			'FOO=bar',
+			'--env',
+			'BAZ=a=b',
+			'--env',
+			'FROM_AMBIENT',
+		]);
 		expect(options.envFiles).toEqual(['a.env', 'b.env']);
 		expect(options.env).toEqual([
 			{ name: 'FOO', value: 'bar' },
@@ -91,20 +91,23 @@ describe('parseCliArgs', () => {
 		]);
 	});
 
-	it('defaults --env and --env-files to empty lists', () => {
-		const options = parseCliArgs([], {});
+	it('defaults --env, --env-files and paths to unset', () => {
+		const options = parseCliArgs([]);
 		expect(options.envFiles).toEqual([]);
 		expect(options.env).toEqual([]);
+		expect(options.srcDir).toBeNull();
+		expect(options.outDir).toBeNull();
+		expect(options.runsDir).toBeNull();
 	});
 
 	it('rejects malformed --env arguments', () => {
-		expect(() => parseCliArgs(['--env', 'bad-name=x'], {})).toThrowError(
+		expect(() => parseCliArgs(['--env', 'bad-name=x'])).toThrowError(
 			'Invalid --env variable name: bad-name',
 		);
-		expect(() => parseCliArgs(['--env'], {})).toThrowError(
+		expect(() => parseCliArgs(['--env'])).toThrowError(
 			'Missing value for --env',
 		);
-		expect(() => parseCliArgs(['--env-files'], {})).toThrowError(
+		expect(() => parseCliArgs(['--env-files'])).toThrowError(
 			'Missing value for --env-files',
 		);
 	});
@@ -122,20 +125,20 @@ describe('parseCliArgs', () => {
 	});
 
 	it('parses the completion command with a shell', () => {
-		expect(parseCliArgs([COMPLETION_COMMAND, 'bash'], {})).toMatchObject({
+		expect(parseCliArgs([COMPLETION_COMMAND, 'bash'])).toMatchObject({
 			command: 'completion',
 			completionShell: 'bash',
 		});
 	});
 
 	it('keeps the shell open for higher-level validation', () => {
-		const options = parseCliArgs([COMPLETION_COMMAND], {});
+		const options = parseCliArgs([COMPLETION_COMMAND]);
 		expect(options.command).toBe('completion');
 		expect(options.completionShell).toBeNull();
 	});
 
 	it('allows --help after the completion command', () => {
-		expect(parseCliArgs([COMPLETION_COMMAND, '--help'], {})).toMatchObject({
+		expect(parseCliArgs([COMPLETION_COMMAND, '--help'])).toMatchObject({
 			command: 'completion',
 			completionShell: null,
 			help: true,
@@ -144,56 +147,54 @@ describe('parseCliArgs', () => {
 
 	it('rejects extra arguments after the completion command', () => {
 		expect(() =>
-			parseCliArgs([COMPLETION_COMMAND, 'bash', 'extra'], {}),
+			parseCliArgs([COMPLETION_COMMAND, 'bash', 'extra']),
 		).toThrowError('Unknown argument: extra');
 	});
 
 	it('parses the schema command', () => {
-		expect(parseCliArgs([SCHEMA_COMMAND], {})).toMatchObject({
+		expect(parseCliArgs([SCHEMA_COMMAND])).toMatchObject({
 			command: 'schema',
 			completionShell: null,
 		});
-		expect(parseCliArgs([SCHEMA_COMMAND, '--help'], {})).toMatchObject({
+		expect(parseCliArgs([SCHEMA_COMMAND, '--help'])).toMatchObject({
 			command: 'schema',
 			help: true,
 		});
 	});
 
 	it('rejects extra arguments after the schema command', () => {
-		expect(() =>
-			parseCliArgs([SCHEMA_COMMAND, 'schema.json'], {}),
-		).toThrowError('Unknown argument: schema.json');
+		expect(() => parseCliArgs([SCHEMA_COMMAND, 'schema.json'])).toThrowError(
+			'Unknown argument: schema.json',
+		);
 	});
 
 	it('parses the init command', () => {
-		expect(parseCliArgs([INIT_COMMAND], {})).toMatchObject({
+		expect(parseCliArgs([INIT_COMMAND])).toMatchObject({
 			command: 'init',
 			configSpecified: false,
 		});
 		expect(
-			parseCliArgs([INIT_COMMAND, '--config', 'nested/smokehouse.yml'], {}),
+			parseCliArgs([INIT_COMMAND, '--config', 'nested/smokehouse.yml']),
 		).toMatchObject({
 			command: 'init',
 			configPath: 'nested/smokehouse.yml',
 			configSpecified: true,
 		});
-		expect(parseCliArgs([INIT_COMMAND, '--help'], {})).toMatchObject({
+		expect(parseCliArgs([INIT_COMMAND, '--help'])).toMatchObject({
 			command: 'init',
 			help: true,
 		});
 	});
 
 	it('rejects extra arguments after the init command', () => {
-		expect(() => parseCliArgs([INIT_COMMAND, 'extra'], {})).toThrowError(
+		expect(() => parseCliArgs([INIT_COMMAND, 'extra'])).toThrowError(
 			'Unknown argument: extra',
 		);
 	});
 
 	it('rejects unknown positionals and flags', () => {
-		expect(() => parseCliArgs(['run'], {})).toThrowError(
-			'Unknown argument: run',
-		);
-		expect(() => parseCliArgs(['--bogus'], {})).toThrowError(
+		expect(() => parseCliArgs(['run'])).toThrowError('Unknown argument: run');
+		expect(() => parseCliArgs(['--bogus'])).toThrowError(
 			'Unknown argument: --bogus',
 		);
 	});
@@ -203,13 +204,20 @@ describe('parseCliArgs', () => {
 			const flag = optionFlag(option);
 			const args =
 				option.placeholder === undefined ? [flag] : [flag, 'value'];
-			expect(() => parseCliArgs(args, {})).not.toThrow();
+			expect(() => parseCliArgs(args)).not.toThrow();
 			const short = optionShortFlag(option);
 			if (short !== null) {
 				const shortArgs =
 					option.placeholder === undefined ? [short] : [short, 'value'];
-				expect(() => parseCliArgs(shortArgs, {})).not.toThrow();
+				expect(() => parseCliArgs(shortArgs)).not.toThrow();
 			}
+		}
+	});
+
+	it('embeds no container image paths in defaults or help text', () => {
+		expect(renderHelp()).not.toContain('/mnt/smokehouse');
+		for (const option of CLI_OPTIONS) {
+			expect(option.defaultText ?? '').not.toContain('/mnt/smokehouse');
 		}
 	});
 });

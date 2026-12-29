@@ -2,6 +2,8 @@
 # literals are forwarded into runs, `${{ vars.* }}` exposes CLI-resolved
 # variables, `${{ env.* }}` the effective run env, and the auto-loaded `.env`
 # next to this manifest is template-only (not forwarded automatically).
+# Declared `SMOKE_*` names override the runner's per-run defaults for that
+# task's child env; other tasks keep the defaults.
 # Run alone with `make e2e-config CONFIG=e2e/features/env-vars.yml`.
 node: 22
 
@@ -18,6 +20,8 @@ tasks:
     envFile: fixtures/env-vars/task.env
     env:
       E2E_TASK_LITERAL: task-literal
+      SMOKE_NODE_VERSION: overridden-node
+      SMOKE_OUT: /tmp/overridden-out
     run:
       # envFile: values are forwarded; env: overrides a value from the file.
       - command: 'printf "file=%s override=%s\n" "$E2E_FILE_URL" "$E2E_OVERRIDE"'
@@ -39,3 +43,29 @@ tasks:
       - command: 'printf "env-override=%s env-file=%s\n" "${{ env.E2E_OVERRIDE }}" "${{ env.E2E_FILE_URL }}"'
         expect:
           contains: "env-override=from-env env-file=http://file"
+      # Declared SMOKE_* names override the runner defaults in the child env and
+      # in `env.*` templates, without changing the runner's own paths.
+      - command: 'printf "node=%s out=%s tmpl=%s\n" "$SMOKE_NODE_VERSION" "$SMOKE_OUT" "${{ env.SMOKE_NODE_VERSION }}"'
+        expect:
+          contains: "node=overridden-node out=/tmp/overridden-out tmpl=overridden-node"
+
+  - name: env-defaults
+    run:
+      - command: 'printf "node=%s out=%s\n" "$SMOKE_NODE_VERSION" "$SMOKE_OUT"'
+        expect:
+          all:
+            - contains: "node=22"
+            - notContains: "overridden-node"
+            - notContains: "/tmp/overridden-out"
+
+  # Null env entries unset the variable for this task: it is removed from the
+  # child env (even though envFile/global env define it) and from the template
+  # namespaces; the rest of the env is unaffected.
+  - name: env-unset
+    env:
+      SMOKE_OUT: null
+      E2E_OVERRIDE: null
+    run:
+      - command: 'printf "out=%s override=%s file=%s\n" "${SMOKE_OUT-<unset>}" "${E2E_OVERRIDE-<unset>}" "$E2E_FILE_URL"'
+        expect:
+          contains: "out=<unset> override=<unset> file=http://file"
