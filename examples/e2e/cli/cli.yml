@@ -229,11 +229,13 @@ tasks:
       - command: find .smokehouse/out -name smokehouse.log -print -quit
         expect:
           contains: ".smokehouse/out/"
-      - command: env -u SMOKE_SRC -u SMOKE_OUT -u SMOKE_RUNS smokehouse --config smokehouse.yml --out /proc/smokehouse-out
+      # Deterministic unwritable target: the parent is a regular file (ENOTDIR),
+      # independent of user permissions.
+      - command: env -u SMOKE_SRC -u SMOKE_OUT -u SMOKE_RUNS smokehouse --config smokehouse.yml --out smokehouse.yml/out
         expect:
           all:
             - exitCode: 1
-            - contains: "cannot create output directory /proc/smokehouse-out"
+            - contains: "cannot create output directory smokehouse.yml/out"
               stream: stderr
             - contains: "(set --out or SMOKE_OUT)"
               stream: stderr

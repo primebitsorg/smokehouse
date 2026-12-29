@@ -734,7 +734,7 @@ not per-source modules: `index.js` (ESM) + `index.d.ts`, `index.cjs` (CJS) + `in
 | `artifacts.ts`        | Read stub identity from tarballs; resolve/merge stub sets                                                                                                 |
 | `nodevm.ts`           | fnm wrapper: `ensure(version)` (deduped installs), `exec(version, cmd, args, opts)`                                                                       |
 | `command.ts`          | `SpawnCommandRunner`: process-group spawn, timeout kill, output streaming                                                                                 |
-| `fs.ts`               | `WorkspaceFs` adapter over `node:fs` (+ `copyDir`)                                                                                                        |
+| `fs.ts`               | `WorkspaceFs` adapter over `node:fs` (+ `copyDir`; ancestor-walking `mkdirp` avoids Node's recursive-mkdir hang on pseudo filesystems)                   |
 | `workspace.ts`        | Run env construction, stub materialization/injection into `package.json`, `npm install`/script/command runners, failure log, artifact collection, cleanup |
 | `runner.ts`           | Orchestration: resolve stubs, resolve effective backends, group/prepare/schedule runs with concurrency, collect outcomes, provenance, summary             |
 | `facade.ts`           | `runSmokehouse(options)`: config discovery/loading (YAML/JSON/JS/TS), env/variable loading, task filter, real `RunnerDeps` wiring, `{ outcomes, summary, ok }` result |

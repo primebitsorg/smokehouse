@@ -21,6 +21,52 @@ export type WorkspaceFs = {
 	createExclusive(file: string, data: string): Promise<boolean>;
 };
 
+const mkdirAll = async (
+	target: string,
+	mode: number | undefined,
+): Promise<void> => {
+	const resolved = path.resolve(target);
+	const missing: string[] = [];
+	let current = resolved;
+	for (;;) {
+		try {
+			const stats = await nodeFs.stat(current);
+			if (!stats.isDirectory()) {
+				const error = new Error(
+					`ENOTDIR: not a directory, mkdir '${current}'`,
+				) as NodeJS.ErrnoException;
+				error.code = 'ENOTDIR';
+				error.path = current;
+				throw error;
+			}
+			break;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+				throw error;
+			}
+			missing.push(current);
+			const parent = path.dirname(current);
+			if (parent === current) {
+				break;
+			}
+			current = parent;
+		}
+	}
+	for (const segment of missing.reverse()) {
+		try {
+			await nodeFs.mkdir(segment, mode === undefined ? {} : { mode });
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+				const stats = await nodeFs.stat(segment).catch(() => null);
+				if (stats?.isDirectory() === true) {
+					continue;
+				}
+			}
+			throw error;
+		}
+	}
+};
+
 export function createNodeFs(): WorkspaceFs {
 	return {
 		readText: (file) => nodeFs.readFile(file, 'utf8'),
@@ -31,12 +77,10 @@ export function createNodeFs(): WorkspaceFs {
 		writeBytes: async (file, data) => {
 			await nodeFs.writeFile(file, data);
 		},
-		mkdirp: async (dir, options) => {
-			await nodeFs.mkdir(dir, {
-				recursive: true,
-				...(options?.mode === undefined ? {} : { mode: options.mode }),
-			});
-		},
+		// Ancestor-walking mkdir instead of Node's `recursive: true`:
+		// recursive mkdir can spin forever on pseudo filesystems (e.g. /proc)
+		// where mkdir reports ENOENT, which Node misreads as a missing parent.
+		mkdirp: (dir, options) => mkdirAll(dir, options?.mode),
 		listDir: async (dir) => {
 			const entries = await nodeFs.readdir(dir, { withFileTypes: true });
 			return entries.map((entry) => ({
