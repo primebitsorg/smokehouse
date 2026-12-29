@@ -174,6 +174,9 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   run gets a fresh temp directory
   `/tmp/smokehouse/<slug(task)>@node<version>-<pm label>[-<peerSlug>][-<matrixSlug>]` with
   `workdir/` (copy of `task.dir`), `stubs/`, `global/` and `logs/` (`--keep` retains it).
+  `--no-output` disables persistent output: no out dir is created, artifacts are skipped
+  (`artifacts: output disabled, skipped`), `$SMOKE_OUT` points at `<runDir>/out`, and failure
+  transcripts stay only in `<runDir>/logs/`; it conflicts with `--out` and wins over `SMOKE_OUT`.
 - Run lifecycle: fresh run temp dir → copy example into `workdir/` → materialize stubs →
   inject stubs (local manifest + global installs) → `npm install` if a `package.json` exists →
   `scripts` (`npm run <name>`) → `run` (`bash -c` lines) → collect `artifacts` from `workdir/`
@@ -237,7 +240,7 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `cli.ts` (SIGINT=130/SIGTERM=143 handlers) through `RunnerDeps.signal` into command options:
   the active group is terminated, remaining runs are skipped, the workspace is cleaned up and
   the CLI exits 130/143 (`compose.yml` sets `init: true`).
-- CLI: `--config`, `--src`, `--out`, `--runs`, `--keep`, `--task <name>`, `--no-cache`,
+- CLI: `--config`, `--src`, `--out`, `--no-output`, `--runs`, `--keep`, `--task <name>`, `--no-cache`,
   `--flush-cache`, `--env-files <path>` (repeatable; never name a CLI flag like Node's
   pre-scanned argv options `--env-file` / `--env-file-if-exists`: Node 22/24 scan the whole
   argv including script arguments and act on them before the CLI runs),

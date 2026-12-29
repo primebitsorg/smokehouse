@@ -509,8 +509,9 @@ tasks:
   written without truncation to `<runDir>/smokehouse.log` and
   `<outDir>/<slug>@node<version>-<pm label>[-<peer slug>][-<matrix slug>]/smokehouse.log`
   before cleanup, independent of `--keep`; a `transcript: saved to <path>` line is logged.
-  Successful runs and `SKIP` outcomes do not write the file; write errors warn and never mask
-  the run error.
+  With `--no-output` only `<runDir>/logs/smokehouse.log` is written (no `<outDir>` copy) and the
+  logged path is that run-local file. Successful runs and `SKIP` outcomes do not write the file;
+  write errors warn and never mask the run error.
 
 ### Node version resolution
 
@@ -585,15 +586,16 @@ Duplicate names inside one list are an error.
       any) against the per-stream normalized output of the declared steps (output-only; no
       `exitCode` leaves).
    9. **Preserve failure log** — on failure, write the complete normalized transcript to
-      `<runDir>/logs/smokehouse.log` and
+      `<runDir>/logs/smokehouse.log` and (unless `--no-output`)
       `<outDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]/smokehouse.log`
       before cleanup, regardless of `--keep`, and log the saved path.
    10. **Collect artifacts** — for each `artifacts` entry that exists in the execution
        workdir, copy it to
        `<outDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]/<entry>` (structure preserved). Missing
        paths are skipped with a log line; copy errors are warnings and never change the run
-       result.
-       Collection happens on success **and** failure, **before** cleanup.
+       result. Collection happens on success **and** failure, **before** cleanup. With
+       `--no-output` collection is skipped (`artifacts: output disabled, skipped`) and
+       `$SMOKE_OUT` points at a throwaway dir inside the run workspace.
    11. **Teardown & cleanup** — kill the run's process group, then delete the run temp
        directory unless `--keep`.
 
@@ -637,6 +639,7 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `--config <path>`             | discovered in `--src`       | Explicit config file (JS/TS/YAML/JSON); skipped discovery when omitted |
 | `--src <dir>` / `SMOKE_SRC`   | cwd                         | Repository root to test (read-only for runs)          |
 | `--out <dir>` / `SMOKE_OUT`   | `<src>/.smokehouse/out`     | Writable output directory (artifacts, failure logs)   |
+| `--no-output`                 | off                         | Skip artifact collection and persistent output; `$SMOKE_OUT` is a run-local throwaway dir (wins over `SMOKE_OUT`; conflicts with `--out`) |
 | `--runs <dir>` / `SMOKE_RUNS` | `<tmpdir>/smokehouse`       | Workspace root                                        |
 | `--keep`                      | off                         | Keep workspaces after runs                            |
 | `--task <name>`               | all                         | Run only this task                                    |

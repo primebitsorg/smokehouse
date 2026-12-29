@@ -194,7 +194,10 @@ read the repo through `$SMOKE_SRC`, and output (artifacts and failed-run logs) l
 `.smokehouse/out` — add `.smokehouse/` to `.gitignore`. Per-run workspaces live under the OS
 temp directory (`<tmpdir>/smokehouse`) and are deleted after each run (keep them with
 `--keep`). Override any path with `--src`, `--out`, `--runs` or the `SMOKE_SRC`, `SMOKE_OUT`,
-`SMOKE_RUNS` environment variables.
+`SMOKE_RUNS` environment variables. Pass `--no-output` to skip artifact collection and persistent
+output entirely: no output directory is created or written, `$SMOKE_OUT` becomes a throwaway
+directory inside the run workspace (retained only with `--keep`), and failed-run transcripts are
+saved only in that workspace's `logs/` directory.
 
 The host backend needs Node.js 22+ and `fnm` on `PATH`. The `container` backend additionally
 needs a host/CI-side rootless Podman (or explicit `runtime: docker`) — see

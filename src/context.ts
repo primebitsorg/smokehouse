@@ -17,7 +17,8 @@ import type { ConfigVariables, ResolvedVariables } from './variables.js';
 
 export type RunnerPaths = {
 	srcDir: string;
-	outDir: string;
+	/** Persistent output directory, or null when output is disabled (`--no-output`). */
+	outDir: string | null;
 	runsDir: string;
 	pmDir: string;
 };
@@ -57,7 +58,10 @@ export type RunPaths = {
 	workDir: string;
 	stubsDir: string;
 	logsDir: string;
+	/** Host dir collecting this run's artifacts; the throwaway out dir when output is disabled. */
 	artifactRoot: string;
+	/** True when persistent output is disabled (`--no-output`): skip artifact collection. */
+	outputDisabled: boolean;
 	exec: RunExecPaths;
 };
 

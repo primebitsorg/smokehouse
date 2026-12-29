@@ -488,6 +488,10 @@ export async function saveFailureLog(ctx: RunContext): Promise<void> {
 	try {
 		await ctx.deps.fs.mkdirp(ctx.paths.logsDir);
 		await ctx.deps.fs.writeText(runLogPath, text);
+		if (ctx.paths.outputDisabled) {
+			ctx.log.line(`transcript: saved to ${runLogPath}`);
+			return;
+		}
 		await ctx.deps.fs.mkdirp(path.posix.dirname(outLogPath));
 		await ctx.deps.fs.writeText(outLogPath, text);
 		ctx.log.line(`transcript: saved to ${outLogPath}`);
@@ -499,6 +503,12 @@ export async function saveFailureLog(ctx: RunContext): Promise<void> {
 }
 
 export async function collectArtifacts(ctx: RunContext): Promise<void> {
+	if (ctx.paths.outputDisabled) {
+		if (ctx.task.artifacts.length > 0) {
+			ctx.log.line('artifacts: output disabled, skipped');
+		}
+		return;
+	}
 	const targetRoot = runArtifactRoot(ctx);
 	for (const relative of ctx.task.artifacts) {
 		const source = path.posix.join(ctx.paths.workDir, relative);

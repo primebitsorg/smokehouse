@@ -220,6 +220,9 @@ export class HostBackend implements RunnerBackend {
 			paths,
 		);
 		await prepareRunWorkspace(ctx);
+		if (paths.outputDisabled) {
+			await ctx.deps.fs.mkdirp(ctx.paths.exec.outDir);
+		}
 		let failure: unknown = null;
 		try {
 			await runLifecycle(ctx, request);

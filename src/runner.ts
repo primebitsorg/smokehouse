@@ -159,11 +159,13 @@ export async function runSmoke(
 	if (deps.signal?.aborted) {
 		return [];
 	}
-	await ensureCreatableDir(deps.fs, deps.paths.outDir, {
-		label: 'output directory',
-		flag: '--out',
-		envName: 'SMOKE_OUT',
-	});
+	if (deps.paths.outDir !== null) {
+		await ensureCreatableDir(deps.fs, deps.paths.outDir, {
+			label: 'output directory',
+			flag: '--out',
+			envName: 'SMOKE_OUT',
+		});
+	}
 	await ensureCreatableDir(deps.fs, deps.paths.runsDir, {
 		label: 'runs directory',
 		flag: '--runs',

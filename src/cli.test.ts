@@ -24,6 +24,7 @@ describe('parseCliArgs', () => {
 			keepRuns: false,
 			taskFilter: null,
 			noCache: false,
+			noOutput: false,
 			flushCache: false,
 			help: false,
 		});
@@ -57,6 +58,16 @@ describe('parseCliArgs', () => {
 			noCache: true,
 			flushCache: true,
 		});
+	});
+
+	it('parses --no-output and rejects combining it with --out', () => {
+		expect(parseCliArgs(['--no-output'])).toMatchObject({
+			noOutput: true,
+			outDir: null,
+		});
+		expect(() =>
+			parseCliArgs(['--no-output', '--out', '/out']),
+		).toThrowError('--no-output cannot be combined with --out');
 	});
 
 	it('parses repeated --env-files and --env flags', () => {

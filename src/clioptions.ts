@@ -36,6 +36,10 @@ export const CLI_OPTIONS: readonly CliOption[] = [
 		completes: 'directory',
 	},
 	{
+		name: 'no-output',
+		description: 'Skip artifact collection and do not create persistent output',
+	},
+	{
 		name: 'runs',
 		placeholder: '<dir>',
 		description: 'Run workspaces directory',

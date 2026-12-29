@@ -30,6 +30,7 @@ export type CliOptions = {
 	keepRuns: boolean;
 	taskFilter: string | null;
 	noCache: boolean;
+	noOutput: boolean;
 	flushCache: boolean;
 	envFiles: string[];
 	env: CliEnvAssignment[];
@@ -51,6 +52,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
 		keepRuns: false,
 		taskFilter: null,
 		noCache: false,
+		noOutput: false,
 		flushCache: false,
 		envFiles: [],
 		env: [],
@@ -77,6 +79,9 @@ export function parseCliArgs(argv: string[]): CliOptions {
 				break;
 			case '--out':
 				options.outDir = argv[++index] ?? options.outDir;
+				break;
+			case '--no-output':
+				options.noOutput = true;
 				break;
 			case '--runs':
 				options.runsDir = argv[++index] ?? options.runsDir;
@@ -123,6 +128,9 @@ export function parseCliArgs(argv: string[]): CliOptions {
 				}
 				positionals.push(arg);
 		}
+	}
+	if (options.noOutput && options.outDir !== null) {
+		throw new Error('--no-output cannot be combined with --out');
 	}
 	if (positionals.length > 0) {
 		const [commandName, commandArg, ...rest] = positionals;
@@ -198,6 +206,7 @@ export async function main(
 			task: options.taskFilter ?? undefined,
 			keep: options.keepRuns,
 			noCache: options.noCache,
+			noOutput: options.noOutput,
 			flushCache: options.flushCache,
 			env,
 			envFiles: options.envFiles,

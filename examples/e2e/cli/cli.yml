@@ -24,6 +24,7 @@ tasks:
             - contains: "--config <path>"
             - contains: "--src <dir>"
             - contains: "--out <dir>"
+            - contains: "--no-output"
             - contains: "--runs <dir>"
             - contains: "--task <name>"
             - contains: "--keep"
@@ -241,6 +242,26 @@ tasks:
               stream: stderr
             - contains: "(set --out or SMOKE_OUT)"
               stream: stderr
+
+  # `--no-output`: no persistent output dir is created or written; `$SMOKE_OUT`
+  # is a throwaway dir inside the run workspace, artifacts are skipped and a
+  # failed-run transcript is only saved in the run workspace logs dir.
+  - name: no-output
+    dir: e2e/cli/fixture
+    timeoutMs: 240000
+    run:
+      - command: smokehouse --config no-output.yml --no-output
+        expect:
+          all:
+            - exitCode: 1
+            - contains: "out=/tmp/smokehouse/writes-out@node"
+            - contains: "out-ready"
+            - contains: "artifacts: output disabled, skipped"
+            - contains: "transcript: saved to /tmp/smokehouse/fails@"
+            - notContains: ".smokehouse/out"
+      - command: test ! -e .smokehouse
+        expect:
+          exitCode: 0
 
   # Programmatic API from the packed tarball: a local stub install makes
   # `smokehouse` importable; the fixture exercises ESM `import` and CJS
