@@ -103,6 +103,22 @@ const summarizeImageError = (error: unknown): string => {
 	return text.length <= 400 ? text : `${text.slice(0, 397)}...`;
 };
 
+/**
+ * Runtime pull/build errors usually repeat the output that was already streamed
+ * to the log. Drop that repeated block so the ConfigError stays readable.
+ */
+const stripStreamedOutput = (detail: string, streamed: string): string => {
+	const streamedText = streamed.trim();
+	if (streamedText.length === 0 || !detail.includes(streamedText)) {
+		return detail;
+	}
+	const remainder = detail
+		.replace(streamedText, '')
+		.replace(/:\s*$/, '')
+		.trim();
+	return remainder.length > 0 ? remainder : 'see output above';
+};
+
 type RuntimeAvailability =
 	| { available: true; runtime: ContainerRuntime; name: ContainerRuntimeName }
 	| { available: false; reason: string };
@@ -472,15 +488,20 @@ export class ContainerBackend implements RunnerBackend {
 		const environment = this.config.environment;
 		if (environment.kind === 'image') {
 			const ref = environment.image;
+			let streamed = '';
+			const onOutput = (chunk: string): void => {
+				streamed += chunk;
+				log.line(chunk);
+			};
 			try {
 				const info = await runtime.ensureImage(ref, {
 					timeoutMs: IMAGE_PULL_TIMEOUT_MS,
 					signal,
-					onOutput: (chunk) => log.line(chunk),
+					onOutput,
 				});
 				return { ref, info };
 			} catch (error) {
-				throw this.imageFailure('pull', ref, error, signal);
+				throw this.imageFailure('pull', ref, error, signal, streamed);
 			}
 		}
 		const containerfile = path.resolve(
@@ -490,6 +511,11 @@ export class ContainerBackend implements RunnerBackend {
 			path.posix.join(this.context.paths.srcDir, environment.context),
 		);
 		const tag = `localhost/smokehouse-env:${this.effective.configKey}`;
+		let streamed = '';
+		const onOutput = (chunk: string): void => {
+			streamed += chunk;
+			log.line(chunk);
+		};
 		try {
 			const info = await runtime.buildImage(
 				{
@@ -501,12 +527,12 @@ export class ContainerBackend implements RunnerBackend {
 				{
 					timeoutMs: IMAGE_BUILD_TIMEOUT_MS,
 					signal,
-					onOutput: (chunk) => log.line(chunk),
+					onOutput,
 				},
 			);
 			return { ref: tag, info };
 		} catch (error) {
-			throw this.imageFailure('build', tag, error, signal);
+			throw this.imageFailure('build', tag, error, signal, streamed);
 		}
 	}
 
@@ -515,11 +541,17 @@ export class ContainerBackend implements RunnerBackend {
 		ref: string,
 		error: unknown,
 		signal: AbortSignal | undefined,
+		streamed: string,
 	): unknown {
 		if (signal?.aborted) {
 			return error;
 		}
-		const detail = summarizeImageError(error);
+		const rawDetail = (
+			error instanceof Error ? error.message : String(error)
+		).trim();
+		const detail = summarizeImageError(
+			stripStreamedOutput(rawDetail, streamed),
+		);
 		if (action === 'build') {
 			return new ConfigError(
 				`container: failed to build environment image ${ref}: ${detail}\nCheck the environment containerfile, context and buildArgs.`,
@@ -530,7 +562,7 @@ export class ContainerBackend implements RunnerBackend {
 			host === null
 				? '`podman login <registry>` / `docker login <registry>`'
 				: `\`podman login ${host}\` / \`docker login ${host}\``;
-		const hint = IMAGE_AUTH_ERROR_PATTERN.test(detail)
+		const hint = IMAGE_AUTH_ERROR_PATTERN.test(rawDetail)
 			? `The image may be private or missing. Log in (${login}), set \`backends.container.environment.image\` (or use a \`containerfile\` environment), or install fnm to use the host backend.`
 			: 'Check the image reference, registry access and network, or set `backends.container.environment.image`.';
 		return new ConfigError(

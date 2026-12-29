@@ -85,6 +85,8 @@ type FakeRuntimeOptions = {
 	onCopyFrom?: (containerPath: string, hostPath: string) => void;
 	imageError?: Error;
 	buildError?: Error;
+	imageOutput?: string;
+	buildOutput?: string;
 };
 
 const createFakeRuntime = (options: FakeRuntimeOptions) => {
@@ -118,8 +120,11 @@ const createFakeRuntime = (options: FakeRuntimeOptions) => {
 				}
 			);
 		},
-		ensureImage: async (ref) => {
+		ensureImage: async (ref, operationOptions) => {
 			calls.images.push(ref);
+			if (options.imageOutput !== undefined) {
+				operationOptions?.onOutput?.(options.imageOutput, 'stderr');
+			}
 			if (options.imageError !== undefined) {
 				throw options.imageError;
 			}
@@ -129,8 +134,11 @@ const createFakeRuntime = (options: FakeRuntimeOptions) => {
 				envPath: '/usr/bin:/bin',
 			};
 		},
-		buildImage: async (spec) => {
+		buildImage: async (spec, operationOptions) => {
 			calls.builds.push(spec);
+			if (options.buildOutput !== undefined) {
+				operationOptions?.onOutput?.(options.buildOutput, 'stderr');
+			}
 			if (options.buildError !== undefined) {
 				throw options.buildError;
 			}
@@ -718,11 +726,14 @@ tasks:
 	});
 
 	it('wraps image pull authentication failures with actionable hints', async () => {
+		const streamed =
+			'Trying to pull ghcr.io/primebitsorg/smokehouse-worker:latest...\nError: unauthorized';
 		const podman = createRuntimeFactory({
 			podman: {
 				kind: 'podman',
+				imageOutput: `${streamed}\n`,
 				imageError: new Error(
-					'Image pull ghcr.io/primebitsorg/smokehouse-worker:latest failed (exit code 125): Error: unauthorized',
+					`Image pull ghcr.io/primebitsorg/smokehouse-worker:latest failed (exit code 125): ${streamed}`,
 				),
 			},
 		});
@@ -744,6 +755,9 @@ tasks:
 		expect(message).toContain('docker login ghcr.io');
 		expect(message).toContain('backends.container.environment.image');
 		expect(message).toContain('install fnm');
+		// The streamed pull output is logged once, not repeated in the error detail.
+		expect(message).not.toContain('Trying to pull');
+		expect(harness.lines.join('')).toContain('Trying to pull');
 	});
 
 	it('wraps other image pull failures with a generic registry hint', async () => {
