@@ -93,8 +93,85 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.scope }}
           cache-to: type=gha,mode=max,scope=${{ matrix.scope }}
 
-  release:
+      - name: Make GHCR package public
+        env:
+          GH_TOKEN: ${{ secrets.GHCR_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          package="${{ matrix.name == 'cli' && 'smokehouse' || 'smokehouse-worker' }}"
+          if ! gh api --method PATCH -H "Accept: application/vnd.github+json" \
+            "/orgs/primebitsorg/packages/container/${package}" \
+            -f visibility=public >/dev/null; then
+            echo "::error::Could not set visibility=public for GHCR package ${package}. Grant package-admin rights via the GHCR_PACKAGES_TOKEN secret or make the package public in the organization package settings." >&2
+            exit 1
+          fi
+
+  verify:
+    name: verify public images
     needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read version
+        id: version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Anonymous pull check
+        run: |
+          docker logout ghcr.io || true
+          for image in ghcr.io/primebitsorg/smokehouse ghcr.io/primebitsorg/smokehouse-worker; do
+            for tag in latest "${{ steps.version.outputs.version }}"; do
+              ref="$image:$tag"
+              echo "==> pulling $ref anonymously"
+              if ! docker pull "$ref"; then
+                echo "::error::Anonymous pull of $ref failed. The GHCR package must be public in the organization package settings before users can run the container backend." >&2
+                exit 1
+              fi
+            done
+          done
+
+  end-user:
+    name: end-user smoke (install, init, run)
+    needs: [publish, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --prefer-offline
+      - run: npm run build
+
+      - name: Pack and install CLI like a user
+        run: |
+          mkdir -p /tmp/smokehouse-pack
+          npm pack --pack-destination /tmp/smokehouse-pack >/dev/null
+          npm install --global /tmp/smokehouse-pack/smokehouse-*.tgz
+
+      - name: User shell flow — install, init, run (no fnm, default paths)
+        run: |
+          set -euo pipefail
+          if command -v fnm >/dev/null 2>&1; then
+            echo "::error::fnm is present on this runner; the container fallback path would not be exercised" >&2
+            exit 1
+          fi
+          work="$(mktemp -d)"
+          cd "$work"
+          smokehouse init
+          test -f smokehouse.yml
+          smokehouse
+          test -d .smokehouse/out
+          test -n "$(find .smokehouse/out -mindepth 1 -maxdepth 1 -type d -print -quit)"
+
+  release:
+    needs: [publish, verify, end-user]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

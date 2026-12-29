@@ -195,6 +195,12 @@ args?, ignoreScripts?, onIncompatible? }`; `version` is rejected for `npm` (npm 
   `DEFAULT_CONTAINER_IMAGE` (`ghcr.io/primebitsorg/smokehouse-worker:latest`), runtime-default
   network, null limits, cache enabled with the paths above, empty mounts. The built-in
   `container` backend uses `runtime: auto` with these defaults when it is not declared.
+  Environment image pull/build failures are wrapped as `ConfigError`s naming the image ref with
+  remediation hints (registry login, `environment.image`/containerfile, install `fnm`). The
+  release workflow sets both GHCR packages public, verifies anonymous pulls, and gates the
+  GitHub release on an end-user smoke: on a clean runner without `fnm` it installs the packed
+  CLI globally (`npm install -g`), then runs `smokehouse init` and `smokehouse` in a temp
+  project (default paths, auto-selected container backend, public worker image).
 
 ### Package manager targets (`pm`)
 

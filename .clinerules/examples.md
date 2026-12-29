@@ -17,7 +17,9 @@ the example's own scripts must work in its directory without smokehouse.
   manifests in `nested` (the CLI container with rootless Podman inside). Never run smokehouse
   or example/self-test commands on the host; host-side steps are limited to container
   lifecycle (`deps`, `pack`, `build`, `ci-images`, `save`/`load`). Never mount the Docker
-  socket into a smokehouse container.
+  socket into a smokehouse container. The prerelease end-user smoke (`end-user` job in
+  `release-image.yml`) is not an example/self-test: it runs the packed CLI on the CI runner by
+  design (see `general.md`).
 - **One feature per manifest.** Never create an "everything" manifest. Each self-test manifest
   covers one feature (or one tightly related group) and lives in a directory that groups
   manifests by meaning: `examples/e2e/cli/`, `examples/e2e/features/`,
