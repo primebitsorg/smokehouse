@@ -3,8 +3,12 @@ import path from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 
 import type { ResolvedPackage } from './artifacts.js';
-import { normalizeOutput } from './assertions.js';
-import { CANCELLED_EXIT_CODE, type CommandResult } from './command.js';
+import { normalizeOutput, type OutputBuffers } from './assertions.js';
+import {
+	CANCELLED_EXIT_CODE,
+	type CommandResult,
+	type OutputHandler,
+} from './command.js';
 import type { StepSpec } from './config.js';
 import type { RunContext, RunDeps, RunPaths } from './context.js';
 import { copyDir, type FileStat, type WorkspaceFs } from './fs.js';
@@ -96,21 +100,40 @@ export const execStubPath = (
 	pkg: ResolvedPackage,
 ): string => path.posix.join(paths.exec.stubsDir, stubRelativePath(pkg));
 
-const outputCapture = (
-	log: Logger,
-): { onOutput: (chunk: string) => void; text(): string } => {
-	const chunks: string[] = [];
-	return {
-		onOutput: (chunk) => {
-			chunks.push(chunk);
-			log.line(chunk);
-		},
-		text: () => chunks.join(''),
-	};
+type OutputCapture = {
+	onOutput: OutputHandler;
+	output(result: CommandResult): OutputBuffers;
 };
 
-const capturedOutput = (captured: string, result: CommandResult): string =>
-	captured.length > 0 ? captured : `${result.stdout}${result.stderr}`;
+const createOutputCapture = (log: Logger): OutputCapture => {
+	const stdout: string[] = [];
+	const stderr: string[] = [];
+	const combined: string[] = [];
+	return {
+		onOutput: (chunk, stream) => {
+			if (stream === 'stdout') {
+				stdout.push(chunk);
+			} else {
+				stderr.push(chunk);
+			}
+			combined.push(chunk);
+			log.line(chunk);
+		},
+		output: (result) => {
+			const capturedStdout = stdout.join('');
+			const capturedStderr = stderr.join('');
+			const capturedCombined = combined.join('');
+			return {
+				stdout: capturedStdout.length > 0 ? capturedStdout : result.stdout,
+				stderr: capturedStderr.length > 0 ? capturedStderr : result.stderr,
+				combined:
+					capturedCombined.length > 0
+						? capturedCombined
+						: `${result.stdout}${result.stderr}`,
+			};
+		},
+	};
+};
 
 export async function runNpm(
 	ctx: RunContext,
@@ -119,7 +142,7 @@ export async function runNpm(
 	env: Record<string, string | undefined>,
 	failureLabel: string,
 ): Promise<string> {
-	const capture = outputCapture(ctx.log);
+	const capture = createOutputCapture(ctx.log);
 	const result = await ctx.deps.nodevm.exec(ctx.nodeVersion, 'npm', args, {
 		cwd,
 		env,
@@ -127,15 +150,15 @@ export async function runNpm(
 		onOutput: capture.onOutput,
 		signal: ctx.deps.signal,
 	});
-	const output = capturedOutput(capture.text(), result);
-	ctx.transcript.append(output);
+	const output = capture.output(result);
+	ctx.transcript.append(output.combined);
 	if (result.exitCode === CANCELLED_EXIT_CODE) {
 		throw new Error('cancelled');
 	}
 	if (result.exitCode !== 0) {
 		throw new Error(`${failureLabel} (exit code ${result.exitCode})`);
 	}
-	return output;
+	return output.combined;
 }
 
 export async function runTool(
@@ -144,7 +167,7 @@ export async function runTool(
 	args: string[],
 	failureLabel: string,
 ): Promise<string> {
-	const capture = outputCapture(ctx.log);
+	const capture = createOutputCapture(ctx.log);
 	const result = await ctx.deps.nodevm.exec(ctx.nodeVersion, command, args, {
 		cwd: ctx.paths.exec.workDir,
 		env: ctx.env,
@@ -152,47 +175,15 @@ export async function runTool(
 		onOutput: capture.onOutput,
 		signal: ctx.deps.signal,
 	});
-	const output = capturedOutput(capture.text(), result);
-	ctx.transcript.append(output);
+	const output = capture.output(result);
+	ctx.transcript.append(output.combined);
 	if (result.exitCode === CANCELLED_EXIT_CODE) {
 		throw new Error('cancelled');
 	}
 	if (result.exitCode !== 0) {
 		throw new Error(`${failureLabel} (exit code ${result.exitCode})`);
 	}
-	return output;
-}
-
-export async function runShell(
-	ctx: RunContext,
-	script: string,
-	cwd: string,
-	env: Record<string, string | undefined> = ctx.env,
-): Promise<string> {
-	const capture = outputCapture(ctx.log);
-	const result = await ctx.deps.nodevm.exec(
-		ctx.nodeVersion,
-		'bash',
-		['-c', script],
-		{
-			cwd,
-			env,
-			timeoutMs: ctx.task.timeoutMs,
-			onOutput: capture.onOutput,
-			signal: ctx.deps.signal,
-		},
-	);
-	const output = capturedOutput(capture.text(), result);
-	ctx.transcript.append(output);
-	if (result.exitCode === CANCELLED_EXIT_CODE) {
-		throw new Error('cancelled');
-	}
-	if (result.exitCode !== 0) {
-		throw new Error(
-			`Command failed (exit code ${result.exitCode}): ${script}`,
-		);
-	}
-	return output;
+	return output.combined;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -400,19 +391,27 @@ export async function installDependencies(ctx: RunContext): Promise<void> {
 	await runTool(ctx, pm.bin, args, 'Dependency install failed');
 }
 
+export type StepExecution = {
+	output: OutputBuffers;
+	exitCode: number;
+	failureMessage: string;
+};
+
 export async function runStep(
 	ctx: RunContext,
 	step: StepSpec,
-): Promise<string> {
+): Promise<StepExecution> {
 	const value = renderStrictTemplate(step.value, {
 		matrix: matrixView(ctx.matrix),
 		vars: ctx.variables.vars,
 		env: ctx.env,
 	});
+	const capture = createOutputCapture(ctx.log);
+	let result: CommandResult;
+	let failureMessage: string;
 	if (step.kind === 'script') {
 		ctx.log.line(`$ ${ctx.packageManager.name} run ${value}`);
-		const capture = outputCapture(ctx.log);
-		const result = await ctx.deps.nodevm.exec(
+		result = await ctx.deps.nodevm.exec(
 			ctx.nodeVersion,
 			ctx.packageManager.bin,
 			['run', value],
@@ -424,20 +423,32 @@ export async function runStep(
 				signal: ctx.deps.signal,
 			},
 		);
-		const output = capturedOutput(capture.text(), result);
-		ctx.transcript.append(output);
-		if (result.exitCode === CANCELLED_EXIT_CODE) {
-			throw new Error('cancelled');
-		}
-		if (result.exitCode !== 0) {
-			throw new Error(
-				`${ctx.packageManager.name} run ${value} failed (exit code ${result.exitCode})`,
-			);
-		}
-		return output;
+		failureMessage = `${ctx.packageManager.name} run ${value} failed (exit code ${result.exitCode})`;
+	} else {
+		ctx.log.line(`$ ${value}`);
+		result = await ctx.deps.nodevm.exec(
+			ctx.nodeVersion,
+			'bash',
+			['-c', value],
+			{
+				cwd: ctx.paths.exec.workDir,
+				env: ctx.env,
+				timeoutMs: ctx.task.timeoutMs,
+				onOutput: capture.onOutput,
+				signal: ctx.deps.signal,
+			},
+		);
+		failureMessage = `Command failed (exit code ${result.exitCode}): ${value}`;
 	}
-	ctx.log.line(`$ ${value}`);
-	return runShell(ctx, value, ctx.paths.exec.workDir);
+	const output = capture.output(result);
+	ctx.transcript.append(output.combined);
+	if (result.exitCode === CANCELLED_EXIT_CODE) {
+		throw new Error('cancelled');
+	}
+	if (result.timedOut === true) {
+		throw new Error(failureMessage);
+	}
+	return { output, exitCode: result.exitCode, failureMessage };
 }
 
 const copyEntry = async (

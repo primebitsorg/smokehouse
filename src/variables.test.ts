@@ -274,6 +274,25 @@ tasks:
 		).toThrow('task "app": expect.all[0].contains: unknown env variable "MISSING"');
 	});
 
+	it('validates templates inside streamed matcher leaves', async () => {
+		const streamed = await build(
+			`tasks:
+  - name: app
+    run:
+      - command: echo hi
+        expect:
+          contains: '\${{ env.MISSING }}'
+          stream: stderr
+`,
+			{},
+		);
+		expect(() =>
+			resolveConfigVariables(streamed.config, streamed.sources),
+		).toThrow(
+			'task "app": run[0].expect.contains: unknown env variable "MISSING"',
+		);
+	});
+
 	it('rejects reserved SMOKE_ names in every source', async () => {
 		const auto = await build(
 			`tasks:

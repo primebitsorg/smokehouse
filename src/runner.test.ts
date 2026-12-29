@@ -2002,7 +2002,7 @@ tasks:
 		expect(lines).toContain(`transcript: saved to ${logPath}`);
 	});
 
-	it('does not evaluate expect when a step exits non-zero and saves the failure log', async () => {
+	it('fails a non-zero step at the implicit exit check and saves the failure log', async () => {
 		const { deps, memfs } = createHarness(
 			{},
 			{
@@ -2027,11 +2027,166 @@ tasks:
 		const outcomes = await runSmoke(config, deps);
 
 		expect(outcomes[0]?.error).toBe(
-			'Command failed (exit code 1): echo boom',
+			'Assertion failed at run[0].expect.exitCode: exit code is 1, expected 0',
 		);
 		expect(
 			memfs.readText('/out/exit-fail@node22.20.0-npm/smokehouse.log'),
 		).toBe('boom\n');
+	});
+
+	it('allows a non-zero step when the expect tree asserts exitCode', async () => {
+		const { deps, nodevm } = createHarness(
+			{},
+			{
+				output: (call) => {
+					if (call.command !== 'bash') {
+						return [];
+					}
+					return call.args[1] === 'node bad.mjs'
+						? [{ stream: 'stderr', text: 'error: unknown option\n' }]
+						: [{ stream: 'stdout', text: 'ok\n' }];
+				},
+				respond: (call) => {
+					if (call.command !== 'bash') {
+						return { exitCode: 0, stdout: '', stderr: '' };
+					}
+					return call.args[1] === 'node bad.mjs'
+						? { exitCode: 1, stdout: '', stderr: 'error: unknown option\n' }
+						: { exitCode: 0, stdout: 'ok\n', stderr: '' };
+				},
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: negative
+    run:
+      - command: node bad.mjs
+        expect:
+          all:
+            - exitCode: 1
+            - contains: 'error: unknown option'
+              stream: stderr
+            - notContains: 'error: unknown option'
+              stream: stdout
+      - command: echo ok
+        expect:
+          contains: ok
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.ok).toBe(true);
+		expect(outcomes[0]?.error).toBeNull();
+		expect(nodevm.execs.map((exec) => exec.args[1])).toEqual([
+			'node bad.mjs',
+			'echo ok',
+		]);
+	});
+
+	it('fails at the exitCode leaf when the exit expectation does not match', async () => {
+		const { deps, memfs } = createHarness(
+			{},
+			{
+				respond: (call) =>
+					call.command === 'bash'
+						? { exitCode: 2, stdout: '', stderr: '' }
+						: { exitCode: 0, stdout: '', stderr: '' },
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: wrong-code
+    run:
+      - command: echo fail
+        expect:
+          exitCode: 1
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.ok).toBe(false);
+		expect(outcomes[0]?.error).toBe(
+			'Assertion failed at run[0].expect.exitCode: exit code is 2, expected 1',
+		);
+		expect(
+			memfs.exists('/out/wrong-code@node22.20.0-npm/smokehouse.log'),
+		).toBe(true);
+	});
+
+	it('evaluates anyOf and not exitCode expectations on real exits', async () => {
+		const { deps } = createHarness(
+			{},
+			{
+				respond: (call) => {
+					if (call.command !== 'bash') {
+						return { exitCode: 0, stdout: '', stderr: '' };
+					}
+					return call.args[1] === 'echo zero'
+						? { exitCode: 0, stdout: '', stderr: '' }
+						: { exitCode: 2, stdout: '', stderr: '' };
+				},
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: codes
+    run:
+      - command: echo fail
+        expect:
+          anyOf:
+            - exitCode: 1
+            - exitCode: nonZero
+      - command: echo zero
+        expect:
+          not:
+            exitCode: 0
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.ok).toBe(false);
+		expect(outcomes[0]?.error).toBe(
+			'Assertion failed at run[1].expect.not: negated expectation matched',
+		);
+	});
+
+	it('keeps timeout and cancel failures out of exitCode expectations', async () => {
+		const timedOut = createHarness(
+			{},
+			{
+				respond: (call) =>
+					call.command === 'bash'
+						? { exitCode: 124, stdout: '', stderr: '', timedOut: true }
+						: { exitCode: 0, stdout: '', stderr: '' },
+			},
+		);
+		const timeoutConfig = loadConfig(`tasks:
+  - name: slow
+    run:
+      - command: sleep forever
+        expect:
+          exitCode: nonZero
+`);
+		const timeoutOutcomes = await runSmoke(timeoutConfig, timedOut.deps);
+		expect(timeoutOutcomes[0]?.error).toBe(
+			'Command failed (exit code 124): sleep forever',
+		);
+
+		const cancelled = createHarness(
+			{},
+			{
+				respond: (call) =>
+					call.command === 'bash'
+						? { exitCode: 130, stdout: '', stderr: 'Cancelled' }
+						: { exitCode: 0, stdout: '', stderr: '' },
+			},
+		);
+		const cancelConfig = loadConfig(`tasks:
+  - name: stopped
+    run:
+      - command: sleep forever
+        expect:
+          exitCode: 130
+`);
+		const cancelOutcomes = await runSmoke(cancelConfig, cancelled.deps);
+		expect(cancelOutcomes[0]?.error).toBe('cancelled');
 	});
 
 	it('evaluates task expect against combined scripts and run output', async () => {
@@ -2070,6 +2225,91 @@ tasks:
       - command: echo run
         expect:
           contains: from-command
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.ok).toBe(true);
+	});
+
+	it('scopes step output assertions to stdout and stderr', async () => {
+		const { deps } = createHarness(
+			{},
+			{
+				output: (call) =>
+					call.command === 'bash'
+						? [
+								{ stream: 'stdout', text: 'progress: done\n' },
+								{ stream: 'stderr', text: 'DeprecationWarning\n' },
+							]
+						: [],
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: streams
+    run:
+      - command: echo both
+        expect:
+          all:
+            - contains: 'progress: done'
+              stream: stdout
+            - notContains: DeprecationWarning
+              stream: stdout
+            - contains: DeprecationWarning
+              stream: stderr
+            - notContains: 'progress: done'
+              stream: stderr
+      - command: echo bad-stream
+        expect:
+          contains: DeprecationWarning
+          stream: stdout
+`);
+
+		const outcomes = await runSmoke(config, deps);
+
+		expect(outcomes[0]?.ok).toBe(false);
+		expect(outcomes[0]?.error).toBe(
+			'Assertion failed at run[1].expect.contains: stdout does not contain "DeprecationWarning"',
+		);
+	});
+
+	it('aggregates task expect per stream across scripts and commands', async () => {
+		const { deps } = createHarness(
+			{
+				'/src/smoke/app/package.json': JSON.stringify({
+					name: 'app',
+					scripts: { check: 'echo check' },
+				}),
+			},
+			{
+				output: (call) => {
+					if (call.command === 'npm' && call.args[0] === 'run') {
+						return [{ stream: 'stdout', text: 'from-script\n' }];
+					}
+					if (call.command === 'bash') {
+						return [{ stream: 'stderr', text: 'from-command\n' }];
+					}
+					return [];
+				},
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: streams
+    dir: smoke/app
+    expect:
+      all:
+        - contains: from-script
+          stream: stdout
+        - contains: from-command
+          stream: stderr
+        - notContains: from-command
+          stream: stdout
+        - notContains: from-script
+          stream: stderr
+        - contains: from-script
+    scripts: [check]
+    run:
+      - command: echo run
 `);
 
 		const outcomes = await runSmoke(config, deps);

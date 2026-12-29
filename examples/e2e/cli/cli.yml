@@ -79,16 +79,18 @@ tasks:
           all:
             - contains: "complete -F _smokehouse smokehouse"
             - contains: "--flush-cache"
-      - command: "sh -c 'smokehouse completion 2>&1; echo exit:$?'"
+      - command: smokehouse completion
         expect:
           all:
+            - exitCode: 1
             - contains: "Missing shell: expected one of bash, zsh, fish"
-            - contains: "exit:1"
-      - command: "sh -c 'smokehouse completion powershell 2>&1; echo exit:$?'"
+              stream: stderr
+      - command: smokehouse completion powershell
         expect:
           all:
+            - exitCode: 1
             - contains: "Unknown shell: powershell"
-            - contains: "exit:1"
+              stream: stderr
 
   # JSON Schema for smokehouse.yml: emitted draft-07 document, validity and shape.
   - name: schema
@@ -104,11 +106,12 @@ tasks:
       - command: 'smokehouse schema | node -e "JSON.parse(require(''fs'').readFileSync(0,''utf8'')); console.log(''schema-ok'')"'
         expect:
           contains: "schema-ok"
-      - command: "sh -c 'smokehouse schema extra 2>&1; echo exit:$?'"
+      - command: smokehouse schema extra
         expect:
           all:
+            - exitCode: 1
             - contains: "Unknown argument: extra"
-            - contains: "exit:1"
+              stream: stderr
 
   # Starter manifest: created once, never overwritten, supports --config, and
   # the generated file is valid per loadConfig.
@@ -123,21 +126,26 @@ tasks:
             - contains: 'node: ["lts"]'
             - contains: "pm: [npm, pnpm]"
             - contains: "tasks:"
-      - command: "sh -c 'smokehouse init 2>&1; echo exit:$?'"
+      - command: smokehouse init
         expect:
           all:
+            - exitCode: 1
             - contains: "smokehouse.yml already exists"
-            - contains: "exit:1"
-      - command: "sh -c 'smokehouse init --config nested/starter.yml && test -f nested/starter.yml && echo nested-ok'"
+              stream: stderr
+      - command: smokehouse init --config nested/starter.yml
         expect:
-          contains: "nested-ok"
+          contains: "Created nested/starter.yml"
+      - command: test -f nested/starter.yml
+        expect:
+          exitCode: 0
       # Validation-only pass over the generated manifest: an invalid manifest
       # would fail loadConfig before the task lookup reports the missing task.
-      - command: "sh -c 'smokehouse --config smokehouse.yml --src . --out out --runs runs --task missing 2>&1; echo exit:$?'"
+      - command: smokehouse --config smokehouse.yml --src . --out out --runs runs --task missing
         expect:
           all:
+            - exitCode: 1
             - contains: "No task named missing"
-            - contains: "exit:1"
+              stream: stderr
 
   # Runs the installed CLI against the nested fixture manifest (examples/e2e/cli/fixture),
   # documenting flags, task filtering, --keep and error/exit-code behavior.
@@ -153,17 +161,20 @@ tasks:
             - contains: "PASS echo @ node v22"
             - contains: "PASS second @ node v22"
             - contains: "Summary: 2 passed, 0 failed (of 2)"
-      - command: "sh -c 'smokehouse --config smokehouse.yml --src . --out out --runs runs --task echo --keep --no-cache --flush-cache && ls runs'"
+      - command: smokehouse --config smokehouse.yml --src . --out out --runs runs --task echo --keep --no-cache --flush-cache
         expect:
           all:
             - contains: "PASS echo @ node v22"
             - contains: "Summary: 1 passed, 0 failed (of 1)"
-            - contains: "echo@node"
-      - command: "sh -c 'smokehouse --config smokehouse.yml --src . --out out --runs runs --task missing 2>&1; echo exit:$?'"
+      - command: ls runs
+        expect:
+          contains: "echo@node"
+      - command: smokehouse --config smokehouse.yml --src . --out out --runs runs --task missing
         expect:
           all:
+            - exitCode: 1
             - contains: "No task named missing"
-            - contains: "exit:1"
+              stream: stderr
       - command: 'CLI_AMBIENT=from-ambient smokehouse --config env.yml --src . --out out --runs runs --env-files extra.env --env CLI_ENV=from-flag --env CLI_AMBIENT'
         expect:
           all:
@@ -172,31 +183,35 @@ tasks:
             - contains: "from-flag=from-flag"
             - contains: "from-ambient=from-ambient"
             - contains: "Summary: 1 passed, 0 failed (of 1)"
-      - command: "sh -c 'smokehouse --env-files missing.env --config env.yml --src . --out out --runs runs 2>&1; echo exit:$?'"
+      - command: smokehouse --env-files missing.env --config env.yml --src . --out out --runs runs
         expect:
           all:
+            - exitCode: 1
             - contains: "env file missing.env: file not found"
-            - contains: "exit:1"
-      - command: "sh -c 'smokehouse --bogus 2>&1; echo exit:$?'"
+              stream: stderr
+      - command: smokehouse --bogus
         expect:
           all:
+            - exitCode: 1
             - contains: "Unknown argument: --bogus"
-            - contains: "exit:1"
+              stream: stderr
 
   # Failure path: a failing run exits 1 and saves the full normalized transcript
   # to smokehouse.log in the run output directory.
   - name: failure
     dir: e2e/cli/fixture
     run:
-      - command: "sh -c 'smokehouse --config failing.yml --src . --out out --runs runs 2>&1; echo exit:$?'"
+      - command: smokehouse --config failing.yml --src . --out out --runs runs
         expect:
           all:
+            - exitCode: 1
             - contains: "Summary: 0 passed, 1 failed (of 1)"
+              stream: stdout
             - contains: "transcript: saved to"
-            - contains: "exit:1"
-      - command: "find out -name smokehouse.log -print"
+              stream: stdout
+      - command: find out -name smokehouse.log -print
         expect:
           contains: "smokehouse.log"
-      - command: "sh -c 'file=$(find out -name smokehouse.log -print -quit); grep -q boom \"$file\" && echo transcript-ok'"
+      - command: 'grep boom "$(find out -name smokehouse.log -print -quit)"'
         expect:
-          contains: "transcript-ok"
+          contains: boom

@@ -136,14 +136,19 @@ export type RegexSpec =
 		flags?: string;
 	};
 
+export type ExpectStream = 'stdout' | 'stderr' | 'combined';
+
+export type ExitCodeExpectation = number | 'nonZero';
+
 export type ExpectExpr =
 	| { all: ExpectExpr[] }
 	| { anyOf: ExpectExpr[] }
 	| { not: ExpectExpr }
-	| { contains: string }
-	| { notContains: string }
-	| { matches: RegexSpec }
-	| { notMatches: RegexSpec };
+	| { contains: string; stream?: ExpectStream }
+	| { notContains: string; stream?: ExpectStream }
+	| { matches: RegexSpec; stream?: ExpectStream }
+	| { notMatches: RegexSpec; stream?: ExpectStream }
+	| { exitCode: ExitCodeExpectation };
 
 export type StepSpec = {
 	kind: 'script' | 'command';
@@ -778,26 +783,136 @@ const normalizeRegexSpec = (
 		: { pattern, ...(flags === undefined ? {} : { flags }) };
 };
 
+const EXPECT_ASSERTION_KEYS = new Set([
+	'all',
+	'anyOf',
+	'not',
+	'contains',
+	'notContains',
+	'matches',
+	'notMatches',
+	'exitCode',
+]);
+const EXPECT_OUTPUT_KEYS = new Set([
+	'contains',
+	'notContains',
+	'matches',
+	'notMatches',
+]);
+const EXPECT_MODIFIER_KEYS = new Set(['stream']);
+const EXPECT_ALLOWED_KEYS = [
+	'all',
+	'anyOf',
+	'not',
+	'contains',
+	'notContains',
+	'matches',
+	'notMatches',
+	'exitCode',
+	'stream',
+];
+
+type ExpectScope = {
+	allowExitCode: boolean;
+};
+
+const normalizeExpectStream = (
+	value: unknown,
+	path: string,
+	taskName: string,
+): ExpectStream => {
+	if (value !== 'stdout' && value !== 'stderr' && value !== 'combined') {
+		throw expectError(
+			taskName,
+			path,
+			'must be "stdout", "stderr" or "combined"',
+		);
+	}
+	return value;
+};
+
+const normalizeExitCodeExpectation = (
+	value: unknown,
+	path: string,
+	taskName: string,
+): ExitCodeExpectation => {
+	if (typeof value === 'number') {
+		if (!Number.isInteger(value) || value < 0) {
+			throw expectError(
+				taskName,
+				path,
+				'must be a non-negative integer or "nonZero"',
+			);
+		}
+		return value;
+	}
+	if (value === 'nonZero') {
+		return value;
+	}
+	throw expectError(
+		taskName,
+		path,
+		'must be a non-negative integer or "nonZero"',
+	);
+};
+
+const attachStream = <T extends object>(
+	node: T,
+	stream: ExpectStream | undefined,
+): T & { stream?: ExpectStream } =>
+	stream === undefined ? node : { ...node, stream };
+
 const normalizeExpect = (
 	value: unknown,
 	path: string,
 	taskName: string,
+	scope: ExpectScope,
 ): ExpectExpr => {
 	if (!isPlainRecord(value)) {
-		throw expectError(taskName, path, 'must be an object with exactly one key');
-	}
-	const keys = Object.keys(value);
-	if (keys.length !== 1) {
 		throw expectError(
 			taskName,
 			path,
-			keys.length === 0
-				? 'must not be empty; expected one expectation key'
-				: `must contain exactly one key (got: ${keys.join(', ')})`,
+			'must be an object with one assertion key and optional modifiers',
 		);
 	}
-	const key = keys[0] as string;
+	const keys = Object.keys(value);
+	for (const key of keys) {
+		if (
+			!EXPECT_ASSERTION_KEYS.has(key) &&
+			!EXPECT_MODIFIER_KEYS.has(key)
+		) {
+			throw expectError(
+				taskName,
+				path,
+				`unknown expectation key "${key}" (allowed: ${EXPECT_ALLOWED_KEYS.join(', ')})`,
+			);
+		}
+	}
+	const assertionKeys = keys.filter((key) => EXPECT_ASSERTION_KEYS.has(key));
+	if (assertionKeys.length !== 1) {
+		throw expectError(
+			taskName,
+			path,
+			assertionKeys.length === 0
+				? keys.length === 0
+					? 'must not be empty; expected one assertion key'
+					: `must contain exactly one assertion key (got: ${keys.join(', ')})`
+				: `must contain exactly one assertion key (got: ${assertionKeys.join(', ')})`,
+		);
+	}
+	const key = assertionKeys[0] as string;
 	const node = value[key];
+	const hasStream = Object.hasOwn(value, 'stream');
+	if (hasStream && !EXPECT_OUTPUT_KEYS.has(key)) {
+		throw expectError(
+			taskName,
+			`${path}.stream`,
+			`stream is not allowed on "${key}" (only on contains, notContains, matches, notMatches)`,
+		);
+	}
+	const stream = hasStream
+		? normalizeExpectStream(value.stream, `${path}.stream`, taskName)
+		: undefined;
 	switch (key) {
 		case 'all':
 		case 'anyOf': {
@@ -809,13 +924,18 @@ const normalizeExpect = (
 				);
 			}
 			const children = node.map((child, index) =>
-				normalizeExpect(child, `${path}.${key}[${index}]`, taskName),
+				normalizeExpect(
+					child,
+					`${path}.${key}[${index}]`,
+					taskName,
+					scope,
+				),
 			);
 			return key === 'all' ? { all: children } : { anyOf: children };
 		}
 		case 'not':
 			return {
-				not: normalizeExpect(node, `${path}.not`, taskName),
+				not: normalizeExpect(node, `${path}.not`, taskName, scope),
 			};
 		case 'contains':
 		case 'notContains': {
@@ -826,18 +946,38 @@ const normalizeExpect = (
 			if (templateCheck !== null) {
 				throw expectError(taskName, `${path}.${key}`, templateCheck);
 			}
-			return key === 'contains' ? { contains: node } : { notContains: node };
+			return key === 'contains'
+				? attachStream({ contains: node }, stream)
+				: attachStream({ notContains: node }, stream);
 		}
 		case 'matches':
 		case 'notMatches': {
 			const spec = normalizeRegexSpec(node, `${path}.${key}`, taskName);
-			return key === 'matches' ? { matches: spec } : { notMatches: spec };
+			return key === 'matches'
+				? attachStream({ matches: spec }, stream)
+				: attachStream({ notMatches: spec }, stream);
+		}
+		case 'exitCode': {
+			if (!scope.allowExitCode) {
+				throw expectError(
+					taskName,
+					`${path}.exitCode`,
+					'exitCode is not allowed at task level; use a step expect',
+				);
+			}
+			return {
+				exitCode: normalizeExitCodeExpectation(
+					node,
+					`${path}.exitCode`,
+					taskName,
+				),
+			};
 		}
 		default:
 			throw expectError(
 				taskName,
 				path,
-				`unknown expectation key "${key}" (allowed: all, anyOf, not, contains, notContains, matches, notMatches)`,
+				`unknown expectation key "${key}" (allowed: ${EXPECT_ALLOWED_KEYS.join(', ')})`,
 			);
 	}
 };
@@ -877,7 +1017,9 @@ const normalizeScripts = (
 		const expect =
 			entry.expect === undefined
 				? null
-				: normalizeExpect(entry.expect, `${path}.expect`, taskName);
+				: normalizeExpect(entry.expect, `${path}.expect`, taskName, {
+						allowExitCode: true,
+					});
 		return { kind: 'script', value: entry.script, expect };
 	});
 };
@@ -905,7 +1047,9 @@ const normalizeCommands = (
 		const expect =
 			entry.expect === undefined
 				? null
-				: normalizeExpect(entry.expect, `${path}.expect`, taskName);
+				: normalizeExpect(entry.expect, `${path}.expect`, taskName, {
+						allowExitCode: true,
+					});
 		return { kind: 'command', value: entry.command, expect };
 	});
 };
@@ -1208,7 +1352,9 @@ export function loadConfig(source: string): SmokeConfig {
 		const expect =
 			task.expect === undefined
 				? null
-				: normalizeExpect(task.expect, 'expect', task.name);
+				: normalizeExpect(task.expect, 'expect', task.name, {
+						allowExitCode: false,
+					});
 
 		return {
 			name: task.name,

@@ -1,5 +1,6 @@
-# Output assertions: task and per-step `expect` with `${{ env.* }}` templates,
-# ANSI/CRLF normalization, and contains/matches/anyOf/not/notContains.
+# Output and exit-code assertions: task and per-step `expect` with `${{ env.* }}`
+# templates, ANSI/CRLF normalization, contains/matches/anyOf/not/notContains,
+# the `exitCode` leaf and the `stream` modifier (stdout/stderr/combined).
 node: 22
 
 tasks:
@@ -7,6 +8,12 @@ tasks:
     expect:
       all:
         - contains: hello
+        - contains: on-stdout
+          stream: stdout
+        - contains: on-stderr
+          stream: stderr
+        - notContains: on-stderr
+          stream: stdout
         - anyOf:
             - contains: universe
             - matches:
@@ -28,3 +35,49 @@ tasks:
           matches:
             pattern: '^red$'
             flags: m
+      - command: "node -e \"console.log('on-stdout'); console.error('on-stderr')\""
+        expect:
+          all:
+            - contains: on-stdout
+              stream: stdout
+            - notContains: on-stdout
+              stream: stderr
+            - contains: on-stderr
+              stream: stderr
+            - notContains: on-stderr
+              stream: stdout
+
+  - name: exit-codes
+    run:
+      # Bare shell checks as specifications: no `&& echo ok` markers.
+      - command: 'test -z ""'
+        expect:
+          exitCode: 0
+      - command: 'test -n ""'
+        expect:
+          not:
+            exitCode: 0
+      # Expected failure: exact code + diagnostic on stderr, stdout clean.
+      - command: "node -e \"console.error('error: unknown option'); process.exit(1)\""
+        expect:
+          all:
+            - exitCode: 1
+            - contains: 'error: unknown option'
+              stream: stderr
+            - notContains: 'error: unknown option'
+              stream: stdout
+      # Any non-zero status with regex flags scoped to stdout.
+      - command: "node -e \"console.log('diagnostic'); process.exit(2)\""
+        expect:
+          all:
+            - exitCode: nonZero
+            - matches:
+                pattern: '^diagnostic$'
+                flags: m
+              stream: stdout
+      # Several acceptable failure codes.
+      - command: "node -e \"process.exit(2)\""
+        expect:
+          anyOf:
+            - exitCode: 1
+            - exitCode: 2

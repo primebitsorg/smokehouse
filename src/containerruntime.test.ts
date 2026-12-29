@@ -413,4 +413,31 @@ describe('CliContainerRuntime — volumes, containers and exec', () => {
 			'inspect',
 		]);
 	});
+
+	it('forwards container exec output with stream info', async () => {
+		const received: Array<{ chunk: string; stream: string }> = [];
+		const runner = createFakeCommandRunner((call) => {
+			if (call.args[0] === 'exec') {
+				call.options.onOutput?.('out\n', 'stdout');
+				call.options.onOutput?.('err\n', 'stderr');
+				return { exitCode: 0, stdout: 'out\n', stderr: 'err\n' };
+			}
+			return ok();
+		});
+		const runtime = new CliContainerRuntime('podman', runner, {
+			PATH: '/usr/bin',
+		});
+
+		await runtime.execInContainer('cid-1', ['bash', '-c', 'x'], {
+			cwd: '/tmp/smokehouse/work',
+			env: {},
+			timeoutMs: 1000,
+			onOutput: (chunk, stream) => received.push({ chunk, stream }),
+		});
+
+		expect(received).toEqual([
+			{ chunk: 'out\n', stream: 'stdout' },
+			{ chunk: 'err\n', stream: 'stderr' },
+		]);
+	});
 });

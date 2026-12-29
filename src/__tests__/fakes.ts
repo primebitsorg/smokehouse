@@ -240,7 +240,7 @@ export function createFakeNodeVersionManager(
 			const call: RecordedExec = { version, command, args, options };
 			execs.push(call);
 			for (const chunk of output?.(call) ?? []) {
-				options.onOutput?.(chunk.text);
+				options.onOutput?.(chunk.text, chunk.stream);
 			}
 			return respond?.(call) ?? { exitCode: 0, stdout: '', stderr: '' };
 		},

@@ -300,6 +300,9 @@ const validateExpectExpr = (
 		validateExpectExpr(expr.not, `${pathLabel}.not`, allowed, check);
 		return;
 	}
+	if ('exitCode' in expr) {
+		return;
+	}
 	if ('contains' in expr) {
 		check(expr.contains, `${pathLabel}.contains`, allowed);
 		return;

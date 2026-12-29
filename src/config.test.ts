@@ -814,6 +814,51 @@ tasks:
 		]);
 	});
 
+	it('normalizes exitCode leaves and stream modifiers', () => {
+		const config = loadConfig(`tasks:
+  - name: codes
+    expect:
+      all:
+        - contains: out
+          stream: stdout
+        - notContains: err
+          stream: stderr
+    run:
+      - command: node cli.mjs
+        expect:
+          all:
+            - exitCode: 1
+            - exitCode: nonZero
+            - contains: error
+              stream: stderr
+            - matches:
+                pattern: '^error'
+                flags: m
+              stream: stdout
+            - notMatches: debug
+              stream: combined
+            - not:
+                exitCode: 0
+`);
+
+		expect(config.tasks[0]?.expect).toEqual({
+			all: [
+				{ contains: 'out', stream: 'stdout' },
+				{ notContains: 'err', stream: 'stderr' },
+			],
+		});
+		expect(config.tasks[0]?.run[0]?.expect).toEqual({
+			all: [
+				{ exitCode: 1 },
+				{ exitCode: 'nonZero' },
+				{ contains: 'error', stream: 'stderr' },
+				{ matches: { pattern: '^error', flags: 'm' }, stream: 'stdout' },
+				{ notMatches: 'debug', stream: 'combined' },
+				{ not: { exitCode: 0 } },
+			],
+		});
+	});
+
 	it('rejects malformed expect expressions', () => {
 		const invalidSources: Array<[string, string]> = [
 			[
@@ -830,7 +875,102 @@ tasks:
     expect: { contains: a, notContains: b }
     run: echo hi
 `,
-				'must contain exactly one key',
+				'must contain exactly one assertion key',
+			],
+			[
+				`tasks:
+  - name: stream-only
+    expect: { stream: stderr }
+    run: echo hi
+`,
+				'must contain exactly one assertion key',
+			],
+			[
+				`tasks:
+  - name: stream-on-group
+    expect:
+      all:
+        - contains: a
+      stream: stderr
+    run: echo hi
+`,
+				'stream is not allowed on "all"',
+			],
+			[
+				`tasks:
+  - name: stream-on-exit-code
+    run:
+      - command: echo hi
+        expect:
+          exitCode: 0
+          stream: stderr
+`,
+				'stream is not allowed on "exitCode"',
+			],
+			[
+				`tasks:
+  - name: bad-stream
+    expect:
+      contains: a
+      stream: both
+    run: echo hi
+`,
+				'must be "stdout", "stderr" or "combined"',
+			],
+			[
+				`tasks:
+  - name: task-exit-code
+    expect: { exitCode: 0 }
+    run: echo hi
+`,
+				'exitCode is not allowed at task level',
+			],
+			[
+				`tasks:
+  - name: nested-task-exit-code
+    expect:
+      all:
+        - not:
+            exitCode: 1
+    run: echo hi
+`,
+				'exitCode is not allowed at task level',
+			],
+			[
+				`tasks:
+  - name: negative-exit-code
+    run:
+      - command: echo hi
+        expect: { exitCode: -1 }
+`,
+				'non-negative integer or "nonZero"',
+			],
+			[
+				`tasks:
+  - name: float-exit-code
+    run:
+      - command: echo hi
+        expect: { exitCode: 1.5 }
+`,
+				'non-negative integer or "nonZero"',
+			],
+			[
+				`tasks:
+  - name: string-exit-code
+    run:
+      - command: echo hi
+        expect: { exitCode: one }
+`,
+				'non-negative integer or "nonZero"',
+			],
+			[
+				`tasks:
+  - name: bool-exit-code
+    run:
+      - command: echo hi
+        expect: { exitCode: true }
+`,
+				'non-negative integer or "nonZero"',
 			],
 			[
 				`tasks:
