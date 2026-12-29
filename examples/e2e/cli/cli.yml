@@ -205,9 +205,9 @@ tasks:
   # Host-neutral path defaults: with the path env vars removed, the installed
   # binary discovers the manifest in cwd and writes output under
   # `<cwd>/.smokehouse/out`; an unwritable `--out` fails with an actionable error.
-  # The manifest `env:` / `--env` feature cannot express this: `SMOKE_*` names are
-  # reserved for the runner (config error), and any value — even an empty string —
-  # short-circuits the facade's `SMOKE_* ?? default` fallback instead of unsetting it.
+  # The manifest `env:` / `--env` feature cannot express this: it sets values for
+  # runs, and any value — even an empty string — short-circuits the facade's
+  # `SMOKE_* ?? default` fallback instead of unsetting the variable.
   - name: defaults
     dir: e2e/cli/fixture
     timeoutMs: 240000

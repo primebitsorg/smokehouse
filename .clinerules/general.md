@@ -152,12 +152,13 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   dotenv (quotes/comments supported; `env file <path>:<line>` errors) and are forwarded into
   runs; `env:` literals/templates (global then task, per-name override) override files; ambient
   CLI env overrides values of declared names only; `--env NAME=VALUE` / `--env NAME` (ambient
-  lookup) is highest; auto `<manifest dir>/.env` is template-only and never forwarded; `SMOKE_*`
-  names are reserved (config error). Namespaces: `${{ env.NAME }}` = effective run env
-  (forwarded keys + runner vars), `${{ vars.NAME }}` = all CLI-resolved keys; unknown names
-  and `env:` literal template errors fail config before runs (with cross-namespace hints);
-  forwarded keys merge in `createRunEnv` after base env and before `PATH`/`npm_config_prefix`/
-  `SMOKE_*`; `expect` evaluates with `{ env: ctx.env, vars }`.
+  lookup) is highest; auto `<manifest dir>/.env` is template-only and never forwarded. Namespaces:
+  `${{ env.NAME }}` = effective run env (forwarded keys + runner defaults), `${{ vars.NAME }}` =
+  all CLI-resolved keys; unknown names and `env:` literal template errors fail config before runs
+  (with cross-namespace hints). Run env order in `createRunEnv`: base env → runner `SMOKE_*`/
+  `SMOKE_MATRIX_*` defaults → forwarded keys (declared `SMOKE_*` names override the defaults for
+  the child and `${{ env.* }}`; runner copy/mount/artifact paths stay internal) → manager
+  defaults → runner `PATH`/`npm_config_prefix`; `expect` evaluates with `{ env: ctx.env, vars }`.
 - Stub packages (`packages:` global + per-task): `packages[].file` is an abstract source path;
   identity (`name`, `version`) is read from the tarball's `package/package.json` via
   `tar -xOzf`; task entries override global by package name. Each run materializes stubs into

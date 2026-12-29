@@ -293,17 +293,27 @@ tasks:
 		);
 	});
 
-	it('rejects reserved SMOKE_ names in every source', async () => {
-		const auto = await build(
-			`tasks:
+	it('lets every env source declare SMOKE_ names as run-env overrides', async () => {
+		const manifest = `tasks:
   - name: app
     run: echo hi
-`,
-			{ '/src/.env': 'SMOKE_SRC=/custom\n' },
-		);
-		expect(() =>
-			resolveConfigVariables(auto.config, auto.sources),
-		).toThrow('env file /src/.env: "SMOKE_SRC" is reserved for the runner');
+`;
+		const firstTask = (
+			config: Awaited<ReturnType<typeof build>>['config'],
+			sources: Awaited<ReturnType<typeof build>>['sources'],
+		) =>
+			resolveTaskVariables(
+				config.tasks[0] as (typeof config.tasks)[number],
+				sources,
+				'task "app"',
+			);
+
+		const auto = await build(manifest, {
+			'/src/.env': 'SMOKE_SRC=/custom\n',
+		});
+		const autoTask = firstTask(auto.config, auto.sources);
+		expect(autoTask.resolved.vars.SMOKE_SRC).toBe('/custom');
+		expect('SMOKE_SRC' in autoTask.resolved.env).toBe(false);
 
 		const manifestFile = await build(
 			`envFile: smoke.env
@@ -313,32 +323,28 @@ tasks:
 `,
 			{ '/src/smoke.env': 'SMOKE_PM=npm\n' },
 		);
-		expect(() =>
-			resolveConfigVariables(manifestFile.config, manifestFile.sources),
-		).toThrow('env file /src/smoke.env: "SMOKE_PM" is reserved for the runner');
+		expect(
+			firstTask(manifestFile.config, manifestFile.sources).resolved.env
+				.SMOKE_PM,
+		).toBe('npm');
 
 		const cliFile = await build(
-			`tasks:
-  - name: app
-    run: echo hi
-`,
+			manifest,
 			{ '/cwd/cli.env': 'SMOKE_OUT=/out\n' },
 			{ cliEnvFiles: ['/cwd/cli.env'] },
 		);
-		expect(() =>
-			resolveConfigVariables(cliFile.config, cliFile.sources),
-		).toThrow('env file /cwd/cli.env: "SMOKE_OUT" is reserved for the runner');
+		expect(
+			firstTask(cliFile.config, cliFile.sources).resolved.env,
+		).toMatchObject({ SMOKE_OUT: '/out' });
 
-		const flag = await build(
-			`tasks:
-  - name: app
-    run: echo hi
-`,
-			{},
-			{ cliEnv: [{ name: 'SMOKE_NODE_VERSION', value: '22' }] },
-		);
+		const flag = await build(manifest, {}, {
+			cliEnv: [{ name: 'SMOKE_NODE_VERSION', value: 'overridden' }],
+		});
+		const flagTask = firstTask(flag.config, flag.sources);
+		expect(flagTask.resolved.env.SMOKE_NODE_VERSION).toBe('overridden');
+		expect(flagTask.envNames.has('SMOKE_NODE_VERSION')).toBe(true);
 		expect(() =>
 			resolveConfigVariables(flag.config, flag.sources),
-		).toThrow('--env: "SMOKE_NODE_VERSION" is reserved for the runner');
+		).not.toThrow();
 	});
 });

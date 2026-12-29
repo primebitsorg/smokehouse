@@ -49,7 +49,6 @@ export type EnvSources = {
 };
 
 const AUTO_DOTENV_FILE = '.env';
-const RESERVED_ENV_PREFIX = 'SMOKE_';
 
 export const manifestEnvFilePath = (
 	manifestDir: string,
@@ -108,19 +107,6 @@ export async function loadEnvSources(
 	};
 }
 
-const assertNotReserved = (
-	values: Record<string, string>,
-	sourceLabel: string,
-): void => {
-	for (const name of Object.keys(values)) {
-		if (name.startsWith(RESERVED_ENV_PREFIX)) {
-			throw new ConfigError(
-				`${sourceLabel}: "${name}" is reserved for the runner`,
-			);
-		}
-	}
-};
-
 export type TaskVariableResolution = {
 	resolved: ResolvedVariables;
 	envNames: ReadonlySet<string>;
@@ -140,21 +126,6 @@ export function resolveTaskVariables(
 			manifestFiles.push({ path: resolved, values });
 		}
 	}
-	if (sources.autoDotenv !== null) {
-		assertNotReserved(
-			sources.autoDotenv.values,
-			`env file ${sources.autoDotenv.path}`,
-		);
-	}
-	for (const file of manifestFiles) {
-		assertNotReserved(file.values, `env file ${file.path}`);
-	}
-	for (const file of sources.cliFiles) {
-		assertNotReserved(file.values, `env file ${file.path}`);
-	}
-	assertNotReserved(sources.cliEnv, '--env');
-	assertNotReserved(task.env, `${scopeLabel}: env`);
-
 	const fileValue: Record<string, string> = {};
 	const addFileValues = (values: Record<string, string>): void => {
 		for (const [name, value] of Object.entries(values)) {

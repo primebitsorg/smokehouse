@@ -69,12 +69,11 @@ export function createRunEnv(
 	if (cacheBase !== null && options.packageManager.name === 'pnpm') {
 		managerEnv.XDG_DATA_HOME = path.posix.join(cacheBase, 'pnpm-data');
 	}
-	return {
-		...deps.baseEnv,
-		...options.forwardedEnv,
-		...managerEnv,
-		npm_config_prefix: paths.exec.globalDir,
-		PATH: [...binDirs, basePath].filter((part) => part.length > 0).join(':'),
+	// Runner-owned `SMOKE_*` names are defaults for the child process only:
+	// user-declared env (`env:`/env files/`--env`) may override them, while the
+	// runner keeps using its internal paths for copying, mounts and artifact
+	// collection. `PATH` and `npm_config_prefix` stay runner-controlled.
+	const smokeDefaults: Record<string, string> = {
 		SMOKE_SRC: paths.exec.srcDir,
 		SMOKE_WORK: paths.exec.workDir,
 		SMOKE_OUT: paths.exec.outDir,
@@ -84,6 +83,14 @@ export function createRunEnv(
 		SMOKE_PM_BIN: options.packageManager.bin,
 		SMOKE_PEERS: formatPeersLabel(options.peers),
 		...matrixEnv(options.matrix),
+	};
+	return {
+		...deps.baseEnv,
+		...smokeDefaults,
+		...options.forwardedEnv,
+		...managerEnv,
+		npm_config_prefix: paths.exec.globalDir,
+		PATH: [...binDirs, basePath].filter((part) => part.length > 0).join(':'),
 	};
 }
 

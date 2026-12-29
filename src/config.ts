@@ -698,11 +698,6 @@ const normalizeEnvEntries = (
 				`${scopePrefix}env: "${name}": must be a valid environment variable name ([A-Za-z_][A-Za-z0-9_]*)`,
 			);
 		}
-		if (name.startsWith('SMOKE_')) {
-			throw new ConfigError(
-				`${scopePrefix}env: "${name}" is reserved for the runner`,
-			);
-		}
 		const error = templateError(raw, { allowed: ['vars'] });
 		if (error !== null) {
 			throw new ConfigError(`${scopePrefix}env: ${name}: ${error}`);

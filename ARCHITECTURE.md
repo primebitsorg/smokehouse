@@ -151,8 +151,9 @@ args?, ignoreScripts?, onIncompatible? }`; `version` is rejected for `npm` (npm 
   matrix name and are validated at load.
 - `envFile` is a string or list of relative POSIX paths (no `..`, no leading `/`) resolved
   against the **manifest file's directory** (parent of `--config`), not `--src`; task entries
-  are appended after the top-level list. `env` maps env-var names (`[A-Za-z_][A-Za-z0-9_]*`,
-  `SMOKE_` prefix reserved) to string values; task entries override top-level entries by name.
+  are appended after the top-level list. `env` maps env-var names (`[A-Za-z_][A-Za-z0-9_]*`;
+  `SMOKE_*` names are allowed and override the runner defaults in the child env) to string
+  values; task entries override top-level entries by name.
   `env` values may use `${{ vars.<NAME> }}` templates (see Environment variables below).
 - `expect` (task-level and per-step on `{ script, expect? }` / `{ command, expect? }` objects)
   is a strict expression tree: every node has exactly one assertion key (`all`/`anyOf` with
@@ -297,8 +298,9 @@ Two template namespaces, rendered raw with the shared [mustache](https://github.
 engine (custom delimiters `${{` / `}}`, `$${{` escape):
 
 - `${{ env.<NAME> }}` — effective run environment: forwarded keys (env files, `env:` literals,
-  `--env`) plus the runner-owned `SMOKE_*` / `SMOKE_MATRIX_<name>` names. Backend-independent
-  contract (host ambient inheritance is not part of it).
+  `--env`) plus runner defaults for `SMOKE_*` / `SMOKE_MATRIX_<name>` (declared values with
+  those names override the defaults). Backend-independent contract (host ambient inheritance
+  is not part of it).
 - `${{ vars.<NAME> }}` — manifest-visible variables: every key the CLI resolved for templating.
 
 Sources, lowest → highest precedence per name:
@@ -311,7 +313,7 @@ Sources, lowest → highest precedence per name:
 | 4 | manifest `env:` literals (global → task, per-name merge) | yes | yes |
 | 5 | ambient CLI env (overrides values of already-declared names only) | yes | same value for forwarded keys |
 | 6 | CLI `--env NAME=VALUE` / `--env NAME` (ambient lookup), repeatable | yes | yes |
-| 7 | `SMOKE_*`, `SMOKE_MATRIX_*` | no | runner-owned, highest; declaring/overriding is a config error |
+| 7 | runner defaults `SMOKE_*`, `SMOKE_MATRIX_*` | no | injected into the child env first; declared values (layers 2-6) with those names override them per name |
 
 - `env:` value templates resolve against the non-literal layers only (same-map references are
   not supported, so cycles cannot occur). Env files are parsed into `{name: value}` maps via
@@ -321,14 +323,15 @@ Sources, lowest → highest precedence per name:
   `{ matrix, vars, env: ctx.env }` so `${{ env.SMOKE_SRC }}`/`SMOKE_WORK`/`SMOKE_OUT` reflect the
   actual backend run environment. `expect` evaluates with `{ env: ctx.env, vars }` (never
   mutating the task process env).
-- Forwarded keys are merged into the run env in `createRunEnv` after `baseEnv`/container base
-  env and before runner-controlled keys (`PATH`, `npm_config_prefix`, `SMOKE_*`), so host and
-  container runs receive them while the runner keeps control of bin paths. Auto-`.env`-only keys
-  never enter the run env.
+- The child env is composed in `createRunEnv` as base env (or the container base env) →
+  runner defaults (`SMOKE_*`, `SMOKE_MATRIX_*`) → forwarded keys → manager defaults →
+  runner-controlled `PATH`/`npm_config_prefix`. Declared env may therefore override `SMOKE_*`
+  for that task/run and in `${{ env.* }}` templates, while the runner's copy/mount/artifact
+  paths keep using its internal values. Auto-`.env`-only keys never enter the run env.
 - Validation is split: `loadConfig` checks structure (allowed roots per field, tag syntax,
-  matrix names, reserved `SMOKE_` prefixes), while `resolveConfigVariables` (after files are
-  read) resolves literal templates and validates every `env`/`vars` name, reporting config
-  errors with task/field paths and cross-namespace hints.
+  matrix names), while `resolveConfigVariables` (after files are read) resolves literal
+  templates and validates every `env`/`vars` name, reporting config errors with task/field
+  paths and cross-namespace hints.
 
 ### Execution backends (`backends`, `policy`)
 

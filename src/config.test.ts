@@ -706,26 +706,25 @@ tasks:
 		).toThrow('must use the form');
 	});
 
-	it('rejects invalid env declarations', () => {
-		const invalidSources: Array<[string, string]> = [
-			[
-				`env:
+	it('accepts user declarations of SMOKE_ names as run-env overrides', () => {
+		const config = loadConfig(`env:
   SMOKE_SRC: /custom
 tasks:
-  - name: app
-    run: echo hi
-`,
-				'env: "SMOKE_SRC" is reserved for the runner',
-			],
-			[
-				`tasks:
   - name: app
     env:
       SMOKE_PM: npm
     run: echo hi
-`,
-				'task "app": env: "SMOKE_PM" is reserved for the runner',
-			],
+`);
+
+		expect(config.env).toEqual({ SMOKE_SRC: '/custom' });
+		expect(config.tasks[0]?.env).toEqual({
+			SMOKE_SRC: '/custom',
+			SMOKE_PM: 'npm',
+		});
+	});
+
+	it('rejects invalid env declarations', () => {
+		const invalidSources: Array<[string, string]> = [
 			[
 				`env:
   "bad-name": value

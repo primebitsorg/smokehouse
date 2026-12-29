@@ -113,6 +113,8 @@ self-tests for the runner in `examples/e2e/` (one feature per manifest, grouped 
   override further. `${{ env.NAME }}` renders the effective run environment, `${{ vars.NAME }}`
   the CLI-visible variables (including the auto-loaded `<manifest dir>/.env`, which is never
   forwarded into runs automatically), and unknown variables fail the config before any run.
+  Runner `SMOKE_*` values are defaults injected first, so a task may override them like any
+  other variable without affecting the runner's own paths.
 - **Execution backends.** Without an explicit backend selection, smokehouse picks the first
   available built-in backend (`host`, then `container`); `host` runs in the CLI environment,
   while `container` runs every task in its own ephemeral rootless Podman/Docker container
@@ -514,8 +516,8 @@ Two template namespaces are available in `run:`, `scripts:`, `expect:` matchers 
 values (rendered raw; `$${{` escapes a literal `${{`):
 
 - `${{ env.NAME }}` — **effective run environment**: variables the task process receives:
-  forwarded env files, `env:` literals, `--env` and the runner-owned `SMOKE_*` /
-  `SMOKE_MATRIX_*` names.
+  forwarded env files, `env:` literals, `--env`, and runner defaults for `SMOKE_*` /
+  `SMOKE_MATRIX_*` (declared values with those names override them).
 - `${{ vars.NAME }}` — **manifest-visible variables**: everything the smokehouse CLI resolved for
   templating, including the automatically loaded `.env` next to the manifest (never forwarded
   into runs unless declared or inlined) and ambient env overrides for declared names.
@@ -525,11 +527,13 @@ manifest `envFile:` files (string or list, relative to the manifest directory; l
 CLI `--env-files <path>` (repeatable, CWD relative) → manifest `env:` literals (global then task)
 → ambient CLI environment (overrides already-declared names only) → CLI `--env NAME=VALUE` /
 `--env NAME` (repeatable; without a value it reads the ambient environment). Env files are parsed
-with [dotenv](https://github.com/motdotla/dotenv); `SMOKE_*` names are reserved and rejected.
-Unknown `${{ env.* }}` / `${{ vars.* }}` references are config errors before any run (an `env`
-name defined only in `vars` gets a forwarding hint), and malformed or missing explicit env files
-fail with the resolved path. `env:` values are strings and may reference `${{ vars.* }}` from the
-lower (non-literal) layers only.
+with [dotenv](https://github.com/motdotla/dotenv). Runner-provided `SMOKE_*` / `SMOKE_MATRIX_*`
+values are defaults injected into the child env first, so a declared value (env file, `env:`,
+`--env`) with such a name overrides it for that task/run; the runner's own copy, mount and
+artifact paths keep using its internal values. Unknown `${{ env.* }}` / `${{ vars.* }}` references
+are config errors before any run (an `env` name defined only in `vars` gets a forwarding hint),
+and malformed or missing explicit env files fail with the resolved path. `env:` values are
+strings and may reference `${{ vars.* }}` from the lower (non-literal) layers only.
 
 ### Container backend
 

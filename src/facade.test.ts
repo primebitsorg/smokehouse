@@ -408,6 +408,39 @@ tasks:
 		expect(exec?.options.env?.SMOKE_OUT).toBe('/dist-out');
 	});
 
+	it('lets declared SMOKE_ env override the child env without changing runner paths', async () => {
+		const { options, nodevm, memfs } = createOptions({
+			'/src/app/dist/out.txt': 'artifact',
+		});
+		const manifest = `env:
+  SMOKE_OUT: /override-out
+  SMOKE_NODE_VERSION: overridden
+tasks:
+  - name: app
+    dir: app
+    artifacts: [dist/out.txt]
+    run: echo hi
+`;
+
+		const result = await runSmokehouse({ ...options, manifest });
+
+		expect(result.ok).toBe(true);
+		const exec = nodevm.execs.find((call) => call.command === 'bash');
+		expect(exec?.options.cwd).toBe('/runs/app@node22.20.0-npm/workdir');
+		expect(exec?.options.env?.SMOKE_OUT).toBe('/override-out');
+		expect(exec?.options.env?.SMOKE_NODE_VERSION).toBe('overridden');
+		expect(exec?.options.env?.SMOKE_SRC).toBe('/src');
+		expect(exec?.options.env?.SMOKE_WORK).toBe(
+			'/runs/app@node22.20.0-npm/workdir',
+		);
+		expect(
+			memfs.exists('/out/app@node22.20.0-npm/dist/out.txt'),
+		).toBe(true);
+		expect(
+			memfs.readText('/out/app@node22.20.0-npm/dist/out.txt'),
+		).toBe('artifact');
+	});
+
 	it('fails with an actionable ConfigError when the output directory cannot be created', async () => {
 		const cwd = process.cwd();
 		const outDir = path.posix.join(cwd, '.smokehouse', 'out');
