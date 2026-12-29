@@ -17,6 +17,7 @@ import {
 	type Task,
 } from './config.js';
 import { ConfigError } from './errors.js';
+import { createDebug } from './debug.js';
 import {
 	ContainerBackend,
 	type BackendFactoryOptions,
@@ -240,7 +241,10 @@ const createHarness = (
 	manifest: string,
 	files: Record<string, string>,
 	runtimeFactory: ContainerRuntimeFactory,
-	extra: Partial<BackendFactoryOptions> & { keepRuns?: boolean } = {},
+	extra: Partial<BackendFactoryOptions> & {
+		keepRuns?: boolean;
+		debugEnabled?: boolean;
+	} = {},
 ) => {
 	const memfs = createMemfsFs({ ...BASE_FILES, ...files });
 	const config = loadConfig(manifest);
@@ -278,6 +282,9 @@ const createHarness = (
 		now: () => 1000,
 		availableParallelism: () => 8,
 		defaultTimeoutMs: 1000,
+		...(extra.debugEnabled === true
+			? { debug: createDebug(log, () => 1000, true) }
+			: {}),
 	};
 	const reaper = { started: [] as unknown[], stopped: 0 };
 	const reaperFactory: ReaperFactory = async (input) => {
@@ -794,6 +801,32 @@ tasks:
 		expect(message).toContain('connection refused');
 		expect(message).toContain('Check the image reference');
 		expect(message).not.toContain('podman login');
+	});
+
+	it('logs per-step debug timings including individual teardown steps', async () => {
+		const podman = createRuntimeFactory({ podman: { kind: 'podman' } });
+		const harness = createHarness(MANIFEST, APP_FILES, podman.factory, {
+			debugEnabled: true,
+		});
+		const request = createRequest(harness.task, harness.effective, [
+			resolvedPackage(),
+		]);
+
+		await harness.backend.prepare([request], { log: harness.log });
+		await harness.backend.execute(request, { log: harness.log });
+
+		expect(harness.lines).toContain(
+			'debug: container: ensure image ghcr.io/primebitsorg/smokehouse-worker:latest (0ms)',
+		);
+		const teardown = [
+			'debug: run app@node22.20.0-npm: container stop (0ms)',
+			'debug: run app@node22.20.0-npm: container kill (0ms)',
+			'debug: run app@node22.20.0-npm: container remove (0ms)',
+		];
+		for (const line of teardown) {
+			expect(harness.lines).toContain(line);
+		}
+		await harness.backend.dispose();
 	});
 
 	it('wraps environment image build failures with a containerfile hint', async () => {

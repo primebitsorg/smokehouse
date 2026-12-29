@@ -26,6 +26,7 @@ describe('parseCliArgs', () => {
 			noCache: false,
 			noOutput: false,
 			flushCache: false,
+			debug: false,
 			help: false,
 		});
 	});
@@ -45,6 +46,7 @@ describe('parseCliArgs', () => {
 			'--keep',
 			'--no-cache',
 			'--flush-cache',
+			'--debug',
 		]);
 		expect(options).toMatchObject({
 			command: 'run',
@@ -57,6 +59,7 @@ describe('parseCliArgs', () => {
 			keepRuns: true,
 			noCache: true,
 			flushCache: true,
+			debug: true,
 		});
 	});
 

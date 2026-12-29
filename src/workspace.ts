@@ -11,6 +11,7 @@ import {
 } from './command.js';
 import type { StepSpec } from './config.js';
 import type { RunContext, RunDeps, RunPaths } from './context.js';
+import { debugOf } from './debug.js';
 import { copyDir, type FileStat, type WorkspaceFs } from './fs.js';
 import { createExcludeMatcher } from './globs.js';
 import type { Logger } from './log.js';
@@ -216,6 +217,9 @@ const toRecord = (value: unknown): Record<string, string> => {
 	return record;
 };
 
+const runDebugLabel = (ctx: RunContext): string =>
+	`run ${path.posix.basename(ctx.paths.runDir)}`;
+
 export async function copyExample(ctx: RunContext): Promise<void> {
 	if (ctx.task.dir === null) {
 		return;
@@ -224,27 +228,53 @@ export async function copyExample(ctx: RunContext): Promise<void> {
 	if (!(await ctx.deps.fs.exists(source))) {
 		throw new Error(`Example directory not found: ${source}`);
 	}
-	const isExcluded = createExcludeMatcher(ctx.task.copyExclude);
-	await copyDir(ctx.deps.fs, source, ctx.paths.workDir, {
-		include: (relative, entry) => !isExcluded(relative, entry.directory),
-	});
+	await debugOf(ctx.deps.debug).step(
+		`${runDebugLabel(ctx)}: copy example`,
+		async () => {
+			const isExcluded = createExcludeMatcher(ctx.task.copyExclude);
+			await copyDir(ctx.deps.fs, source, ctx.paths.workDir, {
+				include: (relative, entry) => !isExcluded(relative, entry.directory),
+			});
+		},
+	);
 }
 
 export async function materializeStubs(
 	ctx: RunContext,
 	packages: ResolvedPackage[],
 ): Promise<void> {
-	for (const pkg of packages) {
-		const target = hostStubPath(ctx.paths, pkg);
-		await ctx.deps.fs.mkdirp(path.posix.dirname(target));
-		await ctx.deps.fs.writeBytes(target, await ctx.deps.fs.readBytes(pkg.path));
+	if (packages.length === 0) {
+		return;
 	}
+	await debugOf(ctx.deps.debug).step(
+		`${runDebugLabel(ctx)}: materialize stubs`,
+		async () => {
+			for (const pkg of packages) {
+				const target = hostStubPath(ctx.paths, pkg);
+				await ctx.deps.fs.mkdirp(path.posix.dirname(target));
+				await ctx.deps.fs.writeBytes(
+					target,
+					await ctx.deps.fs.readBytes(pkg.path),
+				);
+			}
+		},
+	);
 }
 
 export async function injectStubManifest(
 	ctx: RunContext,
 	packages: ResolvedPackage[],
 ): Promise<void> {
+	await debugOf(ctx.deps.debug).step(
+		`${runDebugLabel(ctx)}: inject stub manifest`,
+		() => injectStubManifestInner(ctx, packages),
+	);
+}
+
+const injectStubManifestInner = async (
+	ctx: RunContext,
+	packages: ResolvedPackage[],
+): Promise<void> => {
 	const localPackages = packages.filter((pkg) => pkg.install === 'local');
 	const pins = new Map<string, string>();
 	for (const pkg of localPackages) {
@@ -327,7 +357,7 @@ export async function injectStubManifest(
 	if (ctx.packageManager.name === 'pnpm' && pins.size > 0) {
 		await injectPnpmWorkspaceOverrides(ctx, pins);
 	}
-}
+};
 
 const injectPnpmWorkspaceOverrides = async (
 	ctx: RunContext,
@@ -368,23 +398,32 @@ export async function installGlobalPackages(
 	ctx: RunContext,
 	packages: ResolvedPackage[],
 ): Promise<void> {
-	for (const pkg of packages.filter((entry) => entry.install === 'global')) {
-		const args = ['install', '-g', '--no-audit', '--no-fund'];
-		if (ctx.packageManager.ignoreScripts) {
-			args.push('--ignore-scripts');
-		}
-		args.push(execStubPath(ctx.paths, pkg));
-		await runNpm(
-			ctx,
-			args,
-			ctx.paths.exec.workDir,
-			{
-				...ctx.env,
-				npm_config_prefix: ctx.paths.exec.globalDir,
-			},
-			`Global install of ${pkg.name} failed`,
-		);
+	const globalPackages = packages.filter((entry) => entry.install === 'global');
+	if (globalPackages.length === 0) {
+		return;
 	}
+	await debugOf(ctx.deps.debug).step(
+		`${runDebugLabel(ctx)}: install global packages`,
+		async () => {
+			for (const pkg of globalPackages) {
+				const args = ['install', '-g', '--no-audit', '--no-fund'];
+				if (ctx.packageManager.ignoreScripts) {
+					args.push('--ignore-scripts');
+				}
+				args.push(execStubPath(ctx.paths, pkg));
+				await runNpm(
+					ctx,
+					args,
+					ctx.paths.exec.workDir,
+					{
+						...ctx.env,
+						npm_config_prefix: ctx.paths.exec.globalDir,
+					},
+					`Global install of ${pkg.name} failed`,
+				);
+			}
+		},
+	);
 }
 
 export async function installDependencies(ctx: RunContext): Promise<void> {
@@ -392,20 +431,25 @@ export async function installDependencies(ctx: RunContext): Promise<void> {
 	if (!(await ctx.deps.fs.exists(manifestPath))) {
 		return;
 	}
-	const pm = ctx.packageManager;
-	ctx.log.line(`$ ${pm.name} install`);
-	const args = ['install'];
-	if (pm.name === 'npm') {
-		args.push('--no-audit', '--no-fund');
-	}
-	if (pm.name === 'pnpm') {
-		args.push('--no-frozen-lockfile');
-	}
-	if (pm.ignoreScripts && pm.name !== 'yarn') {
-		args.push('--ignore-scripts');
-	}
-	args.push(...pm.args);
-	await runTool(ctx, pm.bin, args, 'Dependency install failed');
+	await debugOf(ctx.deps.debug).step(
+		`${runDebugLabel(ctx)}: install dependencies`,
+		async () => {
+			const pm = ctx.packageManager;
+			ctx.log.line(`$ ${pm.name} install`);
+			const args = ['install'];
+			if (pm.name === 'npm') {
+				args.push('--no-audit', '--no-fund');
+			}
+			if (pm.name === 'pnpm') {
+				args.push('--no-frozen-lockfile');
+			}
+			if (pm.ignoreScripts && pm.name !== 'yarn') {
+				args.push('--ignore-scripts');
+			}
+			args.push(...pm.args);
+			await runTool(ctx, pm.bin, args, 'Dependency install failed');
+		},
+	);
 }
 
 export type StepExecution = {
@@ -424,36 +468,38 @@ export async function runStep(
 		env: ctx.env,
 	});
 	const capture = createOutputCapture(ctx.log);
+	const debug = debugOf(ctx.deps.debug);
 	let result: CommandResult;
 	let failureMessage: string;
 	if (step.kind === 'script') {
 		ctx.log.line(`$ ${ctx.packageManager.name} run ${value}`);
-		result = await ctx.deps.nodevm.exec(
-			ctx.nodeVersion,
-			ctx.packageManager.bin,
-			['run', value],
-			{
-				cwd: ctx.paths.exec.workDir,
-				env: ctx.env,
-				timeoutMs: ctx.task.timeoutMs,
-				onOutput: capture.onOutput,
-				signal: ctx.deps.signal,
-			},
+		result = await debug.step(
+			`${runDebugLabel(ctx)}: step ${ctx.packageManager.name} run ${value}`,
+			() =>
+				ctx.deps.nodevm.exec(
+					ctx.nodeVersion,
+					ctx.packageManager.bin,
+					['run', value],
+					{
+						cwd: ctx.paths.exec.workDir,
+						env: ctx.env,
+						timeoutMs: ctx.task.timeoutMs,
+						onOutput: capture.onOutput,
+						signal: ctx.deps.signal,
+					},
+				),
 		);
 		failureMessage = `${ctx.packageManager.name} run ${value} failed (exit code ${result.exitCode})`;
 	} else {
 		ctx.log.line(`$ ${value}`);
-		result = await ctx.deps.nodevm.exec(
-			ctx.nodeVersion,
-			'bash',
-			['-c', value],
-			{
+		result = await debug.step(`${runDebugLabel(ctx)}: step ${value}`, () =>
+			ctx.deps.nodevm.exec(ctx.nodeVersion, 'bash', ['-c', value], {
 				cwd: ctx.paths.exec.workDir,
 				env: ctx.env,
 				timeoutMs: ctx.task.timeoutMs,
 				onOutput: capture.onOutput,
 				signal: ctx.deps.signal,
-			},
+			}),
 		);
 		failureMessage = `Command failed (exit code ${result.exitCode}): ${value}`;
 	}
@@ -486,24 +532,32 @@ export const runArtifactRoot = (ctx: RunContext): string =>
 	ctx.paths.artifactRoot;
 
 export async function saveFailureLog(ctx: RunContext): Promise<void> {
-	const text = normalizeOutput(ctx.transcript.text());
-	const runLogPath = path.posix.join(ctx.paths.logsDir, 'smokehouse.log');
-	const outLogPath = path.posix.join(runArtifactRoot(ctx), 'smokehouse.log');
-	try {
-		await ctx.deps.fs.mkdirp(ctx.paths.logsDir);
-		await ctx.deps.fs.writeText(runLogPath, text);
-		if (ctx.paths.outputDisabled) {
-			ctx.log.line(`transcript: saved to ${runLogPath}`);
-			return;
-		}
-		await ctx.deps.fs.mkdirp(path.posix.dirname(outLogPath));
-		await ctx.deps.fs.writeText(outLogPath, text);
-		ctx.log.line(`transcript: saved to ${outLogPath}`);
-	} catch (error) {
-		ctx.log.line(
-			`transcript: failed to save: ${error instanceof Error ? error.message : String(error)}`,
-		);
-	}
+	await debugOf(ctx.deps.debug).step(
+		`${runDebugLabel(ctx)}: save failure log`,
+		async () => {
+			const text = normalizeOutput(ctx.transcript.text());
+			const runLogPath = path.posix.join(ctx.paths.logsDir, 'smokehouse.log');
+			const outLogPath = path.posix.join(
+				runArtifactRoot(ctx),
+				'smokehouse.log',
+			);
+			try {
+				await ctx.deps.fs.mkdirp(ctx.paths.logsDir);
+				await ctx.deps.fs.writeText(runLogPath, text);
+				if (ctx.paths.outputDisabled) {
+					ctx.log.line(`transcript: saved to ${runLogPath}`);
+					return;
+				}
+				await ctx.deps.fs.mkdirp(path.posix.dirname(outLogPath));
+				await ctx.deps.fs.writeText(outLogPath, text);
+				ctx.log.line(`transcript: saved to ${outLogPath}`);
+			} catch (error) {
+				ctx.log.line(
+					`transcript: failed to save: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+		},
+	);
 }
 
 export async function collectArtifacts(ctx: RunContext): Promise<void> {
@@ -513,25 +567,30 @@ export async function collectArtifacts(ctx: RunContext): Promise<void> {
 		}
 		return;
 	}
-	const targetRoot = runArtifactRoot(ctx);
-	for (const relative of ctx.task.artifacts) {
-		const source = path.posix.join(ctx.paths.workDir, relative);
-		try {
-			const stat = await ctx.deps.fs.stat(source);
-			if (stat === null) {
-				ctx.log.line(`artifacts: ${relative} not found, skipped`);
-				continue;
+	await debugOf(ctx.deps.debug).step(
+		`${runDebugLabel(ctx)}: collect artifacts`,
+		async () => {
+			const targetRoot = runArtifactRoot(ctx);
+			for (const relative of ctx.task.artifacts) {
+				const source = path.posix.join(ctx.paths.workDir, relative);
+				try {
+					const stat = await ctx.deps.fs.stat(source);
+					if (stat === null) {
+						ctx.log.line(`artifacts: ${relative} not found, skipped`);
+						continue;
+					}
+					const destination = path.posix.join(targetRoot, relative);
+					await copyEntry(ctx, source, destination, stat.directory);
+					ctx.log.line(`artifacts: ${relative} saved to ${destination}`);
+				} catch (error) {
+					ctx.log.line(
+						`artifacts: failed to copy ${relative}: ${error instanceof Error ? error.message : String(error)}`,
+					);
+				}
 			}
-			const destination = path.posix.join(targetRoot, relative);
-			await copyEntry(ctx, source, destination, stat.directory);
-			ctx.log.line(`artifacts: ${relative} saved to ${destination}`);
-		} catch (error) {
-			ctx.log.line(
-				`artifacts: failed to copy ${relative}: ${error instanceof Error ? error.message : String(error)}`,
-			);
-		}
-	}
-	await normalizeOutputPermissions(ctx.deps.fs, ctx.log, targetRoot);
+			await normalizeOutputPermissions(ctx.deps.fs, ctx.log, targetRoot);
+		},
+	);
 }
 
 const describeError = (error: unknown): string =>
@@ -622,5 +681,8 @@ export async function cleanupWorkspace(ctx: RunContext): Promise<void> {
 	if (ctx.deps.keepRuns) {
 		return;
 	}
-	await ctx.deps.fs.rmrf(ctx.paths.runDir);
+	await debugOf(ctx.deps.debug).step(
+		`${runDebugLabel(ctx)}: cleanup workspace`,
+		() => ctx.deps.fs.rmrf(ctx.paths.runDir),
+	);
 }

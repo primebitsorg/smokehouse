@@ -32,6 +32,7 @@ export type CliOptions = {
 	noCache: boolean;
 	noOutput: boolean;
 	flushCache: boolean;
+	debug: boolean;
 	envFiles: string[];
 	env: CliEnvAssignment[];
 	help: boolean;
@@ -54,6 +55,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
 		noCache: false,
 		noOutput: false,
 		flushCache: false,
+		debug: false,
 		envFiles: [],
 		env: [],
 		help: false,
@@ -97,6 +99,9 @@ export function parseCliArgs(argv: string[]): CliOptions {
 				break;
 			case '--flush-cache':
 				options.flushCache = true;
+				break;
+			case '--debug':
+				options.debug = true;
 				break;
 			case '--env-files': {
 				const value = argv[++index];
@@ -208,6 +213,7 @@ export async function main(
 			noCache: options.noCache,
 			noOutput: options.noOutput,
 			flushCache: options.flushCache,
+			debug: options.debug,
 			env,
 			envFiles: options.envFiles,
 			envAssignments: options.env,

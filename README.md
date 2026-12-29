@@ -197,7 +197,10 @@ temp directory (`<tmpdir>/smokehouse`) and are deleted after each run (keep them
 `SMOKE_RUNS` environment variables. Pass `--no-output` to skip artifact collection and persistent
 output entirely: no output directory is created or written, `$SMOKE_OUT` becomes a throwaway
 directory inside the run workspace (retained only with `--keep`), and failed-run transcripts are
-saved only in that workspace's `logs/` directory.
+saved only in that workspace's `logs/` directory. Pass `--debug` to log every intermediate step
+with its duration (config load, index fetches, backend probes, image pull/provisioning, container
+create/copy/start/stop/kill/remove, per-run workspace/steps/artifacts) — the `debug: <label> (<n>ms)`
+lines show where time is spent.
 
 The host backend needs Node.js 22+ and `fnm` on `PATH`. The `container` backend additionally
 needs a host/CI-side rootless Podman (or explicit `runtime: docker`) — see

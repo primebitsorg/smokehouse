@@ -30,6 +30,7 @@ tasks:
             - contains: "--keep"
             - contains: "--no-cache"
             - contains: "--flush-cache"
+            - contains: "--debug"
             - contains: "--env-files <path>"
             - contains: "--env <name[=value]>"
             - contains: "-h, --help"

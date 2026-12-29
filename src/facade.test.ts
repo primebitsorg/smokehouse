@@ -553,6 +553,29 @@ tasks:
 		expect(message).toContain('provide only one of noOutput or outDir');
 	});
 
+	it('logs intermediate steps with durations when debug is enabled', async () => {
+		const { options, lines } = createOptions();
+
+		const result = await runSmokehouse({
+			...options,
+			debug: true,
+			manifest: PLAIN_MANIFEST,
+		});
+
+		expect(result.ok).toBe(true);
+		expect(
+			lines.filter((line) => line.startsWith('debug: ')).length,
+		).toBeGreaterThan(5);
+		expect(lines).toContain('debug: config load (1.00s)');
+		expect(
+			lines.some((line) =>
+				line.startsWith(
+					'debug: run app@node22.20.0-npm: step echo hi (',
+				),
+			),
+		).toBe(true);
+	});
+
 	it('fails with an actionable ConfigError when the output directory cannot be created', async () => {
 		const cwd = process.cwd();
 		const outDir = path.posix.join(cwd, '.smokehouse', 'out');

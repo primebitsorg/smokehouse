@@ -11,6 +11,7 @@ import {
 	type OutputBuffers,
 } from './assertions.js';
 import type { StepSpec } from './config.js';
+import { debugOf } from './debug.js';
 import type {
 	RunContext,
 	RunDeps,
@@ -109,8 +110,13 @@ export function createRunContext(
 }
 
 export async function prepareRunWorkspace(ctx: RunContext): Promise<void> {
-	await ctx.deps.fs.rmrf(ctx.paths.runDir);
-	await ctx.deps.fs.mkdirp(ctx.paths.workDir);
+	await debugOf(ctx.deps.debug).step(
+		`run ${path.posix.basename(ctx.paths.runDir)}: prepare workspace`,
+		async () => {
+			await ctx.deps.fs.rmrf(ctx.paths.runDir);
+			await ctx.deps.fs.mkdirp(ctx.paths.workDir);
+		},
+	);
 }
 
 export async function cleanupRunWorkspace(ctx: RunContext): Promise<void> {

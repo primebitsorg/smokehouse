@@ -3,9 +3,14 @@ import type {
 	CommandResult,
 	CommandRunner,
 } from './command.js';
+import { debugOf, type Debug } from './debug.js';
 
 export type EnsureOptions = {
 	signal?: AbortSignal;
+};
+
+export type FnmNodeVersionManagerOptions = {
+	debug?: Debug;
 };
 
 export interface NodeVersionManager {
@@ -19,18 +24,27 @@ export interface NodeVersionManager {
 }
 
 export class FnmNodeVersionManager implements NodeVersionManager {
+	private readonly debug: Debug;
+
 	constructor(
 		private readonly runner: CommandRunner,
 		private readonly fnmDir: string | null,
 		private readonly baseEnv: Record<string, string | undefined>,
-	) {}
+		options: FnmNodeVersionManagerOptions = {},
+	) {
+		this.debug = debugOf(options.debug);
+	}
 
 	public async ensure(version: string, options?: EnsureOptions): Promise<void> {
-		const result = await this.runner.run('fnm', ['install', version], {
-			cwd: '/',
-			env: this.fnmEnv({}),
-			signal: options?.signal,
-		});
+		const result = await this.debug.step(
+			`fnm install ${version}`,
+			() =>
+				this.runner.run('fnm', ['install', version], {
+					cwd: '/',
+					env: this.fnmEnv({}),
+					signal: options?.signal,
+				}),
+		);
 		if (result.exitCode !== 0) {
 			throw new Error(`fnm install ${version} failed: ${result.stderr.trim()}`);
 		}
@@ -42,16 +56,20 @@ export class FnmNodeVersionManager implements NodeVersionManager {
 		args: string[],
 		options: CommandOptions,
 	): Promise<CommandResult> {
-		return this.runner.run(
-			'fnm',
-			['exec', `--using=${version}`, '--', command, ...args],
-			{
-				...options,
-				// `options.env` is the complete run env (already derived from the
-				// ambient env with explicit overrides/unsets applied), so the fnm
-				// wrapper must not merge the ambient env back underneath it.
-				env: this.execEnv(options.env),
-			},
+		return this.debug.step(
+			`fnm exec --using=${version} -- ${command}${args.length > 0 ? ` ${args.join(' ')}` : ''}`,
+			() =>
+				this.runner.run(
+					'fnm',
+					['exec', `--using=${version}`, '--', command, ...args],
+					{
+						...options,
+						// `options.env` is the complete run env (already derived from the
+						// ambient env with explicit overrides/unsets applied), so the fnm
+						// wrapper must not merge the ambient env back underneath it.
+						env: this.execEnv(options.env),
+					},
+				),
 		);
 	}
 
