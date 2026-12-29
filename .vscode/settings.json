@@ -1,0 +1,5 @@
+{
+	// examples/ contains standalone fixture projects; keep their npm scripts
+	// out of the VS Code NPM Scripts view.
+	"npm.exclude": ["**/examples", "**/examples/**"]
+}

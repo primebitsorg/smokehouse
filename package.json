@@ -38,6 +38,21 @@
 		"url": "https://github.com/primebitsorg/smokehouse/issues"
 	},
 	"type": "module",
+	"main": "./dist/index.cjs",
+	"module": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"import": {
+				"types": "./dist/index.d.ts",
+				"default": "./dist/index.js"
+			},
+			"require": {
+				"types": "./dist/index.d.cts",
+				"default": "./dist/index.cjs"
+			}
+		}
+	},
 	"bin": {
 		"smokehouse": "./dist/cli.js"
 	},
@@ -54,11 +69,11 @@
 		"access": "public"
 	},
 	"scripts": {
-		"build": "tsc -p tsconfig.build.json",
+		"build": "tsdown",
 		"typecheck": "tsc -p tsconfig.json --noEmit",
 		"test": "vitest run",
-		"schema": "npm run build && node dist/cli.js schema > smokehouse.schema.json",
-		"prepack": "npm run schema",
+		"schema": "tsx scripts/write-schema.ts",
+		"prepack": "npm run build && npm run schema",
 		"release": "npm run typecheck && npm test && npm run build && make cli-test && npm publish"
 	},
 	"dependencies": {
@@ -73,6 +88,8 @@
 		"@types/node": "^24.19.5",
 		"@types/semver": "^7.8.0",
 		"memfs": "^4.80.1",
+		"tsdown": "^0.23.13",
+		"tsx": "^4.23.18",
 		"typescript": "^5.8.3",
 		"vitest": "^5.1.2"
 	}

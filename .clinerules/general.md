@@ -17,6 +17,21 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   pin); PR previews are `pr-<number>` and `pr-<number>-<sha>`. Releases are driven by the
   `package.json` version on `main` (idempotent when the version tag already exists; each image
   is checked and published independently).
+- The npm package also ships a typed dual ESM/CJS programmatic API bundled with `tsdown`:
+  `exports["."]` has `import` (`dist/index.js` + `dist/index.d.ts`) and `require`
+  (`dist/index.cjs` + `dist/index.d.cts`) conditions, plus `main`/`module`/`types` fallbacks;
+  `dist/` contains only bundled entries (`index.js`, `index.cjs`, `index.d.ts`, `index.d.cts`,
+  `cli.js`, `reaper.js`), never per-source files. `src/facade.ts` owns `runSmokehouse(options)`
+  and the real `RunnerDeps` wiring; `cli.ts` is a thin argv/signal/exit wrapper over it.
+  `src/index.ts` is the curated public surface (facade, `loadConfig`, `ConfigError`,
+  `formatSummary`, defaults, assertion/stub helpers, extension contracts); workspace/session/
+  reaper/run-lifecycle/CLI internals are never re-exported and deep imports are blocked by
+  `exports`. Extension contracts are experimental pre-1.0; imports stay side-effect-free.
+  `src/reaper-entry.ts` is a dedicated bundle entry spawned by `launchReaper` (`reaper.js`), so
+  the reaper check never runs when library/CLI bundles are imported. `tsdown` is a devDependency
+  (build-time Node `^22.18 || ^24.11 || >=26`); `tsconfig.json` still drives `npm run typecheck`.
+  `make cli-test` includes an `api` task that installs the packed tarball locally and checks
+  `import` + `require` runtime runs, NodeNext ESM/CJS typings and a bundler-resolution typecheck.
 - TypeScript only. The CLI image's runtime stage contains compiled `dist/` + production
   `node_modules` only — never `.ts` sources; build happens in a multi-stage Docker build which
   packs the package (`npm pack`) and installs that tarball (`bin: smokehouse`, `files: ["dist"]`),
@@ -32,8 +47,9 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   build/pack, then the CLI install and verification checks, with a BuildKit npm cache mount
   (`--prefer-offline`) so a `src` change does not redownload dependencies or reinstall the
   system packages.
-- `tsconfig.json` lives at the package root (typecheck, `noEmit`); `tsconfig.build.json`
-  extends it and emits `dist/`. `vitest.config.ts` is package-local.
+- `tsconfig.json` lives at the package root (typecheck, `noEmit`); `tsdown.config.ts` bundles
+  `dist/` (ESM+CJS library with bundled declarations, ESM CLI and reaper entries). `vitest.config.ts`
+  is package-local.
 - Caching uses compose **named** volumes under `/var/cache/smokehouse/`:
   `smoke-fnm → /var/cache/smokehouse/fnm` (FNM_DIR, Node runtimes),
   `smoke-npm → /var/cache/smokehouse/npm` (npm `_cacache`),
@@ -224,7 +240,8 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `availableParallelism`, `Logger`, `now`, `paths`, `baseEnv`, `keepRuns`. Real
   implementations: `createNodeFs` (`src/fs.ts`), `SpawnCommandRunner` (`src/command.ts`),
   `FnmNodeVersionManager` (`src/nodevm.ts`).
-- Modules: `errors.ts` (`ConfigError`), `config.ts` (schema+normalize incl.
+- Modules: `facade.ts` (`runSmokehouse` facade + real `RunnerDeps` wiring), `index.ts` (curated
+  public API exports), `errors.ts` (`ConfigError`), `config.ts` (schema+normalize incl.
   backends/policy/overrides), `containerdefaults.ts` (default container image + cache
   paths), `policy.ts` (effective backend, built-in host/container configs, override merge,
   validation, config key, implicit flag), `backend.ts` (backend contract/types, availability
@@ -233,7 +250,8 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `containerruntime.ts`
   (Podman/Docker CLI adapter, arg builders, probe), `containerbackend.ts` (container
   prepare/provision/execute/artifacts/abort/keep), `session.ts` (session lock/journal/GC),
-  `reaper.ts` (parent-death cleanup process), `runlifecycle.ts` (run temp
+  `reaper.ts` (parent-death cleanup helpers/launcher), `reaper-entry.ts` (dedicated
+  reaper bundle entry spawned as `reaper.js`), `runlifecycle.ts` (run temp
   layout + context/env + staged-files/step orchestration), `nodeversions.ts` (Node release index +
   node spec resolution), `packagemanagers.ts` (pnpm/Yarn registry index + per-Node version
   resolution + binary paths), `peers.ts` (peer package registry versions + range
@@ -248,8 +266,8 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   cleanup), `log.ts`, `runner.ts` (matrix + backend scheduling + summary), `clioptions.ts` (CLI
   option/command spec + help render), `completions.ts` (bash/zsh/fish script renderers),
   `schema.ts` (`configSchema` → JSON Schema), `init.ts` (starter manifest template + exclusive
-  write), `cli.ts` (args + command dispatch + real wiring). `tasks.ts`, `browser.ts`, `http.ts`
-  are removed.
+  write), `cli.ts` (args + command dispatch + signal/exit wrapper over the facade). `tasks.ts`,
+  `browser.ts`, `http.ts` are removed.
 - Unit tests live beside sources as `src/*.test.ts` (vitest; shared fakes in
   `src/__tests__/fakes.ts`). Rules:
   - **Never touch the real filesystem** in unit tests — use `memfs` via `createMemfsFs`;
@@ -291,7 +309,7 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   if the layout stays opaque, ask the user for a listing.
 - Never read `node_modules`; use public types, docs, and first-party code.
 - Definition of done (in order): `npm run typecheck` (tsc --noEmit) ->
-  `npm test` (vitest run) -> `npm run build` (tsc -p tsconfig.build.json) ->
+  `npm test` (vitest run) -> `npm run build` (tsdown bundles `dist/`) ->
   `make e2e` (showcase in the CLI compose container) ->
   `make e2e-features` and `make e2e-container-backend` (self-tests) ->
   `make cli-test` (pack the smokehouse tarball and run the self-documenting

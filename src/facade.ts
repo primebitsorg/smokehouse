@@ -1,0 +1,227 @@
+import { availableParallelism as osAvailableParallelism, tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { createBackendFactory } from './backendfactory.js';
+import type { BackendFactory } from './backend.js';
+import { SpawnCommandRunner, type CommandRunner } from './command.js';
+import { loadConfig, type SmokeConfig } from './config.js';
+import type { BackendFactoryOptions } from './containerbackend.js';
+import { ConfigError } from './errors.js';
+import { createNodeFs, type WorkspaceFs } from './fs.js';
+import { MANIFEST_FILE_NAME } from './init.js';
+import { createLogger, type Logger } from './log.js';
+import {
+	fetchJson as fetchNodeJson,
+	HttpNodeReleaseIndex,
+	type NodeReleaseIndex,
+} from './nodeversions.js';
+import { FnmNodeVersionManager, type NodeVersionManager } from './nodevm.js';
+import {
+	fetchJson as fetchRegistryJson,
+	HttpPackageManagerVersionIndex,
+	type PackageManagerVersionIndex,
+} from './packagemanagers.js';
+import { HttpPeerVersionIndex, type PeerVersionIndex } from './peers.js';
+import { formatSummary, runSmoke, type RunOutcome } from './runner.js';
+import {
+	loadEnvSources,
+	resolveConfigVariables,
+} from './variables.js';
+
+export type EnvAssignment = {
+	name: string;
+	value: string | null;
+};
+
+export type RunSmokehouseLog = Logger | ((text: string) => void);
+
+export type RunSmokehouseConfigInput =
+	| { config: SmokeConfig; manifest?: never; configPath?: never }
+	| { manifest: string; config?: never; configPath?: never }
+	| { configPath?: string; config?: never; manifest?: never };
+
+export type RunSmokehouseCommonOptions = {
+	/** Repository root mounted as `$SMOKE_SRC`; default `SMOKE_SRC` or cwd. */
+	srcDir?: string;
+	/** Writable output directory for artifacts and failure logs; default `<srcDir>/out`. */
+	outDir?: string;
+	/** Root directory for per-run workspaces; default `SMOKE_RUNS` or `<tmp>/smokehouse`. */
+	runsDir?: string;
+	/** Directory used to resolve manifest-relative `envFile:` entries; defaults to the config file directory or `srcDir`. */
+	manifestDir?: string;
+	/** Run only the task with this name. */
+	task?: string;
+	/** Keep per-run workspaces after the run. */
+	keep?: boolean;
+	/** Do not attach container cache volumes. */
+	noCache?: boolean;
+	/** Remove the environment's labeled container cache volumes before running. */
+	flushCache?: boolean;
+	/** Ambient/base environment for env resolution and spawned processes; default `process.env`. */
+	env?: Record<string, string | undefined>;
+	/** Extra env files forwarded to runs, resolved relative to the process cwd. */
+	envFiles?: readonly string[];
+	/** Explicit env assignments (highest precedence); `value: null` reads the ambient env. */
+	envAssignments?: readonly EnvAssignment[];
+	/** Cancels the run (abort signal is forwarded to the backends and commands). */
+	signal?: AbortSignal;
+	/** Log sink; defaults to one line per call on `console.log`. */
+	log?: RunSmokehouseLog;
+	/** Full backend factory override (extension seam). */
+	backends?: BackendFactory;
+	/** Options for the built-in backend factory (container runtime, reaper, cache flags). */
+	backendOptions?: BackendFactoryOptions;
+	fs?: WorkspaceFs;
+	runner?: CommandRunner;
+	nodevm?: NodeVersionManager;
+	nodeReleases?: NodeReleaseIndex;
+	packageManagerVersions?: PackageManagerVersionIndex;
+	peerVersions?: PeerVersionIndex;
+	availableParallelism?: () => number;
+	now?: () => number;
+};
+
+export type RunSmokehouseOptions = RunSmokehouseConfigInput &
+	RunSmokehouseCommonOptions;
+
+export type RunSmokehouseResult = {
+	outcomes: RunOutcome[];
+	summary: string;
+	ok: boolean;
+};
+
+const defaultPmDir = (env: Record<string, string | undefined>): string => {
+	const home = env.HOME;
+	const cacheBase =
+		env.XDG_CACHE_HOME ??
+		(home !== undefined && home.length > 0
+			? path.join(home, '.cache')
+			: null);
+	return path.join(cacheBase ?? tmpdir(), 'smokehouse', 'pm');
+};
+
+const resolveLogger = (log: RunSmokehouseLog | undefined): Logger => {
+	if (log === undefined) {
+		return createLogger((line) => {
+			console.log(line);
+		});
+	}
+	if (typeof log === 'function') {
+		return createLogger(log);
+	}
+	return log;
+};
+
+export async function runSmokehouse(
+	options: RunSmokehouseOptions = {},
+): Promise<RunSmokehouseResult> {
+	const configInput = options.config as SmokeConfig | undefined;
+	const manifestInput = options.manifest as string | undefined;
+	const configPathInput = options.configPath as string | undefined;
+	const providedConfigInputs = [
+		configInput !== undefined,
+		manifestInput !== undefined,
+		configPathInput !== undefined,
+	].filter((provided) => provided).length;
+	if (providedConfigInputs > 1) {
+		throw new ConfigError(
+			'runSmokehouse: provide only one of config, manifest or configPath',
+		);
+	}
+
+	const env = options.env ?? process.env;
+	const fs = options.fs ?? createNodeFs();
+	const srcDir = options.srcDir ?? env.SMOKE_SRC ?? process.cwd();
+	const outDir =
+		options.outDir ?? env.SMOKE_OUT ?? path.posix.join(srcDir, 'out');
+	const runsDir =
+		options.runsDir ??
+		env.SMOKE_RUNS ??
+		path.posix.join(tmpdir(), 'smokehouse');
+
+	let config: SmokeConfig;
+	let manifestDir: string;
+	if (configInput !== undefined) {
+		config = configInput;
+		manifestDir = options.manifestDir ?? srcDir;
+	} else if (manifestInput !== undefined) {
+		config = loadConfig(manifestInput);
+		manifestDir = options.manifestDir ?? srcDir;
+	} else {
+		const configPath =
+			configPathInput ?? path.posix.join(srcDir, MANIFEST_FILE_NAME);
+		config = loadConfig(await fs.readText(configPath));
+		manifestDir = options.manifestDir ?? path.dirname(configPath);
+	}
+
+	const sources = await loadEnvSources(config, {
+		fs,
+		manifestDir,
+		cliEnvFiles: options.envFiles ?? [],
+		cliEnv: options.envAssignments ?? [],
+		ambientEnv: env,
+	});
+	const variables = resolveConfigVariables(config, sources);
+
+	let runConfig = config;
+	if (options.task !== undefined) {
+		const tasks = config.tasks.filter((task) => task.name === options.task);
+		if (tasks.length === 0) {
+			throw new Error(`No task named ${options.task}`);
+		}
+		runConfig = { ...config, tasks };
+	}
+
+	const now = options.now ?? (() => Date.now());
+	const runner = options.runner ?? new SpawnCommandRunner();
+	const nodevm =
+		options.nodevm ??
+		new FnmNodeVersionManager(runner, env.FNM_DIR ?? null, env);
+	const nodeReleases =
+		options.nodeReleases ?? new HttpNodeReleaseIndex(fetchNodeJson, now);
+	const packageManagerVersions =
+		options.packageManagerVersions ??
+		new HttpPackageManagerVersionIndex(fetchRegistryJson);
+	const peerVersions =
+		options.peerVersions ?? new HttpPeerVersionIndex(fetchRegistryJson);
+	const backends =
+		options.backends ??
+		createBackendFactory({
+			...(options.backendOptions ?? {}),
+			noCache: options.noCache ?? options.backendOptions?.noCache ?? false,
+			flushCache:
+				options.flushCache ?? options.backendOptions?.flushCache ?? false,
+		});
+
+	const outcomes = await runSmoke(runConfig, {
+		fs,
+		runner,
+		nodevm,
+		nodeReleases,
+		packageManagerVersions,
+		peerVersions,
+		backends,
+		availableParallelism:
+			options.availableParallelism ?? (() => osAvailableParallelism()),
+		paths: {
+			srcDir,
+			outDir,
+			runsDir,
+			pmDir: env.SMOKE_PM_DIR ?? defaultPmDir(env),
+		},
+		baseEnv: env,
+		log: resolveLogger(options.log),
+		now,
+		keepRuns: options.keep ?? false,
+		signal: options.signal,
+		variables,
+	});
+
+	return {
+		outcomes,
+		summary: formatSummary(outcomes),
+		ok:
+			options.signal?.aborted !== true &&
+			outcomes.every((outcome) => outcome.ok),
+	};
+}

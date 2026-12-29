@@ -634,12 +634,47 @@ a distinct `2` is planned, see #24). Logging: per-run prefixed lines plus `PASS`
 a summary (`N passed, M failed (of T)`).
 
 The manifest JSON Schema is generated from the validator's Zod schema and versioned by the
-package version: `prepack` runs `npm run schema` (`smokehouse schema > smokehouse.schema.json`)
-on every pack and publish, so the npm tarball (`files`) always ships a schema matching the CLI it
+package version: `prepack` runs `npm run build && npm run schema` on every pack and publish.
+`npm run schema` runs `tsx scripts/write-schema.ts`, which imports `renderConfigSchema` from
+`src/schema.ts` directly (no build artifact required) and writes `smokehouse.schema.json`, so the
+npm tarball (`files`) always ships a schema matching the CLI it
 ships with; the committed copy at the repo root serves the `main` raw URL. The schema carries no
 `$id` — it is self-contained, so its version identity is the URL it is served from (npm CDN with
 `@version`, `v<version>` GitHub tag, `main` raw for this repo's examples, or the installed
 package path). There is no drift check: the published artifact is always generated fresh.
+
+## Programmatic API
+
+The npm package exposes a curated, side-effect-free root entry built by `tsdown` (`tsdown.config.ts`,
+a devDependency; build-time Node `^22.18 || ^24.11 || >=26`). `dist/` contains only bundled entries,
+not per-source modules: `index.js` (ESM) + `index.d.ts`, `index.cjs` (CJS) + `index.d.cts`,
+`cli.js` (ESM bin with shebang) and `reaper.js` (ESM worker spawned by `launchReaper`). Runtime
+`dependencies` stay external (all are CJS/ESM-loadable: `zod`, `yaml`, `dotenv`, `mustache`,
+`semver`). `exports["."]` maps `import` to `index.js`/`index.d.ts` and `require` to
+`index.cjs`/`index.d.cts`, with `main`/`module`/`types` fallbacks; runtime Node.js >= 22.
+
+- `src/facade.ts` owns `runSmokehouse(options)`: it resolves the config input (`config` |
+  `manifest` | `configPath`/`srcDir`), loads env sources/variables, applies `task` filtering and
+  wires the real `RunnerDeps` (fs, spawn, fnm, release/registry indexes, backend factory, paths,
+  env, clock, parallelism, logger, signal). Every seam is injectable (`log`, `env`, `signal`,
+  `backends`, `backendOptions`, `fs`, `runner`, `nodevm`, indexes, `availableParallelism`,
+  `now`). It returns `{ outcomes, summary, ok }` with JSON-serializable `RunOutcome[]`;
+  `ok` is false when the signal is aborted. `cli.ts` only parses argv, dispatches CLI commands
+  and maps the facade result/signal to the exit code.
+- `src/index.ts` is the only public surface: facade, `loadConfig`, `ConfigError`,
+  `formatSummary`, defaults, schema rendering, assertion/stub helpers, extension contracts
+  (`RunnerBackend`, `BackendFactory`, `BackendFactoryContext`, `RunRequest`, `RunResult`,
+  `BackendProvenance`, `ContainerRuntime`, `NodeVersionManager`, `RunDeps`/`RunnerDeps` seams)
+  and the concrete implementations needed to compose them.
+- Extension contracts are experimental until 1.0; internal modules (workspace, session, reaper,
+  run lifecycle, CLI wiring) are never re-exported, and deep imports are blocked by the
+  `exports` map. `runSmoke(config, deps)` remains the advanced/test seam.
+- The reaper worker is split into `src/reaper-entry.ts` (bundled as `reaper.js`); `launchReaper`
+  resolves it beside the current bundle (CJS output relies on tsdown's `import.meta.url` shim), so
+  bundling never triggers the reaper inside the library or CLI.
+- The `examples/e2e/cli/cli.yml` `api` task installs the packed tarball as a local stub and checks
+  ESM `import` + `runSmokehouse`, CJS `require` + `runSmokehouse`, NodeNext ESM/CJS declaration
+  resolution (`check.ts`/`check.cts`) and `moduleResolution: bundler` typechecking.
 
 ## Module map
 
@@ -657,7 +692,8 @@ package path). There is no drift check: the published artifact is always generat
 | `containerruntime.ts` | `ContainerRuntime` contract + Podman/Docker CLI adapter (probe, images, volumes, containers, exec, copy, labels)                                          |
 | `containerbackend.ts` | Container backend: shared runtime availability probe, runtime/image/cache/provisioning in `prepare`, per-run container execution, artifacts, `--keep`, abort |
 | `session.ts`          | Container session (UUID, lock, atomic journal, labels), stale session GC                                                                                  |
-| `reaper.ts`           | Detached parent-death reaper process/launcher for session containers                                                                                      |
+| `reaper.ts`           | Detached parent-death reaper logic/launcher for session containers                                                                                        |
+| `reaper-entry.ts`     | Dedicated reaper worker bundle entry (spawned as `dist/reaper.js` by `launchReaper`)                                                                      |
 | `runlifecycle.ts`     | Run temp layout (`workdir`/`stubs`/`global`/`logs`), run context/env creation, staged-file + step lifecycle helpers                                       |
 | `nodeversions.ts`     | Fetch Node release index/schedule; resolve `lts`/`latest`/numeric specs to concrete versions with dedupe                                                  |
 | `packagemanagers.ts`  | Fetch pnpm/Yarn registry metadata; resolve PM versions per Node against `engines.node`; binary paths                                                      |
@@ -671,19 +707,21 @@ package path). There is no drift check: the published artifact is always generat
 | `fs.ts`               | `WorkspaceFs` adapter over `node:fs` (+ `copyDir`)                                                                                                        |
 | `workspace.ts`        | Run env construction, stub materialization/injection into `package.json`, `npm install`/script/command runners, failure log, artifact collection, cleanup |
 | `runner.ts`           | Orchestration: resolve stubs, resolve effective backends, group/prepare/schedule runs with concurrency, collect outcomes, provenance, summary             |
+| `facade.ts`           | `runSmokehouse(options)`: config/env/variable loading, task filter, real `RunnerDeps` wiring, `{ outcomes, summary, ok }` result                              |
+| `index.ts`            | Curated public API exports for the npm package root entry                                                                                                 |
 | `clioptions.ts`       | CLI option spec (flags, placeholders, descriptions, completion hints), CLI commands, and `--help` rendering                                               |
 | `completions.ts`      | Render bash/zsh/fish completion scripts from the CLI option/command spec                                                                                  |
 | `schema.ts`           | Render the JSON Schema for `smokehouse.yml` from `configSchema` via `z.toJSONSchema`                                                                      |
 | `init.ts`             | Starter `smokehouse.yml` template and exclusive write (never overwrites)                                                                                  |
-| `cli.ts`              | Argument/env parsing, command dispatch, wiring real dependencies (`RunnerDeps`)                                                                           |
+| `cli.ts`              | Argument/env parsing, command dispatch, signal handling; delegates runs to `runSmokehouse`                                                                |
 | `log.ts`              | `Logger`                                                                                                                                                  |
 
 All external effects are injected through `RunnerDeps`: `WorkspaceFs`, `CommandRunner`,
 `NodeVersionManager`, `NodeReleaseIndex`, `PackageManagerVersionIndex`, `PeerVersionIndex`,
 `BackendFactory`, `availableParallelism`, `Logger`, `now`, `paths`, `baseEnv`, `keepRuns`.
-Real implementations are wired in `cli.ts`; unit tests use `memfs`, fake runners, fake
-backends, fake release/package-manager/peer indexes and scripted results, never the real
-filesystem, network, real spawns, or a real browser.
+Real implementations are wired in `facade.ts` (shared by the CLI and the programmatic API);
+unit tests use `memfs`, fake runners, fake backends, fake release/package-manager/peer indexes
+and scripted results, never the real filesystem, network, real spawns, or a real browser.
 
 Removed with this model: the `command`/`project`/`page` task types and their per-type
 lifecycles, the page contract (`smoke.done()`/`smoke.fail()`, static server, `build`/`serve`/
