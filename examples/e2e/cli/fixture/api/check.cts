@@ -7,6 +7,7 @@ import {
 	createLogger,
 	createNodeFs,
 	createTranscript,
+	defineConfig,
 	evaluateExpect,
 	formatSummary,
 	loadConfig,
@@ -32,6 +33,8 @@ import {
 	type RunSmokehouseOptions,
 	type RunSmokehouseResult,
 	type SmokeConfig,
+	type SmokeConfigFactory,
+	type SmokeConfigInput,
 	type WorkspaceFs,
 } from 'smokehouse';
 
@@ -78,8 +81,19 @@ type SampleVars = ConfigVariables;
 const summary: string = formatSummary([]);
 const schema: string = renderConfigSchema();
 const error: ConfigError = new ConfigError('x');
+const inputConfig: SmokeConfigInput = {
+	tasks: [{ name: 'app', run: 'echo hi' }],
+};
+const definedConfig: SmokeConfigInput = defineConfig(inputConfig);
+const definedFactory: SmokeConfigFactory = defineConfig(
+	async (env: Record<string, string | undefined>) => ({
+		tasks: [{ name: `task-${env.FLAG ?? 'none'}`, run: 'echo hi' }],
+	}),
+);
 
 void [
+	definedConfig,
+	definedFactory,
 	assertion,
 	run,
 	log,

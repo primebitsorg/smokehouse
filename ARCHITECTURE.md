@@ -41,9 +41,26 @@ Consequences of that thesis:
 | **Output artifacts** | Files the example writes (test results, reports, coverage), copied to `$SMOKE_OUT`                                                   |
 | **Matrix**           | All runs expanded from tasks × matrix × Node versions × pm targets × peer combinations, in declaration order                         |
 
-## Manifest (`smokehouse.yml`)
+## Config file (`smokehouse.*`)
 
-Located at `$SMOKE_SRC/smokehouse.yml` (default `/mnt/smokehouse/src/smokehouse.yml`); overridden by `--config`.
+Without `--config`, smokehouse discovers a config file in `--src` (default
+`/mnt/smokehouse/src`) probing extensions in exact order: TypeScript
+`smokehouse.mts` → `smokehouse.ts` → `smokehouse.cts`, JavaScript `smokehouse.mjs` →
+`smokehouse.js` → `smokehouse.cjs`, YAML `smokehouse.yml`, JSON `smokehouse.json` (first existing
+wins; other matches are reported as ignored; none found lists the searched names in order).
+`--config <path>` skips discovery and selects an explicit supported file (`.yaml` is rejected
+with the supported extension list).
+
+YAML keeps the existing parser; JSON is strict `JSON.parse`; JS/TS modules export a config object
+or a sync/async factory `(env) => config` (called once before planning with the process
+environment). JS/TS load via a lazily imported [jiti](https://github.com/unjs/jiti) loader
+(`tsconfigPaths`, `alias: { smokehouse: <running package entry> }`, `fsCache: false`) so local TS
+helper imports and `import { defineConfig } from 'smokehouse'` work from read-only mounts,
+global/Docker installs and npx without a local devDependency. Every produced object goes through
+the same `validateConfig` zod normalization; errors are labelled with the config file path.
+`defineConfig` is a typing-only identity helper (`SmokeConfigInput`/`SmokeConfigFactory` derived
+from `configSchema`). JS/TS configs execute arbitrary trusted project code in the CLI process;
+task isolation/backends are unaffected.
 
 ```yaml
 node: [lts, 22] # Node specs: numeric, 'lts' (all active LTS lines) or 'latest'; default ['22']
@@ -612,7 +629,7 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 
 | Flag / env                    | Default                     | Meaning                                               |
 | ----------------------------- | --------------------------- | ----------------------------------------------------- |
-| `--config <path>`             | `$SMOKE_SRC/smokehouse.yml` | Manifest path                                         |
+| `--config <path>`             | discovered in `$SMOKE_SRC`  | Explicit config file (JS/TS/YAML/JSON); skipped discovery when omitted |
 | `--src <dir>` / `SMOKE_SRC`   | `/mnt/smokehouse/src`       | Read-only source mount                                |
 | `--out <dir>` / `SMOKE_OUT`   | `/mnt/smokehouse/out`       | Writable output directory (artifacts)                 |
 | `--runs <dir>` / `SMOKE_RUNS` | `/tmp/smokehouse`           | Workspace root                                        |
@@ -681,7 +698,8 @@ not per-source modules: `index.js` (ESM) + `index.d.ts`, `index.cjs` (CJS) + `in
 | Module                | Responsibility                                                                                                                                            |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `errors.ts`           | `ConfigError`                                                                                                                                             |
-| `config.ts`           | Parse YAML, validate/normalize with zod (incl. `backends`/`policy`/task backend+overrides, `env`/`envFile`; structural template checks)                 |
+| `config.ts`           | Parse YAML, validate/normalize with zod (incl. `backends`/`policy`/task backend+overrides, `env`/`envFile`; structural template checks); `defineConfig`, `SmokeConfigInput`/factory types |
+| `configloader.ts`     | Config discovery order (`mts→ts→cts→mjs→js→cjs→yml→json`), explicit `--config`, YAML/JSON parsing, jiti JS/TS module/factory loading, ignored-candidate reporting |
 | `containerdefaults.ts`| Default container image and cache paths shared by `config.ts` and the built-in container backend                          |
 | `envfile.ts`          | Dotenv content parsing (path/line errors) and env-file reading through `WorkspaceFs`                                                                      |
 | `variables.ts`        | Env source loading (`envFile`/`--env-files`/`.env`/ambient/`--env`), precedence resolution into per-task `vars`/`env`, template-name validation           |
@@ -707,7 +725,7 @@ not per-source modules: `index.js` (ESM) + `index.d.ts`, `index.cjs` (CJS) + `in
 | `fs.ts`               | `WorkspaceFs` adapter over `node:fs` (+ `copyDir`)                                                                                                        |
 | `workspace.ts`        | Run env construction, stub materialization/injection into `package.json`, `npm install`/script/command runners, failure log, artifact collection, cleanup |
 | `runner.ts`           | Orchestration: resolve stubs, resolve effective backends, group/prepare/schedule runs with concurrency, collect outcomes, provenance, summary             |
-| `facade.ts`           | `runSmokehouse(options)`: config/env/variable loading, task filter, real `RunnerDeps` wiring, `{ outcomes, summary, ok }` result                              |
+| `facade.ts`           | `runSmokehouse(options)`: config discovery/loading (YAML/JSON/JS/TS), env/variable loading, task filter, real `RunnerDeps` wiring, `{ outcomes, summary, ok }` result |
 | `index.ts`            | Curated public API exports for the npm package root entry                                                                                                 |
 | `clioptions.ts`       | CLI option spec (flags, placeholders, descriptions, completion hints), CLI commands, and `--help` rendering                                               |
 | `completions.ts`      | Render bash/zsh/fish completion scripts from the CLI option/command spec                                                                                  |

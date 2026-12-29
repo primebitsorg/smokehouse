@@ -1,0 +1,12 @@
+# Dynamic JavaScript config: an async factory receives the runner environment
+# and generates the config at load time.
+node: 22
+
+tasks:
+  - name: dynamic-config
+    run:
+      - command: CONFIG_MARKER=from-env smokehouse --config "$SMOKE_SRC/e2e/features/fixtures/config-dynamic/smokehouse.mjs" --src "$SMOKE_SRC/e2e/features/fixtures/config-dynamic" --out "$SMOKE_WORK/config-out" --runs "$SMOKE_WORK/config-runs"
+        expect:
+          all:
+            - contains: "dynamic-marker=from-env"
+            - contains: "PASS dynamic-config @ node"

@@ -19,6 +19,7 @@ describe('programmatic API exports', () => {
 			'createLogger',
 			'createNodeFs',
 			'createTranscript',
+			'defineConfig',
 			'evaluateExpect',
 			'formatSummary',
 			'loadConfig',

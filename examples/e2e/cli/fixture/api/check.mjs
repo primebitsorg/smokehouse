@@ -7,6 +7,7 @@ import {
 	DEFAULT_NODE_VERSION,
 	createBackendFactory,
 	createLogger,
+	defineConfig,
 	formatSummary,
 	loadConfig,
 	normalizeOutput,
@@ -25,6 +26,8 @@ assert(normalizeOutput('\u001b[31mred\u001b[0m\r\n') === 'red\n', 'normalizeOutp
 assert(formatSummary([]) === 'Summary: 0 passed, 0 failed (of 0)', 'formatSummary');
 assert(renderConfigSchema().includes('"tasks"'), 'renderConfigSchema');
 assert(loadConfig('tasks:\n  - name: app\n    run: echo hi\n').tasks.length === 1, 'loadConfig');
+const definedConfig = { tasks: [{ name: 'defined', run: 'echo hi' }] };
+assert(defineConfig(definedConfig) === definedConfig, 'defineConfig');
 
 const tempRoot = mkdtempSync(path.join(tmpdir(), 'smokehouse-api-'));
 try {

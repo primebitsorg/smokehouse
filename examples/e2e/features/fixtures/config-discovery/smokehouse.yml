@@ -1,0 +1,5 @@
+node: 22
+tasks:
+  - name: discovery-yaml
+    run:
+      - command: echo discovery-yaml-ignored

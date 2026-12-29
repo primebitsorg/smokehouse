@@ -16,8 +16,10 @@ export {
 	DEFAULT_CONTAINER_IMAGE,
 	DEFAULT_NODE_VERSION,
 	DEFAULT_TIMEOUT_MS,
+	defineConfig,
 	loadConfig,
 	type BackendConfig,
+	type ConfigEnvironment,
 	type BackendOverride,
 	type BackendPolicySpec,
 	type ContainerBackendConfig,
@@ -40,10 +42,13 @@ export {
 	type PeerSpec,
 	type RegexSpec,
 	type SmokeConfig,
+	type SmokeConfigFactory,
+	type SmokeConfigInput,
 	type StepSpec,
 	type Task,
 } from './config.js';
 export type { ContainerRuntime as ContainerRuntimePreference } from './config.js';
+export type { ConfigModuleLoader, ConfigFormat } from './configloader.js';
 
 export { ConfigError } from './errors.js';
 

@@ -5,10 +5,13 @@ import { createBackendFactory } from './backendfactory.js';
 import type { BackendFactory } from './backend.js';
 import { SpawnCommandRunner, type CommandRunner } from './command.js';
 import { loadConfig, type SmokeConfig } from './config.js';
+import {
+	loadSmokehouseConfig,
+	type ConfigModuleLoader,
+} from './configloader.js';
 import type { BackendFactoryOptions } from './containerbackend.js';
 import { ConfigError } from './errors.js';
 import { createNodeFs, type WorkspaceFs } from './fs.js';
-import { MANIFEST_FILE_NAME } from './init.js';
 import { createLogger, type Logger } from './log.js';
 import {
 	fetchJson as fetchNodeJson,
@@ -38,7 +41,12 @@ export type RunSmokehouseLog = Logger | ((text: string) => void);
 export type RunSmokehouseConfigInput =
 	| { config: SmokeConfig; manifest?: never; configPath?: never }
 	| { manifest: string; config?: never; configPath?: never }
-	| { configPath?: string; config?: never; manifest?: never };
+	| {
+			/** Explicit config file; omitted discovers `smokehouse.<ext>` in `srcDir`. */
+			configPath?: string;
+			config?: never;
+			manifest?: never;
+	  };
 
 export type RunSmokehouseCommonOptions = {
 	/** Repository root mounted as `$SMOKE_SRC`; default `SMOKE_SRC` or cwd. */
@@ -71,6 +79,8 @@ export type RunSmokehouseCommonOptions = {
 	backends?: BackendFactory;
 	/** Options for the built-in backend factory (container runtime, reaper, cache flags). */
 	backendOptions?: BackendFactoryOptions;
+	/** Module loader seam for JS/TS config files (tests and embedding). */
+	configModuleLoader?: ConfigModuleLoader;
 	fs?: WorkspaceFs;
 	runner?: CommandRunner;
 	nodevm?: NodeVersionManager;
@@ -130,6 +140,7 @@ export async function runSmokehouse(
 	}
 
 	const env = options.env ?? process.env;
+	const log = resolveLogger(options.log);
 	const fs = options.fs ?? createNodeFs();
 	const srcDir = options.srcDir ?? env.SMOKE_SRC ?? process.cwd();
 	const outDir =
@@ -148,10 +159,20 @@ export async function runSmokehouse(
 		config = loadConfig(manifestInput);
 		manifestDir = options.manifestDir ?? srcDir;
 	} else {
-		const configPath =
-			configPathInput ?? path.posix.join(srcDir, MANIFEST_FILE_NAME);
-		config = loadConfig(await fs.readText(configPath));
-		manifestDir = options.manifestDir ?? path.dirname(configPath);
+		const loaded = await loadSmokehouseConfig({
+			fs,
+			srcDir,
+			configPath: configPathInput ?? null,
+			env,
+			loadModule: options.configModuleLoader,
+		});
+		config = loaded.config;
+		manifestDir = options.manifestDir ?? path.dirname(loaded.path);
+		if (loaded.ignored.length > 0) {
+			log.line(
+				`config: using ${path.posix.basename(loaded.path)} (ignored: ${loaded.ignored.join(', ')})`,
+			);
+		}
 	}
 
 	const sources = await loadEnvSources(config, {
@@ -210,7 +231,7 @@ export async function runSmokehouse(
 			pmDir: env.SMOKE_PM_DIR ?? defaultPmDir(env),
 		},
 		baseEnv: env,
-		log: resolveLogger(options.log),
+		log,
 		now,
 		keepRuns: options.keep ?? false,
 		signal: options.signal,

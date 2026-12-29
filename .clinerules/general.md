@@ -84,9 +84,17 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   without `PATH` cannot resolve `/usr/local/bin/fnm` (`spawn fnm ENOENT`). Hence
   `FnmNodeVersionManager` takes `baseEnv` in its constructor and `resolvePackages` /
   `readPackageIdentity` take `env`.
-- Manifest is `smokehouse.yml` at the mount root (`$SMOKE_SRC/smokehouse.yml`, default `/mnt/smokehouse/src`), parsed
-  with `yaml`, validated/normalized with `zod` (`src/config.ts`); **strict** (unknown keys
-  rejected), paths relative without `..`, a task needs `scripts` or `run`. One flat task shape:
+- Config file: discovery in `--src` probes `smokehouse.mts → .ts → .cts → .mjs → .js → .cjs → .yml → .json`
+  (first existing wins; ignored candidates reported; none found lists searched names); explicit
+  `--config <path>` skips discovery (`.yaml` unsupported); YAML/JSON/JS/TS all go through the same
+  zod validation/normalization (`src/config.ts`, `src/configloader.ts`). JS/TS default export is
+  an object or sync/async factory `(env) => config` called once with the process env, loaded via a
+  lazily imported `jiti` runtime dependency (`tsconfigPaths`, alias `smokehouse` to the running
+  entry so global/Docker/npx configs need no local devDependency; local helper imports work);
+  JS/TS execute trusted project code in the CLI process. `defineConfig` is a typing-only identity
+  helper exported from the root; `SmokeConfigInput`/`SmokeConfigFactory` derive from
+  `configSchema`; `ConfigModuleLoader` on facade options is the unit-test seam. **Strict**
+  (unknown keys rejected), paths relative without `..`, a task needs `scripts` or `run`. One flat task shape:
   `name`, `dir?`, `packages?`, `scripts?`, `run?`, `artifacts?`, `node?`, `timeoutMs?`;
   `scripts`/`run` accept a string or a list. Node specs are numeric (`22`, `22.12.3`, optional
   `v`), `latest` (newest release) or `lts` (newest patch of every active LTS line); resolved to
@@ -242,7 +250,9 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `FnmNodeVersionManager` (`src/nodevm.ts`).
 - Modules: `facade.ts` (`runSmokehouse` facade + real `RunnerDeps` wiring), `index.ts` (curated
   public API exports), `errors.ts` (`ConfigError`), `config.ts` (schema+normalize incl.
-  backends/policy/overrides), `containerdefaults.ts` (default container image + cache
+  backends/policy/overrides; `validateConfig`, `defineConfig`, config input types),
+  `configloader.ts` (ordered config discovery, explicit `--config`, YAML/JSON parse, lazy jiti
+  JS/TS loading/factories, ignored-candidate reporting), `containerdefaults.ts` (default container image + cache
   paths), `policy.ts` (effective backend, built-in host/container configs, override merge,
   validation, config key, implicit flag), `backend.ts` (backend contract/types, availability
   type), `backendfactory.ts` (default preference order, candidate selection + no-backend

@@ -1,0 +1,14 @@
+{
+	"node": 22,
+	"tasks": [
+		{
+			"name": "json-config",
+			"run": [
+				{
+					"command": "echo json-config-ok",
+					"expect": { "contains": "json-config-ok" }
+				}
+			]
+		}
+	]
+}

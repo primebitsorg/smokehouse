@@ -21,7 +21,7 @@ describe('parseCliArgs', () => {
 		).toMatchObject({
 			command: 'run',
 			completionShell: null,
-			configPath: '/repo/smokehouse.yml',
+			configPath: null,
 			configSpecified: false,
 			srcDir: '/repo',
 			outDir: '/dist-out',
