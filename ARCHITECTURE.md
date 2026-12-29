@@ -64,7 +64,7 @@ matrix: # optional custom matrix dimensions, default {}
   bundler: [vite, esbuild, webpack]
   db: [sqlite, postgres]
 
-backends: # optional named execution backends; built-in default is host
+backends: # optional named backends; built-in names: host (reserved) and container
   local: { type: host }
   containers:
     type: container
@@ -83,9 +83,11 @@ backends: # optional named execution backends; built-in default is host
       browsers: /var/cache/smokehouse/browsers
     # cache: false
     mounts: [] # optional extra volume/host mounts
+  # container: # optional; overrides the built-in container backend defaults
+  #   type: container
 
 policy: # optional global execution policy
-  backend: local
+  backend: containers # host | container | a declared name; omitted → auto-select
   overrides: {} # partial backend config (shallow top-level replacement)
 
 tasks: # non-empty; declaration order is run order
@@ -138,10 +140,12 @@ args?, ignoreScripts?, onIncompatible? }`; `version` is rejected for `npm` (npm 
 - `timeoutMs` is a positive integer; `install` is `'local' | 'global'`.
 - Package strings are a shorthand for `{ file, install: 'local' }`.
 - `backends` maps backend names (`[A-Za-z0-9._-]+`, not `.`/`..`; `host` is reserved for
-  the built-in host backend) to `{ type: host }` or `{ type: container, runtime?,
-concurrency?, environment?, network?, limits?, cache?, mounts? }`; unknown keys are
-  rejected. `policy` is `{ backend?, overrides? }`; task `backend` selects a backend name
-  and task `overrides` is a partial backend config (no `type` key).
+  the built-in host backend; `container` is the built-in container backend, which a
+  `backends.container` entry may override with `type: container`) to `{ type: host }` or
+  `{ type: container, runtime?, concurrency?, environment?, network?, limits?, cache?,
+  mounts? }`; unknown keys are rejected. `policy` is `{ backend?, overrides? }`; `backend`
+  may be `host`, `container` or a declared name; task `backend` selects a backend name and
+  task `overrides` is a partial backend config (no `type` key).
 - Overrides replace top-level backend config keys shallowly (nested objects such as
   `environment`, `limits`, `cache` are replaced wholesale). Naming a different `backend`
   at a scope starts from that definition and drops inherited overrides; naming the same
@@ -150,7 +154,8 @@ concurrency?, environment?, network?, limits?, cache?, mounts? }`; unknown keys 
   `network: pasta`; cache and mount paths must be distinct absolute container paths.
 - Container defaults: `runtime: podman`, `concurrency: 1`, environment image
   `DEFAULT_CONTAINER_IMAGE` (`ghcr.io/primebitsorg/smokehouse-worker:latest`), runtime-default
-  network, null limits, cache enabled with the paths above, empty mounts.
+  network, null limits, cache enabled with the paths above, empty mounts. The built-in
+  `container` backend uses `runtime: auto` with these defaults when it is not declared.
 
 ### Package manager targets (`pm`)
 
@@ -260,11 +265,27 @@ tasks:
 The runner plans runs exactly as before (`task → matrix → node → pm → peers`) and then
 executes each run through a `RunnerBackend` selected per task:
 
-- Resolution scopes are built-in default (`host`) → global `policy` → task `backend` /
-  `overrides`. Overrides shallow-replace top-level keys; a backend switch resets inherited
-  overrides. Every scope is validated, so an invalid policy override fails even when tasks
-  switch away. The effective backend is identified by a config key derived from its name
-  and normalized config.
+- Resolution scopes are built-in defaults (`host` and `container`; a declared
+  `backends.container` overrides the built-in container config) → global `policy` → task
+  `backend` / `overrides`. Overrides shallow-replace top-level keys; a backend switch resets
+  inherited overrides. Every scope is validated, so an invalid policy override fails even
+  when tasks switch away. The effective backend is identified by a config key derived from
+  its name and normalized config.
+- Tasks with no backend selection and no overrides are implicit: before any run the runner
+  asks the built-in candidates through each backend's `checkAvailability` in
+  `DEFAULT_BACKEND_PREFERENCE` order (`host`, then `container` — the constant in
+  `src/backendfactory.ts` is the only knob), and uses the first available candidate for all
+  implicit tasks, logged once as `backend: <name> (auto-selected)`. Explicit selections skip
+  auto-selection. A selected backend that fails later in `prepare`/run never falls back to
+  the next candidate. When no candidate is available, the run fails before any task with a
+  `ConfigError` listing every candidate's reason and `Install:` guidance (header
+  `no usable execution backend (checked: host, container)`, then one `name:` block per
+  candidate).
+- Availability is owned by each backend (`RunnerBackend.checkAvailability`): `host` checks
+  `fnm`, `bash` and `tar` on `PATH` (Node.js itself comes from the CLI runtime); `container`
+  reuses the runtime probe policy (usable rootless podman, or docker, per
+  `runtime: podman | docker | auto`). Both `prepare` methods gate on the same check and throw
+  the remediation text for explicitly selected backends too.
 - `host` executes in the CLI environment (current lifecycle), is serial-only
   (`concurrency: 1`), and rejects container-only options.
 - `container` executes each run in one ephemeral rootless container (own network
@@ -331,7 +352,10 @@ executes each run through a `RunnerBackend` selected per task:
     design (`--cap-drop=ALL --security-opt=no-new-privileges` breaks rootless uid mapping). The
     container-backend manifests use the worker image (`src/Dockerfile.worker`, the
     `DEFAULT_CONTAINER_IMAGE` default) built locally and loaded into nested Podman
-    (`docker save ... | podman load`), either by name or extended through a Containerfile. All
+    (`docker save ... | podman load`), either by name or extended through a Containerfile; the
+    built-in `container` backend selection is covered with no declaration
+    (`builtin-container.yml`) and with a declared `backends.container` override
+    (`container-override.yml`). All
     host-backend self-tests (including the named host backend selection in
     `examples/e2e/features/backends.yml`) run inside the default `smoke` service (Docker is the
     isolation boundary there); nothing from `examples/` executes on the host.
@@ -342,8 +366,9 @@ executes each run through a `RunnerBackend` selected per task:
   order stays declaration order regardless of completion order; a failed run never stops
   others. Abort broadcasts to all backends and dispose always runs.
 - Backend provenance (name, kind, runtime, config key, and image data for containers) is
-  recorded on `RunOutcome.provenance`; a `backend: …` log line is emitted only when
-  explicit backend config is used, keeping default logs unchanged.
+  recorded on `RunOutcome.provenance`; a `backend: backend <name>, kind …` provenance line is
+  emitted only when explicit backend config is used, while implicit runs log the single
+  `backend: <name> (auto-selected)` selection line.
 
 ### Output assertions (`expect`)
 
@@ -551,12 +576,13 @@ package path). There is no drift check: the published artifact is always generat
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `errors.ts`           | `ConfigError`                                                                                                                                             |
 | `config.ts`           | Parse YAML, validate/normalize with zod (incl. `backends`/`policy`/task backend+overrides)                                                                |
-| `policy.ts`           | Effective backend resolution (policy/task scopes, shallow override, switch reset), validation, config keys                                                |
-| `backend.ts`          | `RunnerBackend` contract, capabilities, `RunRequest`/`RunResult`, provenance, backend factory types                                                       |
-| `backendfactory.ts`   | Build backends from effective config (host or container with injected runtime/reaper options)                                                             |
-| `hostbackend.ts`      | Host backend: prepare (Node/pm provisioning) and execute (shared lifecycle, artifacts, cleanup)                                                           |
+| `containerdefaults.ts`| Default container image and cache paths shared by `config.ts` and the built-in container backend                          |
+| `policy.ts`           | Effective backend resolution (built-in host/container configs, policy/task scopes, shallow override, switch reset, implicit flag), validation, config keys |
+| `backend.ts`          | `RunnerBackend` contract, capabilities, availability type, `RunRequest`/`RunResult`, provenance, backend factory types                                     |
+| `backendfactory.ts`   | Default preference order, built-in candidate selection + no-usable-backend error; build backends from effective config (host or container)                |
+| `hostbackend.ts`      | Host backend: availability check (fnm/bash/tar), prepare (Node/pm provisioning) and execute (shared lifecycle, artifacts, cleanup)                          |
 | `containerruntime.ts` | `ContainerRuntime` contract + Podman/Docker CLI adapter (probe, images, volumes, containers, exec, copy, labels)                                          |
-| `containerbackend.ts` | Container backend: runtime/image/cache/provisioning in `prepare`, per-run container execution, artifacts, `--keep`, abort                                 |
+| `containerbackend.ts` | Container backend: shared runtime availability probe, runtime/image/cache/provisioning in `prepare`, per-run container execution, artifacts, `--keep`, abort |
 | `session.ts`          | Container session (UUID, lock, atomic journal, labels), stale session GC                                                                                  |
 | `reaper.ts`           | Detached parent-death reaper process/launcher for session containers                                                                                      |
 | `runlifecycle.ts`     | Run temp layout (`workdir`/`stubs`/`global`/`logs`), run context/env creation, staged-file + step lifecycle helpers                                       |

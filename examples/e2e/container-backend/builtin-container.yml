@@ -1,0 +1,20 @@
+# Built-in `container` backend selected by name with no `backends:` block:
+# `policy.backend: container` resolves the built-in container defaults
+# (runtime auto, worker image, cache volumes) and the policy override pins the
+# locally built worker image loaded into nested Podman by
+# `make e2e-container-backend`.
+# Run alone with `make e2e-container-config CONFIG=e2e/container-backend/builtin-container.yml`.
+node: 22
+
+policy:
+  backend: container
+  overrides:
+    environment:
+      image: localhost/smokehouse-worker:local
+
+tasks:
+  - name: builtin-container
+    run:
+      - command: node --version
+        expect:
+          contains: "v22"

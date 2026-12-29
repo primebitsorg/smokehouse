@@ -10,7 +10,9 @@ import {
 import {
 	backendConfigKey,
 	BUILTIN_HOST_CONFIG,
+	builtinContainerBackendConfig,
 	canonicalBackendConfig,
+	resolveBuiltinBackendConfig,
 	resolveEffectiveBackend,
 } from './policy.js';
 
@@ -281,5 +283,146 @@ tasks:
 		});
 		expect(effective.name).toBe('host');
 		expect(effective.config).toEqual(BUILTIN_HOST_CONFIG);
+		expect(effective.implicit).toBe(false);
+	});
+
+	it('marks only the untouched built-in default as implicit', () => {
+		const implicit = resolveTask(
+			`tasks:
+  - name: plain
+    run: echo hi
+`,
+			'plain',
+		);
+		expect(implicit.implicit).toBe(true);
+
+		const policySelected = resolveTask(
+			`policy:
+  backend: host
+tasks:
+  - name: plain
+    run: echo hi
+`,
+			'plain',
+		);
+		expect(policySelected.implicit).toBe(false);
+
+		const taskSelected = resolveTask(
+			`tasks:
+  - name: plain
+    backend: host
+    run: echo hi
+`,
+			'plain',
+		);
+		expect(taskSelected.implicit).toBe(false);
+
+		const overridden = resolveTask(
+			`tasks:
+  - name: plain
+    overrides:
+      concurrency: 1
+    run: echo hi
+`,
+			'plain',
+		);
+		expect(overridden.implicit).toBe(false);
+
+		const policyOverridden = resolveTask(
+			`policy:
+  overrides:
+    concurrency: 1
+tasks:
+  - name: plain
+    run: echo hi
+`,
+			'plain',
+		);
+		expect(policyOverridden.implicit).toBe(false);
+	});
+
+	it('resolves the built-in container backend without a declaration', () => {
+		const files = `policy:
+  backend: container
+tasks:
+  - name: inherited
+    run: echo hi
+  - name: selected
+    backend: container
+    run: echo hi
+`;
+		const expected = builtinContainerBackendConfig();
+		const inherited = resolveTask(files, 'inherited');
+		expect(inherited.name).toBe('container');
+		expect(inherited.config).toEqual(expected);
+		expect(inherited.configKey).toBe(
+			backendConfigKey('container', expected),
+		);
+		expect(inherited.implicit).toBe(false);
+
+		const selected = resolveTask(files, 'selected');
+		expect(selected.name).toBe('container');
+		expect(selected.config).toEqual(expected);
+	});
+
+	it('lets a declared container backend override the built-in one', () => {
+		const files = `backends:
+  container:
+    type: container
+    runtime: docker
+    concurrency: 3
+    environment:
+      image: registry.example/runner:1
+policy:
+  backend: container
+tasks:
+  - name: inherited
+    run: echo hi
+  - name: overridden
+    overrides:
+      concurrency: 4
+    run: echo hi
+`;
+		const inherited = resolveTask(files, 'inherited');
+		expect(inherited.name).toBe('container');
+		expect(inherited.config).toMatchObject({
+			type: 'container',
+			runtime: 'docker',
+			concurrency: 3,
+			environment: { kind: 'image', image: 'registry.example/runner:1' },
+		});
+
+		const overridden = resolveTask(files, 'overridden');
+		expect(overridden.config).toMatchObject({ concurrency: 4 });
+
+		const config = loadConfig(files);
+		expect(resolveBuiltinBackendConfig(config.backends, 'container')).toEqual(
+			inherited.config,
+		);
+	});
+
+	it('validates overrides applied to the built-in container backend', () => {
+		expect(() =>
+			loadConfig(`policy:
+  backend: container
+  overrides:
+    runtime: podman
+    network: bridge
+tasks:
+  - name: a
+    run: echo hi
+`),
+		).toThrow('requires runtime "docker"');
+	});
+
+	it('lists both built-in backends in unknown-backend errors', () => {
+		expect(() =>
+			loadConfig(`policy:
+  backend: missing
+tasks:
+  - name: a
+    run: echo hi
+`),
+		).toThrow('declared: host, container');
 	});
 });

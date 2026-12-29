@@ -543,7 +543,7 @@ tasks:
 		);
 		await expect(
 			rootfulHarness.backend.prepare([], { log: rootfulHarness.log }),
-		).rejects.toThrow('podman must run rootless');
+		).rejects.toThrow('rootless mode is required');
 
 		const broken = createRuntimeFactory({
 			podman: {
@@ -568,7 +568,143 @@ tasks:
 		const brokenHarness = createHarness(manifest, {}, broken.factory);
 		await expect(
 			brokenHarness.backend.prepare([], { log: brokenHarness.log }),
-		).rejects.toThrow('No usable container runtime');
+		).rejects.toThrow(
+			'podman is not usable: missing podman; docker is not usable: missing docker',
+		);
+	});
+});
+
+describe('ContainerBackend — availability', () => {
+	it('reports available when a rootless podman is usable', async () => {
+		const podman = createRuntimeFactory({ podman: { kind: 'podman' } });
+		const harness = createHarness(MANIFEST, APP_FILES, podman.factory);
+
+		await expect(harness.backend.checkAvailability()).resolves.toEqual({
+			available: true,
+		});
+		expect(podman.created.get('podman')?.calls.probes).toEqual(['podman']);
+	});
+
+	it('reports rootless guidance when podman runs rootful', async () => {
+		const rootful = createRuntimeFactory({
+			podman: {
+				kind: 'podman',
+				probe: () => ({
+					usable: true,
+					rootless: false,
+					version: '5.0.0',
+					reason: null,
+				}),
+			},
+		});
+		const manifest = `backends:
+  boxed:
+    type: container
+    runtime: podman
+tasks:
+  - name: app
+    backend: boxed
+    run: echo hi
+`;
+		const harness = createHarness(manifest, {}, rootful.factory);
+
+		await expect(harness.backend.checkAvailability()).resolves.toEqual({
+			available: false,
+			reason: 'podman is not usable: rootless mode is required',
+			install:
+				'rootless Podman (podman, passt, fuse-overlayfs, uidmap) or Docker and rerun.',
+		});
+	});
+
+	it('selects docker under runtime auto when podman is unusable', async () => {
+		const auto = createRuntimeFactory({
+			podman: {
+				kind: 'podman',
+				probe: () => ({
+					usable: false,
+					rootless: false,
+					version: null,
+					reason: 'Error: spawn podman ENOENT',
+				}),
+			},
+			docker: {
+				kind: 'docker',
+				probe: () => ({
+					usable: true,
+					rootless: false,
+					version: '27.0.0',
+					reason: null,
+				}),
+			},
+		});
+		const manifest = `backends:
+  boxed:
+    type: container
+    runtime: auto
+tasks:
+  - name: app
+    backend: boxed
+    run: echo hi
+`;
+		const harness = createHarness(manifest, {}, auto.factory);
+
+		await expect(harness.backend.checkAvailability()).resolves.toEqual({
+			available: true,
+		});
+		expect(auto.created.get('podman')?.calls.probes).toEqual(['podman']);
+		expect(auto.created.get('docker')?.calls.probes).toEqual(['docker']);
+	});
+
+	it('reports every runtime failure under runtime auto', async () => {
+		const broken = createRuntimeFactory({
+			podman: {
+				kind: 'podman',
+				probe: () => ({
+					usable: true,
+					rootless: false,
+					version: '5.0.0',
+					reason: null,
+				}),
+			},
+			docker: {
+				kind: 'docker',
+				probe: () => ({
+					usable: false,
+					rootless: false,
+					version: null,
+					reason: 'Error: spawn docker ENOENT',
+				}),
+			},
+		});
+		const manifest = `backends:
+  boxed:
+    type: container
+    runtime: auto
+tasks:
+  - name: app
+    backend: boxed
+    run: echo hi
+`;
+		const harness = createHarness(manifest, {}, broken.factory);
+
+		await expect(harness.backend.checkAvailability()).resolves.toEqual({
+			available: false,
+			reason:
+				'podman is not usable: rootless mode is required; docker is not available',
+			install:
+				'rootless Podman (podman, passt, fuse-overlayfs, uidmap) or Docker and rerun.',
+		});
+	});
+
+	it('reuses the availability probe in prepare', async () => {
+		const podman = createRuntimeFactory({ podman: { kind: 'podman' } });
+		const harness = createHarness(MANIFEST, APP_FILES, podman.factory);
+
+		await harness.backend.checkAvailability();
+		await harness.backend.prepare([], { log: harness.log });
+
+		expect(podman.created.get('podman')?.calls.probes).toEqual(['podman']);
+		await harness.backend.dispose();
 	});
 });
 

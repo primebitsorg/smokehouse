@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import type {
+	BackendAvailability,
 	BackendCapabilities,
 	BackendExecuteOptions,
 	BackendFactoryContext,
@@ -78,6 +79,13 @@ const IMAGE_PULL_TIMEOUT_MS = 600_000;
 const IMAGE_BUILD_TIMEOUT_MS = 900_000;
 const CACHE_KINDS = ['fnm', 'pm', 'npm', 'xdg', 'browsers'] as const;
 type CacheKind = (typeof CACHE_KINDS)[number];
+
+const CONTAINER_INSTALL_GUIDE =
+	'rootless Podman (podman, passt, fuse-overlayfs, uidmap) or Docker and rerun.';
+
+type RuntimeAvailability =
+	| { available: true; runtime: ContainerRuntime; name: ContainerRuntimeName }
+	| { available: false; reason: string };
 
 const createContainerRunPaths = (
 	paths: RunnerPaths,
@@ -170,6 +178,8 @@ export class ContainerBackend implements RunnerBackend {
 	private runtime: ContainerRuntime | null = null;
 
 	private runtimeName: ContainerRuntimeName | null = null;
+
+	private runtimeAvailability: RuntimeAvailability | null = null;
 
 	private imageRef: string | null = null;
 
@@ -300,9 +310,37 @@ export class ContainerBackend implements RunnerBackend {
 		}
 	}
 
-	private async resolveRuntime(
+	public async checkAvailability(
 		signal?: AbortSignal,
-	): Promise<{ runtime: ContainerRuntime; name: ContainerRuntimeName }> {
+	): Promise<BackendAvailability> {
+		const resolution = await this.resolveRuntimeAvailability(signal);
+		if (resolution.available) {
+			return { available: true };
+		}
+		return {
+			available: false,
+			reason: resolution.reason,
+			install: CONTAINER_INSTALL_GUIDE,
+		};
+	}
+
+	private async resolveRuntimeAvailability(
+		signal?: AbortSignal,
+	): Promise<RuntimeAvailability> {
+		if (this.runtimeAvailability !== null) {
+			return this.runtimeAvailability;
+		}
+		const resolution = await this.detectRuntimeAvailability(signal);
+		if (signal?.aborted) {
+			return resolution;
+		}
+		this.runtimeAvailability = resolution;
+		return resolution;
+	}
+
+	private async detectRuntimeAvailability(
+		signal?: AbortSignal,
+	): Promise<RuntimeAvailability> {
 		const attempt = async (name: ContainerRuntimeName) => {
 			const runtime = this.runtimeFactory(name, {
 				runner: this.context.runner,
@@ -311,12 +349,21 @@ export class ContainerBackend implements RunnerBackend {
 			const probe = await runtime.probe(this.operationOptions(signal));
 			return { runtime, probe };
 		};
+		const describeFailure = (
+			name: ContainerRuntimeName,
+			reason: string | null,
+		): string => {
+			if (reason !== null && reason.includes('ENOENT')) {
+				return `${name} is not available`;
+			}
+			return `${name} is not usable: ${reason ?? 'not usable'}`;
+		};
 		const podmanFailure = (probe: RuntimeProbe): string | null => {
 			if (!probe.usable) {
-				return probe.reason ?? 'not usable';
+				return describeFailure('podman', probe.reason);
 			}
 			if (!probe.rootless) {
-				return 'podman must run rootless';
+				return 'podman is not usable: rootless mode is required';
 			}
 			return null;
 		};
@@ -324,31 +371,33 @@ export class ContainerBackend implements RunnerBackend {
 			const { runtime, probe } = await attempt('podman');
 			const failure = podmanFailure(probe);
 			if (failure !== null) {
-				throw new Error(`Container runtime podman is not usable: ${failure}`);
+				return { available: false, reason: failure };
 			}
-			return { runtime, name: 'podman' };
+			return { available: true, runtime, name: 'podman' };
 		}
 		if (this.config.runtime === 'docker') {
 			const { runtime, probe } = await attempt('docker');
 			if (!probe.usable) {
-				throw new Error(
-					`Container runtime docker is not usable: ${probe.reason ?? 'not usable'}`,
-				);
+				return {
+					available: false,
+					reason: describeFailure('docker', probe.reason),
+				};
 			}
-			return { runtime, name: 'docker' };
+			return { available: true, runtime, name: 'docker' };
 		}
 		const podman = await attempt('podman');
 		const podmanReason = podmanFailure(podman.probe);
 		if (podmanReason === null) {
-			return { runtime: podman.runtime, name: 'podman' };
+			return { available: true, runtime: podman.runtime, name: 'podman' };
 		}
 		const docker = await attempt('docker');
 		if (docker.probe.usable) {
-			return { runtime: docker.runtime, name: 'docker' };
+			return { available: true, runtime: docker.runtime, name: 'docker' };
 		}
-		throw new Error(
-			`No usable container runtime: podman (${podmanReason}); docker (${docker.probe.reason ?? 'not usable'})`,
-		);
+		return {
+			available: false,
+			reason: `${podmanReason}; ${describeFailure('docker', docker.probe.reason)}`,
+		};
 	}
 
 	private resolvedNetwork(): 'pasta' | 'bridge' | 'none' {
@@ -635,7 +684,13 @@ export class ContainerBackend implements RunnerBackend {
 		}
 		const { signal, log } = options;
 		this.validateContainerPaths();
-		const { runtime, name } = await this.resolveRuntime(signal);
+		const availability = await this.resolveRuntimeAvailability(signal);
+		if (!availability.available) {
+			throw new Error(
+				`container: ${availability.reason}\nInstall: ${CONTAINER_INSTALL_GUIDE}`,
+			);
+		}
+		const { runtime, name } = availability;
 		this.runtime = runtime;
 		this.runtimeName = name;
 		this.resolvedNetwork();

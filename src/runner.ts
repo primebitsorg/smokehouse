@@ -9,6 +9,10 @@ import type {
 	RunRequest,
 	RunnerBackend,
 } from './backend.js';
+import {
+	selectDefaultBackend,
+	type DefaultBackendSelection,
+} from './backendfactory.js';
 import type {
 	PackageManagerSpec,
 	SmokeConfig,
@@ -250,6 +254,54 @@ export async function runSmoke(
 			}),
 		);
 	}
+	const backendContext: BackendFactoryContext = {
+		fs: deps.fs,
+		nodevm: deps.nodevm,
+		paths: deps.paths,
+		baseEnv: deps.baseEnv,
+		log: deps.log,
+		keepRuns: deps.keepRuns,
+		signal: deps.signal,
+		runner: deps.runner,
+		now: deps.now,
+		availableParallelism: deps.availableParallelism,
+		defaultTimeoutMs: config.timeoutMs,
+	};
+	// Tasks without an explicit backend selection use automatic default-backend
+	// selection: candidates are asked once in preference order and the first
+	// available backend is used for every implicit task. Explicit selection wins
+	// and a selected backend failing later never falls back to another one.
+	const implicitTasks = config.tasks.filter(
+		(task) => taskBackends.get(task)?.implicit === true,
+	);
+	let preselected: { configKey: string; backend: RunnerBackend } | null = null;
+	if (implicitTasks.length > 0) {
+		let selection: DefaultBackendSelection;
+		try {
+			selection = await selectDefaultBackend({
+				factory: deps.backends,
+				context: backendContext,
+				backends: config.backends,
+				signal: deps.signal,
+			});
+		} catch (caught) {
+			if (deps.signal?.aborted) {
+				return [];
+			}
+			throw caught;
+		}
+		if (deps.signal?.aborted) {
+			await selection.backend.dispose().catch(() => undefined);
+			return [];
+		}
+		for (const task of implicitTasks) {
+			taskBackends.set(task, selection.effective);
+		}
+		preselected = {
+			configKey: selection.effective.configKey,
+			backend: selection.backend,
+		};
+	}
 	type PlannedRun = {
 		kind: 'run';
 		task: Task;
@@ -362,27 +414,42 @@ export async function runSmoke(
 		}
 	}
 
-	const globalPackages = await resolvePackages(
-		deps.runner,
-		deps.fs,
-		deps.paths.srcDir,
-		config.packages,
-		deps.baseEnv,
-	);
+	const releasePreselected = async (): Promise<void> => {
+		if (preselected === null) {
+			return;
+		}
+		const leftover = preselected;
+		preselected = null;
+		await leftover.backend.dispose().catch(() => undefined);
+	};
+	let globalPackages: ResolvedPackage[];
 	const taskPackages = new Map<Task, ResolvedPackage[]>();
-	for (const task of config.tasks) {
-		const taskOverrides = await resolvePackages(
+	try {
+		globalPackages = await resolvePackages(
 			deps.runner,
 			deps.fs,
 			deps.paths.srcDir,
-			task.packages,
+			config.packages,
 			deps.baseEnv,
 		);
-		taskPackages.set(task, mergeStubs(globalPackages, taskOverrides));
+		for (const task of config.tasks) {
+			const taskOverrides = await resolvePackages(
+				deps.runner,
+				deps.fs,
+				deps.paths.srcDir,
+				task.packages,
+				deps.baseEnv,
+			);
+			taskPackages.set(task, mergeStubs(globalPackages, taskOverrides));
+		}
+		await deps.fs.mkdirp(deps.paths.outDir);
+	} catch (caught) {
+		await releasePreselected();
+		throw caught;
 	}
-	await deps.fs.mkdirp(deps.paths.outDir);
 
 	if (deps.signal?.aborted) {
+		await releasePreselected();
 		return [];
 	}
 	type ScheduledItem = {
@@ -446,26 +513,21 @@ export async function runSmoke(
 		}
 		group.items.push({ index, entry, request, label });
 	}
-	const backendContext: BackendFactoryContext = {
-		fs: deps.fs,
-		nodevm: deps.nodevm,
-		paths: deps.paths,
-		baseEnv: deps.baseEnv,
-		log: deps.log,
-		keepRuns: deps.keepRuns,
-		signal: deps.signal,
-		runner: deps.runner,
-		now: deps.now,
-		availableParallelism: deps.availableParallelism,
-		defaultTimeoutMs: config.timeoutMs,
-	};
 	const groups: ScheduledGroup[] = [];
 	for (const group of grouped.values()) {
-		groups.push({
-			...group,
-			backend: deps.backends.create(group.effective, backendContext),
-		});
+		let backend: RunnerBackend;
+		if (
+			preselected !== null &&
+			preselected.configKey === group.effective.configKey
+		) {
+			backend = preselected.backend;
+			preselected = null;
+		} else {
+			backend = deps.backends.create(group.effective, backendContext);
+		}
+		groups.push({ ...group, backend });
 	}
+	await releasePreselected();
 	const outcomes: Array<RunOutcome | undefined> = new Array(planned.length);
 	const onAbort = (): void => {
 		for (const group of groups) {

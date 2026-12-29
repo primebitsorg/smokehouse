@@ -847,6 +847,26 @@ tasks:
 		expect(config.tasks[1]?.backend).toBe('boxed');
 	});
 
+	it('allows a declared container backend to override the built-in container backend', () => {
+		const config = loadConfig(`backends:
+  container:
+    type: container
+    runtime: docker
+    concurrency: 3
+tasks:
+  - name: app
+    backend: container
+    run: echo hi
+`);
+
+		expect(config.backends.container).toMatchObject({
+			type: 'container',
+			runtime: 'docker',
+			concurrency: 3,
+		});
+		expect(config.tasks[0]?.backend).toBe('container');
+	});
+
 	it('normalizes container options, environments, caches and mounts', () => {
 		const config = loadConfig(`backends:
   custom:
@@ -927,6 +947,16 @@ tasks:
     run: echo hi
 `,
 				'backend "host" is reserved',
+			],
+			[
+				`backends:
+  container:
+    type: host
+tasks:
+  - name: a
+    run: echo hi
+`,
+				'backend "container": must be a container backend',
 			],
 			[
 				`backends:
