@@ -134,19 +134,42 @@ export function createNodeFs(): WorkspaceFs {
 	};
 }
 
+export type CopyDirInclude = (
+	relativePath: string,
+	entry: DirEntry,
+) => boolean;
+
+export type CopyDirOptions = {
+	/** Return false to skip an entry; excluded directories are not descended. */
+	include?: CopyDirInclude;
+};
+
 export async function copyDir(
 	fs: WorkspaceFs,
 	from: string,
 	to: string,
+	options: CopyDirOptions = {},
 ): Promise<void> {
-	await fs.mkdirp(to);
-	for (const entry of await fs.listDir(from)) {
-		const source = path.posix.join(from, entry.name);
-		const target = path.posix.join(to, entry.name);
-		if (entry.directory) {
-			await copyDir(fs, source, target);
-		} else {
-			await fs.writeBytes(target, await fs.readBytes(source));
+	const copyInto = async (
+		sourceDir: string,
+		targetDir: string,
+		prefix: string,
+	): Promise<void> => {
+		await fs.mkdirp(targetDir);
+		for (const entry of await fs.listDir(sourceDir)) {
+			const relative =
+				prefix.length === 0 ? entry.name : `${prefix}/${entry.name}`;
+			if (options.include !== undefined && !options.include(relative, entry)) {
+				continue;
+			}
+			const source = path.posix.join(sourceDir, entry.name);
+			const target = path.posix.join(targetDir, entry.name);
+			if (entry.directory) {
+				await copyInto(source, target, relative);
+			} else {
+				await fs.writeBytes(target, await fs.readBytes(source));
+			}
 		}
-	}
+	};
+	await copyInto(from, to, '');
 }

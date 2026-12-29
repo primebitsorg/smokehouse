@@ -155,6 +155,13 @@ args?, ignoreScripts?, onIncompatible? }`; `version` is rejected for `npm` (npm 
   `SMOKE_*` names are allowed and override the runner defaults in the child env) to string
   values or `null` (unset the variable for runs); task entries override top-level entries by
   name. String values may use `${{ vars.<NAME> }}` templates (see Environment variables below).
+- `copy` is `{ exclude: string[] }` for `dir` copies: globs relative to the task dir (`*`/`?`
+  stay in a segment, `**` crosses directories; patterns without `/` match a file or directory
+  name at any depth; a trailing `/` matches directories only; no leading `/` or `..`). A
+  matched directory is pruned (not descended). Built-in defaults are `node_modules`, `.git`,
+  `.hg`, `.svn`, `.smokehouse`; global `copy.exclude` replaces the defaults, task
+  `copy.exclude` replaces the global list, and `[]` copies everything. Patterns are literal
+  (no template rendering).
 - `expect` (task-level and per-step on `{ script, expect? }` / `{ command, expect? }` objects)
   is a strict expression tree: every node has exactly one assertion key (`all`/`anyOf` with
   non-empty lists, `not`, `contains`, `notContains`, `matches`/`notMatches` with a regex string
@@ -558,7 +565,9 @@ Duplicate names inside one list are an error.
    `name`, `version`), fail on missing/invalid tarballs.
 6. For each run, in matrix order:
    1. **Fresh run temp directory** — `<runsDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]` is `rm -rf`'d and created with its `workdir/`; `stubs/`, `global/` and `logs/` are created as needed. `workdir/` is the copy of the target; `packages[].file` is an abstract source materialized into `stubs/`; the whole directory is removed after the run unless `--keep`.
-   2. **Copy example** — if `task.dir` is set, its contents are copied into `workdir/`.
+   2. **Copy example** — if `task.dir` is set, its contents are copied into `workdir/`,
+       skipping entries matched by the task's resolved `copy.exclude` globs and pruning matched
+       directories.
    3. **Resolve stubs** — merge global + task stubs.
    4. **Materialize and inject stubs** —
       - stub tarballs are copied to `<runDir>/stubs/<name>/<version>.tgz` (the execution
@@ -742,7 +751,8 @@ not per-source modules: `index.js` (ESM) + `index.d.ts`, `index.cjs` (CJS) + `in
 | `artifacts.ts`        | Read stub identity from tarballs; resolve/merge stub sets                                                                                                 |
 | `nodevm.ts`           | fnm wrapper: `ensure(version)` (deduped installs), `exec(version, cmd, args, opts)`                                                                       |
 | `command.ts`          | `SpawnCommandRunner`: process-group spawn, timeout kill, output streaming                                                                                 |
-| `fs.ts`               | `WorkspaceFs` adapter over `node:fs` (+ `copyDir`; ancestor-walking `mkdirp` avoids Node's recursive-mkdir hang on pseudo filesystems)                   |
+| `fs.ts`               | `WorkspaceFs` adapter over `node:fs` (+ `copyDir` with include filter; ancestor-walking `mkdirp` avoids Node's recursive-mkdir hang on pseudo filesystems) |
+| `globs.ts`            | `dir` copy exclude matcher: minimal glob compiler (`*`, `?`, `**`, name-at-any-depth, dir-only) and built-in `DEFAULT_COPY_EXCLUDE`                      |
 | `workspace.ts`        | Run env construction, stub materialization/injection into `package.json`, `npm install`/script/command runners, failure log, artifact collection, cleanup |
 | `runner.ts`           | Orchestration: resolve stubs, resolve effective backends, group/prepare/schedule runs with concurrency, collect outcomes, provenance, summary             |
 | `facade.ts`           | `runSmokehouse(options)`: config discovery/loading (YAML/JSON/JS/TS), env/variable loading, task filter, real `RunnerDeps` wiring, `{ outcomes, summary, ok }` result |

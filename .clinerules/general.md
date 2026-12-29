@@ -108,7 +108,11 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   helper exported from the root; `SmokeConfigInput`/`SmokeConfigFactory` derive from
   `configSchema`; `ConfigModuleLoader` on facade options is the unit-test seam. **Strict**
   (unknown keys rejected), paths relative without `..`, a task needs `scripts` or `run`. One flat task shape:
-  `name`, `dir?`, `packages?`, `scripts?`, `run?`, `artifacts?`, `node?`, `timeoutMs?`;
+  `name`, `dir?`, `copy?`, `packages?`, `scripts?`, `run?`, `artifacts?`, `node?`, `timeoutMs?`;
+  `copy.exclude` globs (`*`/`?`/`**`, no leading `/`/`..`, patterns without `/` match names at
+  any depth, trailing `/` = dirs only) filter `dir` copies with matched directories pruned;
+  built-in defaults `node_modules`, `.git`, `.hg`, `.svn`, `.smokehouse`; global replaces
+  defaults, task replaces global, `[]` copies everything (`src/globs.ts`);
   `scripts`/`run` accept a string or a list. Node specs are numeric (`22`, `22.12.3`, optional
   `v`), `latest` (newest release) or `lts` (newest patch of every active LTS line); resolved to
   concrete versions before runs via the Node dist index + Release schedule

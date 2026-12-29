@@ -12,6 +12,7 @@ import {
 import type { StepSpec } from './config.js';
 import type { RunContext, RunDeps, RunPaths } from './context.js';
 import { copyDir, type FileStat, type WorkspaceFs } from './fs.js';
+import { createExcludeMatcher } from './globs.js';
 import type { Logger } from './log.js';
 import {
 	matrixEnv,
@@ -223,7 +224,10 @@ export async function copyExample(ctx: RunContext): Promise<void> {
 	if (!(await ctx.deps.fs.exists(source))) {
 		throw new Error(`Example directory not found: ${source}`);
 	}
-	await copyDir(ctx.deps.fs, source, ctx.paths.workDir);
+	const isExcluded = createExcludeMatcher(ctx.task.copyExclude);
+	await copyDir(ctx.deps.fs, source, ctx.paths.workDir, {
+		include: (relative, entry) => !isExcluded(relative, entry.directory),
+	});
 }
 
 export async function materializeStubs(
