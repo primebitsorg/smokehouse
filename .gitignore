@@ -3,3 +3,6 @@ dist/
 out/
 examples/artifacts/
 smokehouse.schema.json
+
+# We can create this file in root for debugging
+/smokehouse.yml
