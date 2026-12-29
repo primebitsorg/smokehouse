@@ -90,11 +90,13 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `fnm exec --using=<resolved version> -- <cmd>`; `fnm install <version>` once per unique
   resolved version, deduped, in the backend `prepare` before that group's runs.
   `FNM_LOGLEVEL=error`.
-- Every spawned process gets the full ambient env (the `env` passed into `main`,
-  `deps.baseEnv`) plus its own overrides — never a partial env such as `env: {}`: a child env
-  without `PATH` cannot resolve `/usr/local/bin/fnm` (`spawn fnm ENOENT`). Hence
-  `FnmNodeVersionManager` takes `baseEnv` in its constructor and `resolvePackages` /
-  `readPackageIdentity` take `env`.
+- Orchestrator spawns get the full ambient env (the `env` passed into `main`,
+  `deps.baseEnv`) plus overrides — never a partial env such as `env: {}`: a child env
+  without `PATH` cannot resolve `/usr/local/bin/fnm` (`spawn fnm ENOENT`). Run commands get
+  the composed run env (ambient base with declared overrides/unsets); `FnmNodeVersionManager`
+  takes `baseEnv` for `ensure`, while `exec` uses the caller env as authoritative (no ambient
+  re-merge, so `env: { NAME: null }` stays unset); `resolvePackages` / `readPackageIdentity`
+  take `env`.
 - Config file: discovery in `--src` (default cwd or `SMOKE_SRC`) probes `smokehouse.mts → .ts → .cts → .mjs → .js → .cjs → .yml → .json`
   (first existing wins; ignored candidates reported; none found lists searched names); explicit
   `--config <path>` skips discovery (`.yaml` unsupported); YAML/JSON/JS/TS all go through the same

@@ -607,8 +607,11 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 
 ## Environment and process contract
 
-- Every child process receives the **full ambient environment** of the CLI process plus its
-  overrides — never a partial env (a child env without `PATH` cannot resolve `fnm`).
+- Orchestrator spawns (availability probes, `fnm install`, package-manager provisioning)
+  receive the full ambient environment of the CLI process plus required overrides — never a
+  partial env (a child env without `PATH` cannot resolve `fnm`). Run commands receive the env
+  composed by `createRunEnv` (ambient base with declared overrides/unsets applied); the fnm
+  wrapper does not merge the ambient env back, so unset names stay unset.
 - Per-run environment adds:
   - `PATH` prefixed with `<exec workdir>/node_modules/.bin`, `<exec global dir>/bin` and the
     selected manager's bin dir (pnpm/Yarn targets);
