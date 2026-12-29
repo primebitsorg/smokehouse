@@ -1,0 +1,32 @@
+# Container backend with an image environment named explicitly: tasks run in
+# ephemeral rootless Podman containers inside the CLI container (`nested`
+# compose service). The worker image is built locally (`make build`) and loaded
+# into nested Podman by `make e2e-container-backend`.
+# Run alone with `make e2e-container-config CONFIG=e2e/container-backend/image.yml`.
+node: 22
+
+backends:
+  boxed:
+    type: container
+    runtime: podman
+    environment:
+      image: localhost/smokehouse-worker:local
+
+policy:
+  backend: boxed
+
+tasks:
+  # Worker image minimality: the CLI drives the container from outside, so the
+  # task environment has no smokehouse and no system Node.js (fnm provisions the
+  # requested version into the cache volume, fnm itself is installed).
+  - name: worker-minimal
+    run:
+      - command: "sh -c 'command -v smokehouse || echo no-smokehouse'"
+        expect:
+          contains: no-smokehouse
+      - command: "sh -c 'test ! -e /usr/local/bin/node && echo no-system-node'"
+        expect:
+          contains: no-system-node
+      - command: command -v fnm
+        expect:
+          contains: fnm

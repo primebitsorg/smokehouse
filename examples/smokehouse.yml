@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=../smokehouse.schema.json
-# smokehouse demo manifest — every task runs a standalone example project from
+# smokehouse showcase — every task runs a standalone example project from
 # examples/smoke/ with the task's stub packages replacing their dependencies.
 #
 # `packages` are stub packages: the tarball replaces that dependency in the
@@ -7,13 +7,11 @@
 # exposes the package's `bin` on PATH without making it importable.
 #
 # Tarballs are downloaded by `make deps` into examples/artifacts/ (gitignored).
-# Run the compose stack with `make e2e`.
-
-node: ["lts"]
+# Run with `make e2e`.
+node: 22
 
 tasks:
-  # CLI example: a globally installed Prettier from the stubbed tarball checks a
-  # markdown file.
+  # CLI example: globally installed Prettier from the stubbed tarball checks a file.
   - name: cli
     dir: smoke/cli
     packages:
@@ -23,51 +21,29 @@ tasks:
       - prettier --version
       - prettier --check input.md
 
-  # ESM entry: translates a phrase with GoogleTranslator through anylang's ESM tree.
-  - name: esm
-    dir: smoke/tests
+  # Module systems: the anylang stub loaded from both ESM and CommonJS entries
+  # (the live translation API call lives here).
+  - name: modules
+    dir: smoke/modules
     packages:
       - artifacts/anylang-5.0.3.tgz
-    scripts: [esm]
+    scripts: [esm, cjs]
 
-  # CJS entry: `translateBatch` through anylang's CommonJS tree.
-  - name: cjs
-    dir: smoke/tests
-    packages:
-      - artifacts/anylang-5.0.3.tgz
-    scripts: [cjs]
-
-  # Example CLI project (commander) translating the text passed on the command line.
-  - name: project
-    dir: smoke/project
-    packages:
-      - artifacts/anylang-5.0.3.tgz
-    scripts: [check]
-
-  # TypeScript example: `tsc --noEmit` typecheck, then three entry files via tsx.
+  # TypeScript example: `tsc --noEmit` typecheck, then a tsx entry consuming
+  # the stub.
   - name: typescript
     dir: smoke/ts
     packages:
       - artifacts/anylang-5.0.3.tgz
-    scripts: [typecheck, single, batch, languages]
+    scripts: [typecheck, single]
 
-  # Browser example: static page loading the stubbed package through an import
-  # map, driven by Playwright Test (screenshots/traces kept on failure).
-  - name: page
-    dir: smoke/page
-    packages:
-      - artifacts/nanoid-6.0.2.tgz
-    scripts: [test]
-    artifacts: [test-results, playwright-report]
-
-  # Express example: a real server process embedding the stubbed anylang
-  # behind a JSON API, called by a separate fetch script. `npm test` runs
-  # start-server-and-test: start the server, wait for /health, run the fetch
-  # client, then shut the server down.
+  # Express example: a real server process embedding the stubbed nanoid behind
+  # a JSON API, called by a separate fetch script. `npm test` runs
+  # start-server-and-test: start the server, wait for /health, run the client.
   - name: express
     dir: smoke/express
     packages:
-      - artifacts/anylang-5.0.3.tgz
+      - artifacts/nanoid-6.0.2.tgz
     scripts: [test]
 
   # React + TypeScript example: TSX app using the stubbed nanoid, vitest unit
@@ -80,14 +56,3 @@ tasks:
     scripts: [typecheck, test, build, test:e2e]
     artifacts: [test-results, playwright-report]
     timeoutMs: 300000
-
-  # Peer dependency matrix: the fixture's `ms` peer is pinned to each declared
-  # range (^1, ^2) while the stubbed nanoid comes from the tarball; the script
-  # checks the installed ms version matches SMOKE_PEERS and nanoid works.
-  - name: peers
-    dir: smoke/peer
-    packages:
-      - artifacts/nanoid-6.0.2.tgz
-    peers:
-      ms: ["^1", "^2"]
-    scripts: [check]

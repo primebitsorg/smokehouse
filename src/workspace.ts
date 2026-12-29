@@ -7,7 +7,7 @@ import { normalizeOutput } from './assertions.js';
 import { CANCELLED_EXIT_CODE, type CommandResult } from './command.js';
 import type { StepSpec } from './config.js';
 import type { RunContext, RunDeps, RunPaths } from './context.js';
-import { copyDir } from './fs.js';
+import { copyDir, type FileStat, type WorkspaceFs } from './fs.js';
 import type { Logger } from './log.js';
 import {
 	matrixEnv,
@@ -483,6 +483,91 @@ export async function collectArtifacts(ctx: RunContext): Promise<void> {
 				`artifacts: failed to copy ${relative}: ${error instanceof Error ? error.message : String(error)}`,
 			);
 		}
+	}
+	await normalizeOutputPermissions(ctx.deps.fs, ctx.log, targetRoot);
+}
+
+const describeError = (error: unknown): string =>
+	error instanceof Error ? error.message : String(error);
+
+/**
+ * Make the run's output tree under `$SMOKE_OUT` manageable by the host user.
+ *
+ * Containers write bind-mounted `out/` as root or uid 2000, leaving files the
+ * host user cannot delete. When the process can chown (root in the CLI
+ * container), the copied tree is chowned to the `out` directory's owner;
+ * otherwise (rootless nested Podman) every directory in the tree is made
+ * world-writable so the host user can remove the files. Best effort: errors
+ * are logged and never fail artifact collection.
+ */
+export async function normalizeOutputPermissions(
+	fs: WorkspaceFs,
+	log: Logger,
+	artifactRoot: string,
+): Promise<void> {
+	const entries: Array<{ target: string; stat: FileStat }> = [];
+	const directories: string[] = [];
+	const walk = async (target: string): Promise<void> => {
+		const stat = await fs.stat(target);
+		if (stat === null) {
+			return;
+		}
+		entries.push({ target, stat });
+		if (!stat.directory) {
+			return;
+		}
+		directories.push(target);
+		for (const entry of await fs.listDir(target)) {
+			await walk(path.posix.join(target, entry.name));
+		}
+	};
+	try {
+		await walk(artifactRoot);
+	} catch (error) {
+		log.line(
+			`output permissions: failed to inspect ${artifactRoot}: ${describeError(error)}`,
+		);
+		return;
+	}
+	if (entries.length === 0) {
+		return;
+	}
+	const parent = await fs.stat(path.posix.dirname(artifactRoot));
+	const ownerUid = parent?.uid ?? null;
+	const ownerGid = parent?.gid ?? null;
+	const foreign = entries.filter(
+		(entry) =>
+			ownerUid === null ||
+			ownerGid === null ||
+			entry.stat.uid !== ownerUid ||
+			entry.stat.gid !== ownerGid,
+	);
+	if (foreign.length === 0) {
+		return;
+	}
+	if (ownerUid !== null && ownerGid !== null) {
+		try {
+			for (const entry of foreign) {
+				await fs.chown(entry.target, ownerUid, ownerGid);
+			}
+			return;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== 'EPERM') {
+				log.line(
+					`output permissions: failed to chown ${artifactRoot}: ${describeError(error)}`,
+				);
+				return;
+			}
+		}
+	}
+	try {
+		for (const directory of directories) {
+			await fs.chmod(directory, 0o777);
+		}
+	} catch (error) {
+		log.line(
+			`output permissions: failed to chmod ${artifactRoot}: ${describeError(error)}`,
+		);
 	}
 }
 

@@ -1,0 +1,186 @@
+# Self-documenting CLI test: installs the packed smokehouse CLI tarball (built by
+# `make pack`, run via `make cli-test`) as a global stub package and asserts the
+# installed binary's user-facing behavior with expectations.
+node: 22
+
+packages:
+  - file: artifacts/smokehouse.tgz
+    install: global
+
+tasks:
+  # Installed bin and CLI help/flag surface.
+  - name: help
+    run:
+      - command: command -v smokehouse
+        expect:
+          contains: "smokehouse"
+      - command: smokehouse --help
+        expect:
+          all:
+            - contains: "Usage:"
+            - contains: "completion <bash|zsh|fish>"
+            - contains: "smokehouse init"
+            - contains: "smokehouse schema"
+            - contains: "--config <path>"
+            - contains: "--src <dir>"
+            - contains: "--out <dir>"
+            - contains: "--runs <dir>"
+            - contains: "--task <name>"
+            - contains: "--keep"
+            - contains: "--no-cache"
+            - contains: "--flush-cache"
+            - contains: "-h, --help"
+
+  # Shell completion scripts: emitted source, bash's completion contract
+  # (registration + COMP_WORDS/COMP_CWORD, exactly what readline passes on Tab)
+  # and a real Tab byte through a pty.
+  - name: completion
+    run:
+      - command: smokehouse completion bash
+        expect:
+          all:
+            - contains: "complete -F _smokehouse smokehouse"
+            - contains: "--flush-cache"
+            - contains: 'compgen -d -- "$cur"'
+      - command: "smokehouse completion bash | bash -n"
+      - command: smokehouse completion zsh
+        expect:
+          all:
+            - contains: "#compdef smokehouse"
+            - contains: "_arguments"
+            - contains: "--flush-cache"
+      - command: smokehouse completion fish
+        expect:
+          all:
+            - contains: "complete -c smokehouse"
+            - contains: "(__fish_complete_directories)"
+            - contains: "__fish_seen_subcommand_from completion"
+      # Tab contract: the in-process entry readline calls once the script is sourced.
+      - command: 'source <(smokehouse completion bash); complete -p smokehouse; COMP_WORDS=(smokehouse --flush-c); COMP_CWORD=1; _smokehouse; printf "%s\n" "${COMPREPLY[@]}"'
+        expect:
+          all:
+            - contains: "complete -F _smokehouse smokehouse"
+            - contains: "--flush-cache"
+      - command: 'source <(smokehouse completion bash); COMP_WORDS=(smokehouse completion ""); COMP_CWORD=2; _smokehouse; printf "%s\n" "${COMPREPLY[@]}"'
+        expect:
+          all:
+            - contains: "bash"
+            - contains: "zsh"
+            - contains: "fish"
+      - command: 'mkdir -p comp-fixture && source <(smokehouse completion bash); COMP_WORDS=(smokehouse --out comp-); COMP_CWORD=2; _smokehouse; printf "%s\n" "${COMPREPLY[@]}"'
+        expect:
+          contains: "comp-fixture"
+      # Real Tab: interactive bash on a pty, input only contains `b`, so the
+      # printed completion script can only come from readline expanding it.
+      - command: 'printf "source <(smokehouse completion bash)\nsmokehouse completion b\t\nexit\n" | TERM=xterm script -qec "bash --noprofile --norc -i" /dev/null'
+        expect:
+          all:
+            - contains: "complete -F _smokehouse smokehouse"
+            - contains: "--flush-cache"
+      - command: "sh -c 'smokehouse completion 2>&1; echo exit:$?'"
+        expect:
+          all:
+            - contains: "Missing shell: expected one of bash, zsh, fish"
+            - contains: "exit:1"
+      - command: "sh -c 'smokehouse completion powershell 2>&1; echo exit:$?'"
+        expect:
+          all:
+            - contains: "Unknown shell: powershell"
+            - contains: "exit:1"
+
+  # JSON Schema for smokehouse.yml: emitted draft-07 document, validity and shape.
+  - name: schema
+    run:
+      - command: smokehouse schema
+        expect:
+          all:
+            - contains: '"$schema": "http://json-schema.org/draft-07/schema#"'
+            - contains: '"title": "smokehouse smokehouse.yml"'
+            - contains: '"tasks"'
+            - contains: '"additionalProperties": false'
+            - contains: '"podman"'
+      - command: 'smokehouse schema | node -e "JSON.parse(require(''fs'').readFileSync(0,''utf8'')); console.log(''schema-ok'')"'
+        expect:
+          contains: "schema-ok"
+      - command: "sh -c 'smokehouse schema extra 2>&1; echo exit:$?'"
+        expect:
+          all:
+            - contains: "Unknown argument: extra"
+            - contains: "exit:1"
+
+  # Starter manifest: created once, never overwritten, supports --config, and
+  # the generated file is valid per loadConfig.
+  - name: init
+    run:
+      - command: smokehouse init
+        expect:
+          contains: "Created smokehouse.yml"
+      - command: cat smokehouse.yml
+        expect:
+          all:
+            - contains: 'node: ["lts"]'
+            - contains: "pm: [npm, pnpm]"
+            - contains: "tasks:"
+      - command: "sh -c 'smokehouse init 2>&1; echo exit:$?'"
+        expect:
+          all:
+            - contains: "smokehouse.yml already exists"
+            - contains: "exit:1"
+      - command: "sh -c 'smokehouse init --config nested/starter.yml && test -f nested/starter.yml && echo nested-ok'"
+        expect:
+          contains: "nested-ok"
+      # Validation-only pass over the generated manifest: an invalid manifest
+      # would fail loadConfig before the task lookup reports the missing task.
+      - command: "sh -c 'smokehouse --config smokehouse.yml --src . --out out --runs runs --task missing 2>&1; echo exit:$?'"
+        expect:
+          all:
+            - contains: "No task named missing"
+            - contains: "exit:1"
+
+  # Runs the installed CLI against the nested fixture manifest (examples/e2e/cli/fixture),
+  # documenting flags, task filtering, --keep and error/exit-code behavior.
+  - name: nested
+    dir: e2e/cli/fixture
+    run:
+      - command: smokehouse --config smokehouse.yml --src . --out out --runs runs
+        expect:
+          all:
+            - contains: "==> echo @ node v22"
+            - contains: "==> second @ node v22"
+            - contains: "PASS echo @ node v22"
+            - contains: "PASS second @ node v22"
+            - contains: "Summary: 2 passed, 0 failed (of 2)"
+      - command: "sh -c 'smokehouse --config smokehouse.yml --src . --out out --runs runs --task echo --keep --no-cache --flush-cache && ls runs'"
+        expect:
+          all:
+            - contains: "PASS echo @ node v22"
+            - contains: "Summary: 1 passed, 0 failed (of 1)"
+            - contains: "echo@node"
+      - command: "sh -c 'smokehouse --config smokehouse.yml --src . --out out --runs runs --task missing 2>&1; echo exit:$?'"
+        expect:
+          all:
+            - contains: "No task named missing"
+            - contains: "exit:1"
+      - command: "sh -c 'smokehouse --bogus 2>&1; echo exit:$?'"
+        expect:
+          all:
+            - contains: "Unknown argument: --bogus"
+            - contains: "exit:1"
+
+  # Failure path: a failing run exits 1 and saves the full normalized transcript
+  # to smokehouse.log in the run output directory.
+  - name: failure
+    dir: e2e/cli/fixture
+    run:
+      - command: "sh -c 'smokehouse --config failing.yml --src . --out out --runs runs 2>&1; echo exit:$?'"
+        expect:
+          all:
+            - contains: "Summary: 0 passed, 1 failed (of 1)"
+            - contains: "transcript: saved to"
+            - contains: "exit:1"
+      - command: "find out -name smokehouse.log -print"
+        expect:
+          contains: "smokehouse.log"
+      - command: "sh -c 'file=$(find out -name smokehouse.log -print -quit); grep -q boom \"$file\" && echo transcript-ok'"
+        expect:
+          contains: "transcript-ok"

@@ -1,0 +1,24 @@
+# npm scripts through each package manager variant: default, extra args,
+# ignoreScripts, and an incompatible version skipped per onIncompatible: skip.
+# The fixture prints the resolved Node/pm environment, so each run proves the
+# manager actually executed the script.
+node: 22
+
+pm:
+  - npm
+  - { name: npm, label: npm-legacy, args: ['--legacy-peer-deps'] }
+  - pnpm
+  - { name: pnpm, label: pnpm-12, version: '12' }
+  - yarn
+  - { name: yarn, label: yarn-no-scripts, ignoreScripts: true }
+  - { name: yarn, label: yarn-missing, version: '>=99', onIncompatible: skip }
+
+tasks:
+  - name: scripts
+    dir: e2e/features/fixtures/matrix-project
+    scripts: [check]
+    expect:
+      all:
+        - contains: 'matrix ok:'
+        - contains: '${{ env.SMOKE_PM }}@${{ env.SMOKE_PM_VERSION }}'
+        - contains: 'on node ${{ env.SMOKE_NODE_VERSION }}'

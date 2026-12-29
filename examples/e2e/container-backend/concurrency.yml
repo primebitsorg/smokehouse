@@ -1,0 +1,23 @@
+# Concurrent container runs with isolated networks: two runs of the same task
+# bind the same fixed loopback port in their own network namespaces.
+# Run alone with `make e2e-container-config CONFIG=e2e/container-backend/concurrency.yml`.
+node: 22
+
+backends:
+  boxed:
+    type: container
+    runtime: podman
+    concurrency: 2
+    environment:
+      image: localhost/smokehouse-worker:local
+
+policy:
+  backend: boxed
+
+tasks:
+  - name: port
+    dir: e2e/container-backend/fixtures/port
+    matrix:
+      slot: [a, b]
+    run:
+      - node check.mjs

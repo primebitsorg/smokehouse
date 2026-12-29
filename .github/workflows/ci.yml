@@ -1,0 +1,124 @@
+name: CI
+
+# Reusable test suite called by the image workflows and the manual smoke
+# workflow. The fast suite (unit tests, packed-CLI self-test, showcase and
+# feature manifests) always runs; the slow container-backend smoke tests run
+# only when `smoke: true` (release gate and manual runs), before any image is
+# built or published. Images are built once here with the shared buildx cache
+# and reused by the Make targets (SKIP_IMAGE_BUILD=1); compose runtime caches
+# are bound to .ci-cache and persisted between runs with actions/cache.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to check out (empty = caller's ref)
+        required: false
+        type: string
+        default: ''
+      smoke:
+        description: Run the slow container-backend smoke tests
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  # Host directories backing the compose cache volumes (compose.yml) so
+  # actions/cache can persist them between runs.
+  SMOKE_FNM_CACHE: ${{ github.workspace }}/.ci-cache/fnm
+  SMOKE_NPM_CACHE: ${{ github.workspace }}/.ci-cache/npm
+  SMOKE_XDG_CACHE: ${{ github.workspace }}/.ci-cache/xdg
+  SMOKE_PM_CACHE: ${{ github.workspace }}/.ci-cache/pm
+  SMOKE_BROWSERS_CACHE: ${{ github.workspace }}/.ci-cache/browsers
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.smoke && 90 || 45 }}
+    steps:
+      - uses: actions/checkout@v7
+        if: inputs.ref == ''
+
+      - uses: actions/checkout@v7
+        if: inputs.ref != ''
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --prefer-offline
+      - run: npm run typecheck
+      - run: npm test
+
+      - name: Create cache directories
+        run: mkdir -p .ci-cache/fnm .ci-cache/npm .ci-cache/xdg .ci-cache/pm .ci-cache/browsers
+
+      - name: Restore example caches
+        uses: actions/cache@v6
+        with:
+          path: |
+            .ci-cache
+            examples/artifacts
+          key: smokehouse-cache-${{ hashFiles('Makefile', 'examples/*.yml', 'examples/**/smokehouse.yml', 'examples/**/package.json', 'src/config.ts') }}
+          restore-keys: smokehouse-cache-
+
+      - uses: docker/setup-buildx-action@v4
+
+      # Build with docker/build-push-action: it wires the GitHub Actions cache
+      # URL/token into BuildKit, which plain `docker buildx` in a run step
+      # does not get. The worker image is only needed by the smoke tests.
+      - name: Build CLI image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: src/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: localhost/smokehouse-cli:local
+          cache-from: type=gha,scope=cli
+          cache-to: type=gha,mode=max,scope=cli
+
+      - name: Build worker image
+        if: inputs.smoke
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: src/Dockerfile.worker
+          platforms: linux/amd64
+          load: true
+          tags: localhost/smokehouse-worker:local
+          cache-from: type=gha,scope=worker
+          cache-to: type=gha,mode=max,scope=worker
+
+      - run: make cli-test SKIP_IMAGE_BUILD=1
+      - run: make e2e SKIP_IMAGE_BUILD=1
+      - run: make e2e-features SKIP_IMAGE_BUILD=1
+
+      # Nested rootless Podman needs /dev/fuse, /dev/net/tun and unprivileged
+      # user namespaces; provide them when the hosted runner lacks them.
+      - name: Prepare rootless Podman
+        if: inputs.smoke
+        run: |
+          sudo modprobe tun || true
+          sudo modprobe fuse || true
+          sudo mkdir -p /dev/net
+          [ -c /dev/net/tun ] || sudo mknod /dev/net/tun c 10 200
+          [ -c /dev/fuse ] || sudo mknod /dev/fuse c 10 229
+          sudo chmod 666 /dev/net/tun /dev/fuse
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - name: Smoke — container backend
+        if: inputs.smoke
+        run: make e2e-container-backend SKIP_IMAGE_BUILD=1
+
+      # The container writes cache files as root; hand them back to the runner
+      # user so actions/cache can archive them.
+      - name: Normalize cache ownership
+        if: always()
+        run: "[ -d .ci-cache ] && sudo chown -R \"$(id -u):$(id -g)\" .ci-cache || true"

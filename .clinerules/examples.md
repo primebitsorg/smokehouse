@@ -6,9 +6,28 @@ paths:
 # Examples (`examples/`)
 
 An example exists to demonstrate **real use of the code** the way a consumer uses it: it is
-executed against the stub tarball from `examples/smokehouse.yml` (patched into the fresh workspace
-as `dependencies` + `overrides`), and it is an ordinary standalone project: `npm install` plus
+executed against the stub tarball from its manifest (patched into the fresh workspace as
+`dependencies` + `overrides`), and it is an ordinary standalone project: `npm install` plus
 the example's own scripts must work in its directory without smokehouse.
+
+## Hard rules for this repository's examples
+
+- **Container-only execution.** Every example and self-test runs smokehouse inside Docker:
+  host-backend manifests in the compose `smoke` service (the CLI container), container-backend
+  manifests in `nested` (the CLI container with rootless Podman inside). Never run smokehouse
+  or example/self-test commands on the host; host-side steps are limited to container
+  lifecycle (`deps`, `pack`, `build`, `ci-images`, `save`/`load`). Never mount the Docker
+  socket into a smokehouse container.
+- **One feature per manifest.** Never create an "everything" manifest. Each self-test manifest
+  covers one feature (or one tightly related group) and lives in a directory that groups
+  manifests by meaning: `examples/e2e/cli/`, `examples/e2e/features/`,
+  `examples/e2e/container-backend/`. Run one config with `make e2e-config CONFIG=<path>` or
+  `make e2e-container-config CONFIG=<path>`.
+- **Layout.** The user-facing showcase lives in `examples/smokehouse.yml` with standalone
+  projects under `examples/smoke/<name>/`. Runner self-tests live under `examples/e2e/` with
+  their fixtures beside the manifest that uses them. At least one showcase example calls the
+  real `anylang` translation API (`smoke/modules`); matrix/concurrency configs use offline
+  stubs (`nanoid`).
 
 ## Non-negotiable: real execution, no simulation
 
@@ -21,11 +40,13 @@ the example's own scripts must work in its directory without smokehouse.
   loops) in npm scripts, manifest `run:` lines or test code.
 - **Browser/UI**: real app source (e.g. TSX) -> real production build -> Playwright Test
   driving the **built** output in a real browser. Start the preview server with Playwright's
-  `webServer` (e.g. `npm run preview` / `vite preview`) and install the browser via the
-  `pretest:e2e` npm hook (`playwright install chromium --only-shell`), as in `smoke/page`.
-  Vitest unit tests are additive: render the real component into a real DOM (jsdom with
-  Testing Library), and scope Vitest `include` so it does not collect Playwright `*.spec.ts`
-  files. Never use a string/server render or mocks as a stand-in for the browser run.
+  `webServer` (e.g. `npm run preview` / `vite preview`) and install the browser in the
+  example's own test script (`playwright install chromium --only-shell && playwright test`),
+  as in `smoke/react`; pre/post lifecycle hooks differ between package managers, so do not
+  rely on `pretest`. Vitest unit tests are additive: render the real component into a real DOM
+  (jsdom with Testing Library), and scope Vitest `include` so it does not collect Playwright
+  `*.spec.ts` files. Never use a string/server render or mocks as a stand-in for the browser
+  run.
 - **Stub package**: the example must import and execute the task's `packages:` tarball at
   runtime; it must be genuinely used, not optional and not reimplemented.
 
@@ -37,26 +58,31 @@ the example's own scripts must work in its directory without smokehouse.
 - Fresh workspace per run: copied example + patched `package.json` + `npm install`; lockfiles
   are not authoritative.
 - Runs are sequential in one container, so fixed loopback ports are fine; bind `127.0.0.1`
-  explicitly in server and client.
+  explicitly in server and client. Concurrent container runs have their own network
+  namespaces, so fixed ports never collide across runs.
 - Declare browser output in `artifacts:` (`test-results`, `playwright-report`); raise
   `timeoutMs` for tasks with a heavy install or a browser download.
 
 ## Container environments
 
-Container environment fixtures (Containerfiles built by a `container` backend's
-`environment.containerfile`) live under `examples/environments/<name>/` next to the
-build context they use, and manifests reference them by `--src`-relative paths
-(e.g. `examples/nested.yml` → `environments/node-fnm`). They are not task examples.
+Containerfiles built by a `container` backend's `environment.containerfile` live beside the
+manifest that uses them (`examples/e2e/container-backend/fixtures/containerfile/`) and extend
+the locally built worker image (`FROM localhost/smokehouse-worker:local`). Container-backend
+manifests cover both an image by name (`image.yml`) and a Containerfile with build args and
+context (`containerfile.yml`).
 
 ## Adding or changing an example
 
-1. Create `examples/smoke/<name>/` with `package.json` (`"private": true`, `"type": "module"`),
-   real source and real tests.
-2. Add the task in `examples/smokehouse.yml`: `dir: smoke/<name>`, `packages:` stub tarball, ordered
-   `scripts:`, `artifacts:`, `timeoutMs` when needed. Keep directory, task name and comments
+1. Showcase project: create `examples/smoke/<name>/` with `package.json` (`"private": true`,
+   `"type": "module"`), real source and real tests, and add the task in
+   `examples/smokehouse.yml` (`dir: smoke/<name>`, `packages:` stub tarball, ordered
+   `scripts:`, `artifacts:`, `timeoutMs` when needed). Keep directory, task name and comments
    aligned with what the example demonstrates.
+2. Runner self-test: add one manifest per feature in the matching `examples/e2e/<group>/`
+   directory with any fixture beside it.
 3. Reuse existing tarballs where possible; a new tarball also needs a `Makefile` target so
    `make deps` downloads it. Verify new dependency versions against the npm registry; pin
    `@playwright/test` to the exact version the other examples use, caret for the rest.
-4. Verify with targeted runs (`docker compose run --rm --build smoke --task <name>`) and then
-   `make e2e`. The user runs commands; follow `general.md`.
+4. Verify with the single-config target (`make e2e-config CONFIG=...` or
+   `make e2e-container-config CONFIG=...`), then `make e2e`, `make e2e-features` or
+   `make e2e-container-backend`. The user runs commands; follow `general.md`.

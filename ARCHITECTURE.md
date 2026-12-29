@@ -24,7 +24,8 @@ Consequences of that thesis:
 - Smokehouse is not a test framework, not a CI system, not a container orchestrator. Docker
   Compose provides the substrate; smokehouse encodes the package-verification protocol that
   compose does not: tarball substitution with transitive `overrides`, read-only source, fresh
-  workspaces, a Node matrix in one run, browser-ready image, uniform exit code and summary.
+  workspaces, a Node matrix in one run, Chromium system libraries in the images, uniform exit
+  code and summary.
 - Container services (databases, queues) are out of scope: real containers belong to real
   compose; background processes belong to the example's own scripts.
 
@@ -70,7 +71,7 @@ backends: # optional named execution backends; built-in default is host
     runtime: podman # podman (default) | docker | auto
     concurrency: 4 # number >= 1 | auto (default 1)
     environment: # optional; default image is DEFAULT_CONTAINER_IMAGE
-      image: ghcr.io/primebitsorg/smokehouse:latest
+      image: ghcr.io/primebitsorg/smokehouse-worker:latest
     # or: { containerfile, context, buildArgs }
     network: pasta # podman: pasta | none; docker: bridge | none
     limits: { memory: 4g, cpus: 2, pids: 512 }
@@ -148,7 +149,7 @@ concurrency?, environment?, network?, limits?, cache?, mounts? }`; unknown keys 
   options and `concurrency > 1`; `podman` rejects `network: bridge`, `docker` rejects
   `network: pasta`; cache and mount paths must be distinct absolute container paths.
 - Container defaults: `runtime: podman`, `concurrency: 1`, environment image
-  `DEFAULT_CONTAINER_IMAGE` (`ghcr.io/primebitsorg/smokehouse:latest`), runtime-default
+  `DEFAULT_CONTAINER_IMAGE` (`ghcr.io/primebitsorg/smokehouse-worker:latest`), runtime-default
   network, null limits, cache enabled with the paths above, empty mounts.
 
 ### Package manager targets (`pm`)
@@ -291,7 +292,10 @@ executes each run through a `RunnerBackend` selected per task:
     into the host transcript and evaluate `expect` on the host, write the failure log on the
     host, copy declared artifacts out of the container (missing skipped, copy errors warn),
     and always remove the container (`stop --time 5` → `kill` → `rm -f`). `network: none` /
-    `cache: false` follow the config.
+    `cache: false` follow the config for task containers; the cache provisioning container
+    keeps the runtime default network (`pasta`/`bridge`) so it can install Node.js and package
+    managers. With `cache: false` provisioning happens inside the task container, so a
+    `network: none` task needs an image that already provides the requested toolchain.
   - Mounts: only the per-run host dirs at `/tmp/smokehouse/out`, `/tmp/smokehouse/global` and
     `/tmp/smokehouse/home`, named cache volumes at their configured container paths, and
     user `mounts` (named volume or `--src`-relative host bind, optional `readOnly`). No
@@ -316,14 +320,21 @@ executes each run through a `RunnerBackend` selected per task:
     abort kills and removes active containers; `--keep` exports the container workdir to
     the host run temp dir before the container is removed; containers are never kept.
     Container backends require a rootless runtime. Nested mode runs the CLI itself in the
-    compose `nested` service (`src/Dockerfile.podman`: self-contained image with the CLI
-    plus rootless Podman, `uidmap` helpers with file capabilities, `fuse-overlayfs`, `passt`,
-    `buildah`; runs as the non-root `smoke` user with `seccomp=unconfined`,
-    `apparmor=unconfined`, `/dev/fuse`, `/dev/net/tun`; no Docker socket, added capabilities
-    or privileged mode) against `examples/nested.yml` (`make e2e-container-backend`); cgroups
-    are disabled there, so `limits:` is not supported. `make e2e-containers` remains the
-    host-mode backend-selection demo inside the default `smoke` service (Docker is the
-    isolation boundary there).
+    compose `nested` service (`src/Dockerfile`: Node.js + fnm + rootless Podman with `uidmap`
+    helpers via file capabilities, `fuse-overlayfs`, `passt`, `buildah`, Chromium system
+    libraries; compose opts into the non-root `smoke` user (uid/gid 2000) via `user:
+    "2000:2000"` and `HOME=/home/smoke`, with `seccomp=unconfined`, `apparmor=unconfined`,
+    `systempaths=unconfined`, `/dev/fuse`, `/dev/net/tun`; no Docker socket, added capabilities
+    or privileged mode) against the self-test manifests under
+    `examples/e2e/container-backend/` (`make e2e-container-backend`); cgroups are disabled
+    there, so `limits:` is not supported, and the worker task image cannot run nested Podman by
+    design (`--cap-drop=ALL --security-opt=no-new-privileges` breaks rootless uid mapping). The
+    container-backend manifests use the worker image (`src/Dockerfile.worker`, the
+    `DEFAULT_CONTAINER_IMAGE` default) built locally and loaded into nested Podman
+    (`docker save ... | podman load`), either by name or extended through a Containerfile. All
+    host-backend self-tests (including the named host backend selection in
+    `examples/e2e/features/backends.yml`) run inside the default `smoke` service (Docker is the
+    isolation boundary there); nothing from `examples/` executes on the host.
 - Runs are grouped by effective backend config; each group's `prepare` runs once before
   any of its runs (host: Node `fnm install` dedup + pnpm/Yarn prefix provisioning), then a
   worker pool bounded by that config's `concurrency` executes the group. Auto concurrency
@@ -594,19 +605,27 @@ keeps the browsers for examples).
   top-level keys and a backend switch resets inherited overrides.
 - Backend provenance is recorded for every executed run; default (implicit host) logs stay
   unchanged.
-- Artifacts are collected before cleanup and never affect the run result.
+- Artifacts are collected before cleanup and never affect the run result. Everything copied
+  into `$SMOKE_OUT` (artifacts and `smokehouse.log`) is normalized after copying: chowned to the
+  `out` directory's owner when smokehouse can (root containers), otherwise its directories are
+  made world-writable (rootless nested Podman, uid 2000) so the host user can always delete it.
 - Unknown manifest keys are rejected; a typo fails loudly instead of producing a false green.
 
 ## Testing
 
 - Unit tests beside sources (`src/*.test.ts`, Vitest): `memfs` filesystem, fake command runner
   and node version manager, scripted outputs — no real FS, no real spawns.
-- End-to-end: the compose stack (`make e2e`) runs the demo `examples/` through the built image.
+- End-to-end: the compose stack runs every example inside Docker. `make e2e` runs the
+  showcase (`examples/smokehouse.yml`) in the `smoke` service; `make e2e-features` loops the
+  one-feature manifests under `examples/e2e/features/` (single: `make e2e-config
+  CONFIG=...`); `make e2e-container-backend` loads the worker image into nested Podman and
+  loops `examples/e2e/container-backend/*.yml` in the `nested` service (single:
+  `make e2e-container-config CONFIG=...`).
 - CLI self-test (`make cli-test`): `make pack` builds and packs the smokehouse tarball into
-  `examples/artifacts/smokehouse.tgz`; compose runs `examples/cli.yml` inside the smokehouse
-  container, installs that tarball as a global stub, and asserts the installed binary's help,
-  flags, nested run lifecycle, task filtering, `--keep` and error/exit-code behavior with
-  `expect`. It runs in CI before publish.
+  `examples/artifacts/smokehouse.tgz`; compose runs `examples/e2e/cli/cli.yml` inside the
+  smokehouse container, installs that tarball as a global stub, and asserts the installed
+  binary's help, flags, nested run lifecycle, task filtering, `--keep`, error/exit-code
+  behavior and the failure transcript with `expect`. It runs in CI before publish.
 
 ## Out of scope / planned
 

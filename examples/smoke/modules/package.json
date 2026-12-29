@@ -1,0 +1,12 @@
+{
+	"name": "smokehouse-modules-example",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"esm": "node esm.mjs",
+		"cjs": "node cjs.cjs"
+	},
+	"dependencies": {
+		"anylang": "^5.0.3"
+	}
+}

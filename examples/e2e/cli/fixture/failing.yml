@@ -1,0 +1,10 @@
+# Failing manifest consumed by examples/e2e/cli/cli.yml: one successful step,
+# then a non-zero command. The CLI must exit 1, print the failure summary and
+# save the full transcript to smokehouse.log under $SMOKE_OUT.
+node: 22
+
+tasks:
+  - name: fails
+    run:
+      - command: echo before-fail
+      - command: "sh -c 'echo boom >&2; exit 3'"

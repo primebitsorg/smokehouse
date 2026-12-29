@@ -5,26 +5,18 @@ ANYLANG_VERSION := 5.0.3
 NANOID_VERSION := 6.0.2
 PRETTIER_VERSION := 3.10.3
 
-ANYLANG_TARBALL := $(ARTIFACTS_DIR)/anylang-$(ANYLANG_VERSION).tgz
-NANOID_TARBALL := $(ARTIFACTS_DIR)/nanoid-$(NANOID_VERSION).tgz
-PRETTIER_TARBALL := $(ARTIFACTS_DIR)/prettier-$(PRETTIER_VERSION).tgz
-SMOKEHOUSE_TARBALL := $(ARTIFACTS_DIR)/smokehouse.tgz
+.PHONY: deps pack test build cli-test e2e e2e-config e2e-features e2e-container-config e2e-container-backend clean
 
-.PHONY: deps pack test e2e e2e-containers e2e-container-backend cli-test self-test matrix expect build clean
+# Every example runs smokehouse inside Docker: host-backend manifests in the
+# `smoke` compose service, container-backend manifests in `nested` (rootless
+# Podman inside the CLI container). Container lifecycle and config loops live
+# in scripts/run-configs.sh.
 
-deps: $(ANYLANG_TARBALL) $(NANOID_TARBALL) $(PRETTIER_TARBALL)
-
-$(ANYLANG_TARBALL):
-	mkdir -p $(ARTIFACTS_DIR)
-	npm pack anylang@$(ANYLANG_VERSION) --pack-destination $(ARTIFACTS_DIR)
-
-$(NANOID_TARBALL):
-	mkdir -p $(ARTIFACTS_DIR)
-	npm pack nanoid@$(NANOID_VERSION) --pack-destination $(ARTIFACTS_DIR)
-
-$(PRETTIER_TARBALL):
-	mkdir -p $(ARTIFACTS_DIR)
-	npm pack prettier@$(PRETTIER_VERSION) --pack-destination $(ARTIFACTS_DIR)
+deps:
+	@set -euo pipefail; mkdir -p $(ARTIFACTS_DIR); \
+	for spec in anylang@$(ANYLANG_VERSION) nanoid@$(NANOID_VERSION) prettier@$(PRETTIER_VERSION); do \
+		npm pack "$$spec" --pack-destination $(ARTIFACTS_DIR); \
+	done
 
 node_modules: package.json
 	npm install --no-audit --no-fund
@@ -33,50 +25,45 @@ test: node_modules
 	npm test
 
 build:
-	docker compose build smoke
-	docker compose build nested
+	docker compose build smoke nested worker
 
-# Build and pack the smokehouse CLI tarball for the CLI self-test. The packed
-# tarball uses a stable name so examples/cli.yml does not hard-code the version.
+# Build and pack the smokehouse CLI tarball for the CLI self-test (the stable
+# name keeps examples/e2e/cli/cli.yml free of the package version).
 pack: node_modules
 	npm run build
 	mkdir -p $(ARTIFACTS_DIR)
-	rm -f $(ARTIFACTS_DIR)/smokehouse-*.tgz $(SMOKEHOUSE_TARBALL)
+	rm -f $(ARTIFACTS_DIR)/smokehouse*.tgz
 	npm pack --pack-destination $(ARTIFACTS_DIR) >/dev/null
-	mv $(ARTIFACTS_DIR)/smokehouse-*.tgz $(SMOKEHOUSE_TARBALL)
+	mv $(ARTIFACTS_DIR)/smokehouse-*.tgz $(ARTIFACTS_DIR)/smokehouse.tgz
 
-# Self-document the CLI: install the packed tarball as a stub package and run
-# the installed binary with expectations inside the smokehouse container.
+# CLI self-test: install the packed tarball as a global stub and assert the
+# installed binary inside the smokehouse container.
 cli-test: pack
-	docker compose run --rm --build -T smoke --config /mnt/smokehouse/src/cli.yml
+	bash scripts/run-configs.sh host e2e/cli/cli.yml
 
+# User-facing showcase (examples/smokehouse.yml) in the CLI container.
 e2e: deps
-	docker compose run --rm --build -T smoke
+	bash scripts/run-configs.sh host smokehouse.yml
 
-# Backend-selection demo in host mode inside the smokehouse container (Docker is
-# the isolation boundary; the container backend itself runs via the `nested`
-# service below).
-e2e-containers: deps
-	docker compose run --rm --build -T smoke --config /mnt/smokehouse/src/containers.yml
+# One host-backend manifest, e.g. CONFIG=e2e/features/expect.yml.
+e2e-config: deps
+	@test -n "$(CONFIG)" || { echo "usage: make e2e-config CONFIG=e2e/features/<name>.yml" >&2; exit 2; }
+	bash scripts/run-configs.sh host "$(CONFIG)"
 
-# Container backend inside the smokehouse container: the `nested` compose
-# service runs rootless Podman as a non-root user with only seccomp/AppArmor
-# relaxed, /dev/fuse and /dev/net/tun exposed, and no Docker socket or added
-# capabilities; every task runs in its own nested container.
+# Every quick feature manifest under examples/e2e/features/.
+e2e-features: deps
+	bash scripts/run-configs.sh host examples/e2e/features/*.yml
+
+# One container-backend manifest, e.g. CONFIG=e2e/container-backend/image.yml.
+e2e-container-config: deps
+	@test -n "$(CONFIG)" || { echo "usage: make e2e-container-config CONFIG=e2e/container-backend/<name>.yml" >&2; exit 2; }
+	bash scripts/run-configs.sh nested "$(CONFIG)"
+
+# Every container-backend manifest in the nested compose service; the worker
+# image is built/loaded once and artifact copy-out is verified.
 e2e-container-backend: deps
-	mkdir -p out/nested
-	chmod 0777 out/nested
-	docker compose run --rm --build -T nested --config /mnt/smokehouse/src/nested.yml
-	test -n "$$(find out/nested -name nested.txt -print -quit)"
-
-self-test:
-	docker compose run --rm --build -T smoke --config /mnt/smokehouse/src/self.yml
-
-matrix:
-	docker compose run --rm --build -T smoke --config /mnt/smokehouse/src/matrix.yml
-
-expect:
-	docker compose run --rm --build -T smoke --config /mnt/smokehouse/src/expect.yml
+	bash scripts/run-configs.sh nested examples/e2e/container-backend/*.yml
+	@test -n "$$(find out/nested -name out.txt -print -quit)"
 
 clean:
-	rm -rf $(ARTIFACTS_DIR) out dist node_modules
+	rm -rf $(ARTIFACTS_DIR) dist node_modules out

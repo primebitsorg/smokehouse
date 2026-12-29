@@ -7,8 +7,7 @@
 		"test": "vitest run",
 		"build": "vite build",
 		"preview": "vite preview",
-		"pretest:e2e": "playwright install chromium --only-shell",
-		"test:e2e": "playwright test"
+		"test:e2e": "playwright install chromium --only-shell && playwright test"
 	},
 	"dependencies": {
 		"nanoid": "^6.0.2",

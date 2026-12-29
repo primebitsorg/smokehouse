@@ -1,4 +1,9 @@
-name: Release image
+name: Release images
+
+# Driven by the package.json version on main: the reusable CI suite must pass
+# (unit, cli, all examples) before either image is checked or pushed. Each
+# image publishes independently (missing version tags are healed on rerun) and
+# the GitHub release is created idempotently.
 
 on:
   push:
@@ -7,31 +12,40 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 concurrency:
   group: release-image
   cancel-in-progress: false
 
-env:
-  IMAGE: ghcr.io/primebitsorg/smokehouse
-
 jobs:
-  release:
+  test:
+    uses: ./.github/workflows/ci.yml
+    with:
+      smoke: true
+
+  publish:
+    name: publish (${{ matrix.name }})
+    needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: cli
+            image: ghcr.io/primebitsorg/smokehouse
+            dockerfile: src/Dockerfile
+            scope: cli
+          - name: worker
+            image: ghcr.io/primebitsorg/smokehouse-worker
+            dockerfile: src/Dockerfile.worker
+            scope: worker
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: make cli-test
+      - uses: actions/checkout@v7
 
       - name: Read version
         id: version
@@ -41,50 +55,63 @@ jobs:
           echo "minor=${VERSION%.*}" >> "$GITHUB_OUTPUT"
           echo "major=${VERSION%%.*}" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Check whether this version is already published
+      - name: Check whether ${{ matrix.image }}:${{ steps.version.outputs.version }} is published
         id: published
         run: |
-          if docker buildx imagetools inspect "$IMAGE:${{ steps.version.outputs.version }}" >/dev/null 2>&1; then
+          if docker buildx imagetools inspect "${{ matrix.image }}:${{ steps.version.outputs.version }}" >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build and push
+      - name: Build and push image
         if: steps.published.outputs.exists == 'false'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
-          file: src/Dockerfile
+          file: ${{ matrix.dockerfile }}
           platforms: linux/amd64
           push: true
           tags: |
-            ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
-            ${{ env.IMAGE }}:${{ steps.version.outputs.minor }}
-            ${{ env.IMAGE }}:${{ steps.version.outputs.major }}
-            ${{ env.IMAGE }}:latest
-            ${{ env.IMAGE }}:dev
+            ${{ matrix.image }}:${{ steps.version.outputs.version }}
+            ${{ matrix.image }}:${{ steps.version.outputs.minor }}
+            ${{ matrix.image }}:${{ steps.version.outputs.major }}
+            ${{ matrix.image }}:latest
+            ${{ matrix.image }}:dev
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.scope }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.scope }}
 
-      - name: Create GitHub release
-        if: steps.published.outputs.exists == 'false'
+  release:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Create GitHub release if missing
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v${{ steps.version.outputs.version }}" \
-            --title "v${{ steps.version.outputs.version }}" \
-            --generate-notes \
-            --target "$GITHUB_SHA"
+          VERSION=$(node -p "require('./package.json').version")
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release v$VERSION already exists"
+          else
+            gh release create "v$VERSION" \
+              --title "v$VERSION" \
+              --generate-notes \
+              --target "$GITHUB_SHA"
+          fi

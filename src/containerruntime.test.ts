@@ -203,6 +203,51 @@ describe('CliContainerRuntime — probe and images', () => {
 		]);
 	});
 
+	it('does not stream image inspect output to onOutput', async () => {
+		let inspected = 0;
+		const runner = createFakeCommandRunner((call) => {
+			if (call.args[0] === 'image') {
+				inspected += 1;
+				if (inspected === 1) {
+					return { exitCode: 1, stdout: '', stderr: 'not found' };
+				}
+				return ok(JSON.stringify([{ Id: 'sha256:abc', Config: { Env: [] } }]));
+			}
+			if (call.args[0] === 'pull' || call.args[0] === 'build') {
+				return ok();
+			}
+			return { exitCode: 1, stdout: '', stderr: 'unexpected' };
+		});
+		const runtime = new CliContainerRuntime('podman', runner, {
+			PATH: '/usr/bin',
+		});
+		const onOutput = () => undefined;
+
+		await runtime.ensureImage('repo:latest', { timeoutMs: 1000, onOutput });
+		await runtime.buildImage(
+			{
+				containerfile: '/src/Containerfile',
+				context: '/src',
+				buildArgs: {},
+				tag: 'localhost/smokehouse-env:test',
+			},
+			{ timeoutMs: 1000, onOutput },
+		);
+
+		const inspectCalls = runner.calls.filter((call) => call.args[0] === 'image');
+		expect(inspectCalls).toHaveLength(3);
+		for (const call of inspectCalls) {
+			expect(call.options.onOutput).toBeUndefined();
+		}
+		const streamingCalls = runner.calls.filter(
+			(call) => call.args[0] === 'pull' || call.args[0] === 'build',
+		);
+		expect(streamingCalls).toHaveLength(2);
+		for (const call of streamingCalls) {
+			expect(call.options.onOutput).toBe(onOutput);
+		}
+	});
+
 	it('builds an image with build args and inspects the tag', async () => {
 		const runner = createFakeCommandRunner((call) => {
 			if (call.args[0] === 'build') {

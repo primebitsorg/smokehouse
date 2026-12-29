@@ -1,0 +1,20 @@
+# Container backend artifact copy-out: declared `artifacts` are copied from the
+# container workspace to $SMOKE_OUT/<run>/; the Makefile asserts out.txt landed.
+# Run alone with `make e2e-container-config CONFIG=e2e/container-backend/artifacts.yml`.
+node: 22
+
+backends:
+  boxed:
+    type: container
+    runtime: podman
+    environment:
+      image: localhost/smokehouse-worker:local
+
+policy:
+  backend: boxed
+
+tasks:
+  - name: artifacts
+    run:
+      - mkdir -p dist && printf 'container-ok\n' > dist/out.txt
+    artifacts: [dist/out.txt]

@@ -1,0 +1,24 @@
+# Package manager provisioning: npm (Node-bundled), pnpm and Yarn 4, both
+# latest and pinned versions, exposing SMOKE_PM, SMOKE_PM_VERSION and
+# SMOKE_PM_BIN with the matching version.
+node: 22
+
+pm:
+  - npm
+  - { name: pnpm, label: pnpm-pinned, version: '12' }
+  - pnpm
+  - { name: yarn, label: yarn-pinned, version: '4' }
+  - yarn
+
+tasks:
+  - name: tools
+    run:
+      - command: node --version
+        expect:
+          contains: 'v${{ env.SMOKE_NODE_VERSION }}'
+      - command: '"$SMOKE_PM_BIN" --version'
+        expect:
+          contains: '${{ env.SMOKE_PM_VERSION }}'
+      - command: command -v "$SMOKE_PM"
+        expect:
+          contains: '${{ env.SMOKE_PM }}'

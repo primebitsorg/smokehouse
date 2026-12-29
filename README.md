@@ -41,7 +41,7 @@ timeouts, failure isolation, a summary and exit codes.
 **"Then why not a Makefile?"** — For one Node.js version, no browser and no fixtures, a short
 script is fine. Past that, the Makefile grows into a bespoke harness that every repository
 writes differently and that is only as reproducible as the machine running it. `smokehouse`
-ships those guarantees as one pinned image that behaves the same locally (`docker run`) and in
+ships those guarantees as pinned images that behave the same locally (`docker run`) and in
 CI.
 
 `smokehouse` is not a test framework (tests are ordinary commands, fixture projects and HTML
@@ -73,9 +73,9 @@ So adopting `smokehouse` gives more than a release gate: you end up with a `smok
 `smoke/` directory that answer "how do I actually use this package?" with code that was run —
 and passed — on every version you support.
 
-`examples/` in this repository applies the same idea to `smokehouse` itself: manifests and
-fixtures using popular published packages — server-side and front-end — that exercise the
-runner in a realistic setup.
+`examples/` in this repository applies the same idea to `smokehouse` itself: the showcase
+manifest `examples/smokehouse.yml` with standalone projects under `examples/smoke/`, plus
+self-tests for the runner in `examples/e2e/` (one feature per manifest, grouped by meaning).
 
 ## Features
 
@@ -112,8 +112,9 @@ runner in a realistic setup.
 - **One flat task shape.** A task is `name` + optional `dir`, `packages`, `scripts`, `run`,
   `expect`, `artifacts`; no test framework API to learn — examples are ordinary projects and
   scripts that consume your package the way a user would.
-- **Browser-ready image.** The Docker image ships Chromium, Playwright and Vite system libraries;
-  browser examples install the exact Playwright browser they need via their own `pretest` hook.
+- **Browser-ready images.** Both images ship the Chromium system libraries (no browser
+  binaries); browser examples install the exact Playwright browser they need via their own
+  `pretest` hook into the cached browsers volume.
 - **Fast repeat runs.** Node.js versions and caches live in volumes
   (`/var/cache/smokehouse/{fnm,npm,xdg,pm,browsers}`), so repeat runs do not re-download
   anything.
@@ -180,7 +181,8 @@ default to `/mnt/smokehouse/src`, `/mnt/smokehouse/out` and `/tmp/smokehouse`). 
 `container` backend additionally needs a host/CI-side rootless Podman
 (or explicit `runtime: docker`) — see [Container backend](#container-backend).
 
-Or run the prebuilt Docker image, which bundles Node.js, fnm and Chromium:
+Or run the prebuilt Docker image, which bundles Node.js, fnm and the Chromium system
+libraries (browser binaries are installed by browser examples on demand):
 
 ```sh
 docker run --rm \
@@ -223,7 +225,12 @@ The command exits with the runner's exit code (`0` when every run passed).
 
 ## Image tags
 
-Images are published to GitHub Container Registry: `ghcr.io/primebitsorg/smokehouse`.
+Two images are published to GitHub Container Registry with the same tag scheme:
+
+| Image  | Repository                            | Contents and role                                                                                                                                                                                                |
+| ------ | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CLI    | `ghcr.io/primebitsorg/smokehouse`     | `smokehouse` itself: Node.js, fnm, rootless [Podman](https://podman.io/) (nested container-backend runs) and Chromium system libraries. Used by `docker run`, compose `smoke`, CI and end users.                  |
+| Worker | `ghcr.io/primebitsorg/smokehouse-worker` | Default task environment for the `container` backend (`DEFAULT_CONTAINER_IMAGE`): Debian slim, fnm and Chromium system libraries. No Node.js, no smokehouse, no Podman — the CLI drives it via `exec`.          |
 
 | Tag              | Meaning                                                                | Moves?                  |
 | ---------------- | ---------------------------------------------------------------------- | ----------------------- |
@@ -235,10 +242,12 @@ Images are published to GitHub Container Registry: `ghcr.io/primebitsorg/smokeho
 | `pr-123-abc1234` | Preview pinned to one commit of that PR                                | never                   |
 
 ```sh
-docker pull ghcr.io/primebitsorg/smokehouse:latest    # newest stable
-docker pull ghcr.io/primebitsorg/smokehouse:0.1.0     # predictable CI runs
-docker pull ghcr.io/primebitsorg/smokehouse:dev       # try the latest changes
-docker pull ghcr.io/primebitsorg/smokehouse:pr-123    # preview a pull request
+docker pull ghcr.io/primebitsorg/smokehouse:latest         # newest stable CLI
+docker pull ghcr.io/primebitsorg/smokehouse:0.1.0          # predictable CI runs
+docker pull ghcr.io/primebitsorg/smokehouse:dev            # try the latest changes
+docker pull ghcr.io/primebitsorg/smokehouse:pr-123         # preview a pull request
+docker pull ghcr.io/primebitsorg/smokehouse-worker:latest  # newest stable worker
+docker pull ghcr.io/primebitsorg/smokehouse-worker:0.1.0   # pinned worker image
 ```
 
 ## Shell completions
@@ -323,7 +332,7 @@ backends: # optional execution backends; built-in default is the serial host bac
     runtime: podman # podman (default) | docker | auto
     concurrency: 4 # number >= 1 | auto
     environment:
-      image: ghcr.io/primebitsorg/smokehouse:latest
+      image: ghcr.io/primebitsorg/smokehouse-worker:latest
 
 policy: # optional global backend selection
   backend: containers
@@ -379,28 +388,41 @@ Field reference:
 `backends:` can define `container` backends (see `ARCHITECTURE.md` for the exact schema):
 each run executes in its own ephemeral rootless container with an isolated network,
 filesystem and temp dir, so fixed ports never collide under `concurrency > 1`. The default
-environment image is `ghcr.io/primebitsorg/smokehouse:latest` (override with
+environment image is `ghcr.io/primebitsorg/smokehouse-worker:latest` (override with
 `environment.image` or build from `containerfile` + `context` + `buildArgs`). Per-run state
 lives under `/tmp/smokehouse/{work,stubs,global,out,home}` inside the task container and
 caches in named runtime volumes at `/var/cache/smokehouse/{fnm,pm,npm,xdg,browsers}`
 (disabled by `cache: false` / `--no-cache`, cleared by `--flush-cache`; locally built
 Containerfile environments keep the same cache volumes across runs). Container runs require
 a host or CI runner with rootless Podman (or an explicit `runtime: docker`), and examples
-that need repo files outside the task directory must add `mounts`.
+that need repo files outside the task directory must add `mounts`. `network: none` isolates
+task containers; the cache-enabled provisioning container still uses the runtime default
+network to install Node.js and package managers (with `cache: false` a `network: none` task
+needs the toolchain already present in its image). Copied artifacts and `smokehouse.log` are
+normalized so the host user can always read and delete the output: chowned to the `out`
+directory's owner when smokehouse runs with privileges, or with world-writable directories
+under rootless Podman.
 
 To run the container backend **inside** the smokehouse Docker container, use the `nested`
-compose service (`make e2e-container-backend`, `examples/nested.yml`):
-`src/Dockerfile.podman` is a self-contained image with the smokehouse CLI and rootless
-[Podman](https://podman.io/) (`podman`, [uidmap](https://packages.ubuntu.com/noble/uidmap)
+compose service (`make e2e-container-backend`, manifests under
+`examples/e2e/container-backend/`; run one alone with
+`make e2e-container-config CONFIG=e2e/container-backend/<name>.yml`): the CLI image
+(`src/Dockerfile`) already carries rootless [Podman](https://podman.io/) (`podman`, [uidmap](https://packages.debian.org/trixie/uidmap)
 with file capabilities instead of the setuid bit,
 [fuse-overlayfs](https://github.com/containers/fuse-overlayfs),
 [passt](https://passt.top/) for `pasta`, [buildah](https://github.com/containers/buildah)),
-and runs the CLI as a non-root `smoke` user with only `seccomp=unconfined`,
-`apparmor=unconfined`, `systempaths=unconfined` and `/dev/fuse` + `/dev/net/tun` exposed —
-no Docker socket, no added capabilities, no privileged mode. The host must allow
-unprivileged user namespaces and provide those device nodes (Linux host). Cgroups are
-disabled inside the nested service, so `limits:` is unsupported there. `make e2e-containers`
-still runs the host-mode backend-selection example (`examples/containers.yml`) instead.
+and the compose extras run it as the non-root `smoke` user (uid/gid 2000) with only
+`seccomp=unconfined`, `apparmor=unconfined`, `systempaths=unconfined` and `/dev/fuse` +
+`/dev/net/tun` exposed — no Docker socket, no added capabilities, no privileged mode. The
+host must allow unprivileged user namespaces and provide those device nodes (Linux host).
+Cgroups are disabled inside the nested service, so `limits:` is unsupported there, and the
+worker task image cannot run nested Podman by design (task containers are created with
+`--cap-drop=ALL --security-opt=no-new-privileges`, which breaks rootless uid mapping).
+The container-backend manifests use the worker image built locally from
+`src/Dockerfile.worker` (image by name in `image.yml`, and a Containerfile extending it in
+`containerfile.yml`) loaded into nested Podman (`docker save ... | podman load`).
+`make e2e-features` runs the quick feature manifests under `examples/e2e/features/`
+(including the named host backend selection in `backends.yml`) inside the same CLI container.
 
 ## Output
 
@@ -435,26 +457,26 @@ failure logs.
 
 ## Browser tests (Playwright)
 
-The image ships Playwright browsers for its own Playwright version, while your example may use
-any `@playwright/test` version. Playwright only runs with the browser build matching its own
-version, so **never try to pin `@playwright/test` to the image's version** — let the example
+The images ship the Chromium system libraries (no browser binaries) for the Playwright
+version the examples pin, while your example may use any `@playwright/test` version.
+Playwright only runs with the browser build matching its own version, so let the example
 install the browser it expects:
 
 ```json
 {
   "scripts": {
-    "pretest": "playwright install chromium --only-shell",
-    "test": "playwright test"
+    "test": "playwright install chromium --only-shell && playwright test"
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.1"
+    "@playwright/test": "1.66.1"
   }
 }
 ```
 
-- `pretest` runs automatically before `npm run test`, so both smokehouse and anyone running the
-  example standalone (`npm install && npm test`) get the matching browser with no extra
-  configuration.
+- The example's own script installs the browser before running Playwright, so both smokehouse
+  and anyone running the example standalone (`npm install && npm test`) get the matching
+  browser with no extra configuration. Chaining the install in the script keeps it working
+  across npm, pnpm and Yarn (pre/post lifecycle hooks differ between managers).
 - `--only-shell` downloads only the headless shell (smaller, faster). Drop it for headed runs,
   or install other engines explicitly (`playwright install firefox webkit`).
 - `playwright install` is a no-op when the browser is already present. If the image lacks a
@@ -485,35 +507,56 @@ docker run --rm \
   ghcr.io/primebitsorg/smokehouse:0.1.0
 ```
 
-The image's own browser is copied into an empty `/var/cache/smokehouse/browsers` volume on
-first use, and any browser version installed by an example stays there for later runs — so
-`playwright install` costs a download only once.
+Browser binaries are not bundled in the images: each example's `playwright install` downloads
+the browser it needs into `/var/cache/smokehouse/browsers` once, and later runs reuse the
+cached volume — so `playwright install` costs a download only once.
 
 ## Examples
 
-`examples/` contains the demo manifest `smokehouse.yml` running against the published `anylang`
-package, `nanoid` (browser/react/peer examples) and a `peers:` matrix task, plus `self.yml`
-(tool/version self-tests via `make self-test`), `matrix.yml` (complex Node × package-manager
-matrix plus a custom-matrix task via `make matrix`), `expect.yml` (output assertions
-demo via `make expect`), `containers.yml` (host-mode backend-selection demo via
-`make e2e-containers`), and `cli.yml` (self-documenting CLI test via `make cli-test`: packs
-the smokehouse tarball, installs it as a global stub and runs the installed binary with
-expectations). `make deps` downloads the tarballs into `examples/artifacts/` (gitignored),
-`make test` runs the unit tests, and `make e2e` builds the image and runs the compose stack
-over `smokehouse.yml`. (`anylang` is a temporary stand-in for `transly`, whose 2.0.0 ESM entry is
-broken; see the header of `examples/smokehouse.yml`.)
+`examples/` has two parts:
+
+- **Showcase** (user-facing, host backend): `examples/smokehouse.yml` runs standalone projects
+  from `examples/smoke/` (`cli` with the globally installed Prettier stub, `modules` with the
+  `anylang` stub through ESM and CommonJS — live translation API calls, `typescript` with
+  `tsc`/`tsx`, `express` server + fetch client with the `nanoid` stub, and `react` with
+  vitest + Vite build + Playwright against the built page). Run with `make e2e`.
+- **Self-tests** (`examples/e2e/`, one feature per manifest, grouped by meaning): `cli/`
+  (`cli.yml` — packed CLI installed as a global stub, completions, schema, init, flags,
+  nested runs, failure transcript), `features/` (`lts.yml`, `pm-tools.yml`, `pm-scripts.yml`,
+  `custom-matrix.yml`, `expect.yml`, `peers.yml`, `backends.yml`), and `container-backend/`
+  (`artifacts.yml`, `concurrency.yml`, `containerfile.yml`, `image.yml`, `matrix.yml`,
+  `mounts.yml`, `network-none.yml` — container features plus the express + React matrix over
+  LTS × package managers × peers in concurrent rootless Podman containers).
+
+Every example runs smokehouse inside Docker: host-backend manifests in the `smoke` compose
+service and container-backend manifests in `nested`; nothing from `examples/` is executed on
+the host. `make deps` downloads the tarballs into `examples/artifacts/` (gitignored), `make
+test` runs the unit tests, `make cli-test` runs the CLI self-test, `make e2e` runs the
+showcase, `make e2e-features` runs every quick feature manifest (`make e2e-config
+CONFIG=e2e/features/<name>.yml` runs one), and `make e2e-container-backend` runs every
+container-backend manifest (`make e2e-container-config
+CONFIG=e2e/container-backend/<name>.yml` runs one). (`anylang` is a temporary stand-in for
+`transly`, whose 2.0.0 ESM entry is broken; see `examples/smokehouse.yml`.)
 
 ## Releasing
 
-Bump `version` in `package.json` on `main`: CI runs the tests (unit tests plus the packed-CLI
-self-test `make cli-test`) and publishes `X.Y.Z`, `X.Y`, `X`, `latest` and `dev` to
-`ghcr.io/primebitsorg/smokehouse`, plus a `vX.Y.Z` GitHub release. Pull requests run the same
-tests and publish preview tags (`pr-<number>`, `pr-<number>-<sha>`, `dev`) for same-repository
-PRs.
+Bump `version` in `package.json` on `main`: the release CI runs the reusable test suite — unit
+tests, the packed-CLI self-test (`make cli-test`), the showcase (`make e2e`), the quick
+feature manifests (`make e2e-features`) and the slow container-backend smoke tests
+(`make e2e-container-backend`) — and only then publishes `X.Y.Z`, `X.Y`, `X`, `latest` and
+`dev` to both `ghcr.io/primebitsorg/smokehouse` (CLI) and
+`ghcr.io/primebitsorg/smokehouse-worker` (worker), plus a `vX.Y.Z` GitHub release. Pull
+requests run only the fast suite (unit, CLI, showcase, features) before publishing preview
+tags (`pr-<number>`, `pr-<number>-<sha>`, `dev`) for same-repository PRs. To run the full
+release gate, including the container-backend smoke tests, against any branch, tag, SHA or PR
+head before merging, dispatch the manual `Smoke tests` workflow:
+`gh workflow run smoke.yml --ref <branch>` or
+`gh workflow run smoke.yml -f ref=refs/pull/<number>/head`.
 
 Publish the CLI package to npm with `npm run release` (requires `npm login` and Docker on the
 machine): it runs `typecheck`, unit tests, `build`, `make cli-test`, then `npm publish`
-(`prepack` refreshes `dist/`). The Docker image is built from the same packed tarball.
+(`prepack` refreshes `dist/`). The CLI image is built from the same packed tarball; the worker
+image is built from `src/Dockerfile.worker`.
 
 `smokehouse.schema.json` is generated from the same Zod schema as the manifest validator:
 `prepack` regenerates it whenever the package is packed or published, so the published tarball
@@ -524,11 +567,11 @@ Smokehouse is licensed under Apache-2.0; see [`LICENSE`](LICENSE).
 
 ## Limitations
 
-- The Docker image and the `container` backend are Linux containers only. The `host` backend
+- The Docker images and the `container` backend are Linux containers only. The `host` backend
   runs wherever Node.js 22+, `fnm`, bash and `tar` are available.
 - The `container` backend requires a rootless runtime: a host/CI-side CLI with rootless
   Podman (or explicit `runtime: docker`), or the compose `nested` service described above
-  (`src/Dockerfile.podman`; `limits:` unsupported there because cgroups are disabled).
+  (`src/Dockerfile`; `limits:` unsupported there because cgroups are disabled).
 - Steps inside one run are sequential; concurrency is per backend (`host` is serial,
   `concurrency: 1`; `container` supports a number or `auto`).
 

@@ -1,0 +1,31 @@
+# Container backend with a Containerfile environment: the task environment is
+# built from a Containerfile that extends the worker image with a build arg and
+# a copied context file, demonstrating the "extend an image" workflow.
+# Run alone with `make e2e-container-config CONFIG=e2e/container-backend/containerfile.yml`.
+node: 22
+
+backends:
+  extended:
+    type: container
+    runtime: podman
+    environment:
+      containerfile: e2e/container-backend/fixtures/containerfile/Containerfile
+      context: e2e/container-backend/fixtures/containerfile
+      buildArgs:
+        EXTRA_MARKER: marker-ok
+
+policy:
+  backend: extended
+
+tasks:
+  - name: containerfile-env
+    run:
+      - command: cat /opt/extra/arg.txt
+        expect:
+          contains: marker-ok
+      - command: cat /opt/extra/context.txt
+        expect:
+          contains: context-ok
+      - command: fnm --version
+        expect:
+          contains: fnm

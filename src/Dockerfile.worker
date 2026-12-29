@@ -1,0 +1,45 @@
+# syntax=docker/dockerfile:1
+
+# Worker image for the `container` backend (ghcr.io/primebitsorg/smokehouse-worker,
+# DEFAULT_CONTAINER_IMAGE): the minimal task environment — fnm (Node.js and
+# package managers are provisioned into the cache volumes at run time),
+# shell/tooling and the Chromium system libraries needed by browser examples.
+# No smokehouse, no Node.js of its own, no Podman: the CLI drives the container
+# via `exec` and supplies env/paths. Self-contained, so src changes never
+# rebuild it.
+FROM node:26-trixie-slim AS playwright-deps
+
+ARG PLAYWRIGHT_VERSION=1.66.1
+
+# Derive the Chromium system package list from Playwright itself so it stays in
+# sync with the Playwright version: snapshot dpkg state before/after.
+RUN --mount=type=cache,target=/root/.npm \
+	dpkg-query -W -f='${Package}\n' | sort > /tmp/pkgs-before \
+	&& DEBIAN_FRONTEND=noninteractive npx --yes playwright@${PLAYWRIGHT_VERSION} install-deps chromium \
+	&& dpkg-query -W -f='${Package}\n' | sort > /tmp/pkgs-after \
+	&& comm -13 /tmp/pkgs-before /tmp/pkgs-after > /tmp/playwright-packages
+
+FROM debian:trixie-slim
+
+ARG FNM_VERSION=v1.39.0
+
+COPY --from=playwright-deps /tmp/playwright-packages /tmp/playwright-packages
+
+RUN apt-get update \
+	&& apt-get install -y --no-install-recommends \
+		bash \
+		ca-certificates \
+		curl \
+		git \
+		procps \
+		tar \
+		xz-utils \
+		unzip \
+	&& xargs -r -a /tmp/playwright-packages apt-get install -y --no-install-recommends \
+	&& rm /tmp/playwright-packages \
+	&& rm -rf /var/lib/apt/lists/* \
+	&& curl -fsSL "https://github.com/Schniz/fnm/releases/download/${FNM_VERSION}/fnm-linux.zip" -o /tmp/fnm.zip \
+	&& unzip -q /tmp/fnm.zip -d /usr/local/bin \
+	&& chmod +x /usr/local/bin/fnm \
+	&& rm /tmp/fnm.zip \
+	&& fnm --version

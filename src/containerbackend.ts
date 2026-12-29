@@ -373,6 +373,17 @@ export class ContainerBackend implements RunnerBackend {
 		return configured;
 	}
 
+	// Task containers honor `network: none`, but the cache provisioning
+	// container still needs outbound access to install Node.js and package
+	// managers, so it falls back to the runtime default network.
+	private provisioningNetwork(): 'pasta' | 'bridge' {
+		const network = this.resolvedNetwork();
+		if (network !== 'none') {
+			return network;
+		}
+		return this.runtimeName === 'podman' ? 'pasta' : 'bridge';
+	}
+
 	private async readBootId(): Promise<string> {
 		try {
 			const value = (
@@ -714,7 +725,7 @@ export class ContainerBackend implements RunnerBackend {
 			name,
 			labels,
 			mounts: this.cacheMounts(),
-			network: this.resolvedNetwork(),
+			network: this.provisioningNetwork(),
 			limits: this.config.limits,
 			shmSize: CONTAINER_SHM_SIZE,
 			entrypoint: '/bin/sleep',

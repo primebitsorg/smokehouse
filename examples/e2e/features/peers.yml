@@ -1,0 +1,14 @@
+# Peer dependency matrix: the fixture's `ms` peer is pinned to each declared
+# range (^1, ^2) while the stubbed nanoid comes from the tarball; the script
+# verifies the installed ms matches SMOKE_PEERS and nanoid works.
+node: 22
+
+packages:
+  - artifacts/nanoid-6.0.2.tgz
+
+tasks:
+  - name: peers
+    dir: e2e/features/fixtures/peer
+    peers:
+      ms: ["^1", "^2"]
+    scripts: [check]

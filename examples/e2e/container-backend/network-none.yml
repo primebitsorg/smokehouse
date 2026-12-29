@@ -1,0 +1,23 @@
+# Container backend with `network: none`: task containers have no network
+# interface (DNS fails), while the cache-provisioning container keeps the
+# runtime default network to install Node.js and package managers.
+# Run alone with `make e2e-container-config CONFIG=e2e/container-backend/network-none.yml`.
+node: 22
+
+backends:
+  offline:
+    type: container
+    runtime: podman
+    network: none
+    environment:
+      image: localhost/smokehouse-worker:local
+
+policy:
+  backend: offline
+
+tasks:
+  - name: network-none
+    run:
+      - command: "sh -c 'getent hosts example.com >/dev/null 2>&1 && echo online || echo offline'"
+        expect:
+          contains: offline

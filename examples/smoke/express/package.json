@@ -8,8 +8,8 @@
 		"test": "start-server-and-test start http://127.0.0.1:3000/health test:fetch"
 	},
 	"dependencies": {
-		"anylang": "^5.0.3",
-		"express": "^5.3.0"
+		"express": "^5.3.0",
+		"nanoid": "^6.0.2"
 	},
 	"devDependencies": {
 		"start-server-and-test": "^3.0.13"

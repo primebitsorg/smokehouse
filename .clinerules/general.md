@@ -9,25 +9,29 @@ node/tsx programs, fixture projects or HTML pages that use the installed package
 
 - The CLI package is published to npm as `smokehouse` (Apache-2.0; `bin: smokehouse ->
 dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, build,
-  `make e2e`, `make cli-test` and then `npm publish` (`prepack` rebuilds `dist/`). The Docker
-  image is published to GitHub Container Registry as `ghcr.io/primebitsorg/smokehouse`.
-- Image tags: `latest` = newest stable release only; `X.Y.Z` immutable + moving `X.Y`/`X`;
-  `dev` = newest published image of any kind (including PR previews, do not pin); PR previews
-  are `pr-<number>` and `pr-<number>-<sha>`. Releases are driven by the `package.json` version
-  on `main` (idempotent when the version tag already exists).
-- Base image is `mcr.microsoft.com/playwright:v1.52.0-noble` (already pulled; update later),
-  running Playwright `playwright@1.52.0` to match its Chromium.
-- TypeScript only. The runtime image contains compiled `dist/` + production `node_modules`
-  only — never `.ts` sources; build happens in a multi-stage Docker build. The Docker build
-  packs the package (`npm pack`) and the runtime stage installs that tarball (`bin:
-smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact. Two
-  Dockerfiles, both self-contained (no cross-file image tag): `src/Dockerfile` is the test
-  image (build → runtime packs and installs the tarball globally; compose `smoke`), and
-  `src/Dockerfile.podman` is the nested-Podman image (build → nested: CLI + rootless
-  Podman; compose `nested`). Layer order keeps expensive steps first (base/apt/fnm/Podman/
-  user), then `package*.json` + `npm ci`, then `src` build/pack, then the CLI install and
-  verification checks, with a BuildKit npm cache mount (`--prefer-offline`) so a `src`
-  change does not redownload dependencies or reinstall the system packages.
+  `make e2e`, `make cli-test` and then `npm publish` (`prepack` rebuilds `dist/`). Two Docker
+  images are published to GitHub Container Registry: the CLI `ghcr.io/primebitsorg/smokehouse`
+  and the worker task environment `ghcr.io/primebitsorg/smokehouse-worker`.
+- Image tags apply to both images: `latest` = newest stable release only; `X.Y.Z` immutable +
+  moving `X.Y`/`X`; `dev` = newest published image of any kind (including PR previews, do not
+  pin); PR previews are `pr-<number>` and `pr-<number>-<sha>`. Releases are driven by the
+  `package.json` version on `main` (idempotent when the version tag already exists; each image
+  is checked and published independently).
+- TypeScript only. The CLI image's runtime stage contains compiled `dist/` + production
+  `node_modules` only — never `.ts` sources; build happens in a multi-stage Docker build which
+  packs the package (`npm pack`) and installs that tarball (`bin: smokehouse`, `files: ["dist"]`),
+  so the image exercises the packaged artifact. Two Dockerfiles, both
+  self-contained: `src/Dockerfile` is the CLI image on `node:26-trixie-slim` (Node.js + fnm +
+  rootless Podman + `buildah` + Chromium system libraries via
+  `playwright@1.66.1 install-deps chromium`; default `USER root`, uid 2000 `smoke` ready for
+  nested compose extras; compose `smoke` and `nested`), and `src/Dockerfile.worker` is the
+  worker image on `debian:trixie-slim` (`DEFAULT_CONTAINER_IMAGE`; fnm + `git` + Chromium
+  system libraries derived from the same Playwright `install-deps` in a throwaway Node build
+  stage; no Node.js, no smokehouse, no Podman; root, no entrypoint). Layer order keeps
+  expensive steps first (base/apt/fnm/Podman/user), then `package*.json` + `npm ci`, then `src`
+  build/pack, then the CLI install and verification checks, with a BuildKit npm cache mount
+  (`--prefer-offline`) so a `src` change does not redownload dependencies or reinstall the
+  system packages.
 - `tsconfig.json` lives at the package root (typecheck, `noEmit`); `tsconfig.build.json`
   extends it and emits `dist/`. `vitest.config.ts` is package-local.
 - Caching uses compose **named** volumes under `/var/cache/smokehouse/`:
@@ -38,6 +42,19 @@ smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact. T
   Per-run workspaces are never cached — removed after each run. No invented FS-root paths:
   outer defaults are `/mnt/smokehouse/{src,out}` and `/tmp/smokehouse`; task containers use
   `/tmp/smokehouse/{work,stubs,global,out,home}` and `/var/cache/smokehouse/*`.
+- **Examples never touch the host**: every example and self-test runs smokehouse inside
+  Docker — host-backend manifests via compose `smoke`, container-backend manifests via compose
+  `nested` (rootless Podman inside the CLI image). Host-side steps are only container
+  lifecycle (`deps`, `pack`, `build`, `ci-images`, save/load). Never mount the Docker socket
+  into a smokehouse container. One feature per self-test manifest, grouped by meaning in
+  `examples/e2e/<group>/` (`cli`, `features`, `container-backend`); no "everything" manifests.
+- **Host-manageable output**: smokehouse normalizes everything it copies into `$SMOKE_OUT`
+  (artifacts and `smokehouse.log`): it chowns the run output tree to the `out` directory's
+  owner when privileged (containers running as root), otherwise it chmods the copied
+  directories 0777 (rootless `nested` uid 2000) so the host user can always `rm -rf out`.
+  Targets pre-create `out` as the host user and delete only fixed repo paths (`out`,
+  `out/nested`); never mount arbitrary host paths into root containers for cleanup. Shell
+  orchestration lives in `scripts/run-configs.sh`; the Makefile stays a thin target menu.
 
 ## Runner mechanics
 
@@ -117,9 +134,12 @@ smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact. T
   and must not overlap each other). Container
   defaults: `runtime: podman` (rootless required; `docker`/`auto` via probe),
   concurrency 1 (or `auto` = `availableParallelism`), environment default
-  `DEFAULT_CONTAINER_IMAGE` (`ghcr.io/primebitsorg/smokehouse:latest`, in
+  `DEFAULT_CONTAINER_IMAGE` (`ghcr.io/primebitsorg/smokehouse-worker:latest`, in
   `src/config.ts`), cache enabled with default container paths (`cache: false`,
-  `--no-cache`, `--flush-cache`), mounts [].
+  `--no-cache`, `--flush-cache`), mounts []. `network: none` isolates task containers while
+  the cache provisioning container keeps the runtime default network (`pasta`/`bridge`);
+  with `cache: false` provisioning happens in the task container, so `network: none` needs an
+  image that already provides the requested toolchain.
 - Container backend execution is exec-driven (no CLI/agent mounted): host stages
   `<runDir>/container/{work,stubs}` and copies that directory to `/tmp/smokehouse` in one
   `cp` before start (Podman cannot create a missing nested destination parent); commands
@@ -195,22 +215,30 @@ smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact. T
   - **Never spawn real commands** — fake `CommandRunner` / `NodeVersionManager` / backends /
     `ContainerRuntime` recording calls and returning scripted results; no real Podman/
     Docker, reaper process or network in unit tests;
-  - e2e is the compose stack (`make e2e`); `make e2e-containers` runs the host-mode
-    backend-selection config (`examples/containers.yml`) in the same compose stack;
-    `make e2e-container-backend` runs `examples/nested.yml` in the `nested` compose
-    service (`src/Dockerfile.podman`: CLI + rootless Podman as the non-root `smoke` user,
-    newuidmap/newgidmap via file capabilities, `seccomp=unconfined`,
-    `apparmor=unconfined`, `systempaths=unconfined`, `/dev/fuse`, `/dev/net/tun`, no socket
-    or added capabilities),
-    where every task runs in a nested container; cgroups are disabled there, so `limits:`
-    is unsupported.
-- `examples/` uses the published `anylang@5.0.3`, `nanoid@6.0.2` (page fixture) and
-  `prettier@3.10.3` (CLI example, `install: global`) tarballs; `make deps` downloads them into
-  `examples/artifacts/` which is gitignored.
-  `compose.yml` builds `./src/Dockerfile` with context = package root and mounts
-  `./examples:/mnt/smokehouse/src:ro`, `./out:/mnt/smokehouse/out` and the
-  `/var/cache/smokehouse/*` cache volumes; the `nested` service uses the same source mount,
-  `./out/nested:/mnt/smokehouse/out` and a `smoke-podman` volume at
+  - e2e is the compose stack (`make e2e` runs the showcase `examples/smokehouse.yml` in the
+    `smoke` service). Self-tests live under `examples/e2e/` grouped by meaning:
+    `cli/cli.yml` (`make cli-test`), `features/*.yml` (`make e2e-features`; one config with
+    `make e2e-config CONFIG=e2e/features/<name>.yml`), and `container-backend/*.yml`
+    (`make e2e-container-backend`; one with `make e2e-container-config
+    CONFIG=e2e/container-backend/<name>.yml`). Every manifest runs inside Docker: host
+    backend via `smoke`, container backend via `nested`.
+    `make e2e-container-backend` builds the worker image (`src/Dockerfile.worker`), loads it
+    into nested Podman (`docker save ... | docker compose run --rm -T --entrypoint podman
+    nested load`), then runs the `nested` compose service (CLI image `src/Dockerfile`: Node +
+    fnm + rootless Podman + buildah + Chromium system libs; compose opts into the non-root
+    `smoke` user (uid/gid 2000) with `user: "2000:2000"` and `HOME=/home/smoke`,
+    `seccomp=unconfined`, `apparmor=unconfined`, `systempaths=unconfined`, `/dev/fuse`,
+    `/dev/net/tun`, no socket or added capabilities), where every task runs in a nested
+    container from the worker image; cgroups are disabled there, so `limits:` is unsupported.
+- `examples/` uses the published `anylang@5.0.3` (modules/ts showcase), `nanoid@6.0.2`
+  (react/express/matrix) and `prettier@3.10.3` (CLI showcase, `install: global`) tarballs;
+  `make deps` downloads them into `examples/artifacts/` which is gitignored.
+  `compose.yml` builds `smoke` and `nested` from `./src/Dockerfile` and the build-only
+  `worker` service from `./src/Dockerfile.worker` (`image: localhost/smokehouse-worker:local`)
+  with context = package root; mounts `./examples:/mnt/smokehouse/src:ro`,
+  `./out:/mnt/smokehouse/out` and the `/var/cache/smokehouse/*` cache volumes; the `nested`
+  service uses the same source mount, `./out/nested:/mnt/smokehouse/out`, `user:
+  "2000:2000"`, `HOME=/home/smoke` and a `smoke-podman` volume at
   `/home/smoke/.local/share/containers` (Podman graphroot, fixed uid 2000 user).
 
 # Commands & tooling
@@ -223,13 +251,28 @@ smokehouse`, `files: ["dist"]`), so the image exercises the packaged artifact. T
 - Never read `node_modules`; use public types, docs, and first-party code.
 - Definition of done (in order): `npm run typecheck` (tsc --noEmit) ->
   `npm test` (vitest run) -> `npm run build` (tsc -p tsconfig.build.json) ->
-  `make e2e` (Docker clean-room smoke stack over `examples/`) ->
+  `make e2e` (showcase in the CLI compose container) ->
+  `make e2e-features` and `make e2e-container-backend` (self-tests) ->
   `make cli-test` (pack the smokehouse tarball and run the self-documenting
-  `examples/cli.yml` through the compose stack: installs the tarball as a global
+  `examples/e2e/cli/cli.yml` through the compose stack: installs the tarball as a global
   stub and asserts the installed binary with expectations; `make pack` builds and
   packs the tarball into `examples/artifacts/smokehouse.tgz`).
 - When presenting changes, attach the relevant verification subset and
   what to check; never declare done without it.
+- CI: `.github/workflows/ci.yml` is a reusable `workflow_call` single `test` job
+  (`inputs.smoke` — slow container-backend tests on/off, default off; `inputs.ref` — optional
+  checkout ref) running npm ci + typecheck + vitest, then `docker/build-push-action` steps
+  (`load: true`; CLI always, worker only when `smoke` is true) with `type=gha` cache scopes
+  `cli`/`worker`, then `make cli-test`, `make e2e`, `make e2e-features` and, only when
+  `smoke` is true, `make e2e-container-backend` with `SKIP_IMAGE_BUILD=1`. Never run raw
+  `docker buildx --cache-from/--cache-to type=gha` from a `run:` step: GitHub does not expose
+  the cache URL/token there and the cache is silently unused — use
+  `docker/build-push-action` (or expose the runtime env first). `pr-preview.yml` runs the
+  fast suite (smoke off); `release-image.yml` passes `smoke: true` as the release gate before
+  publishing images; manual `.github/workflows/smoke.yml` (`workflow_dispatch`, optional
+  `ref`) runs the full smoke gate against any branch/tag/SHA/PR head
+  (`ref=refs/pull/<n>/head`) and publishes nothing. Compose cache volumes are
+  env-overridable (`SMOKE_*_CACHE`) so CI caches them via `actions/cache`.
 - GitHub tracker workflow (dedup-first triage, issue/comment shapes, plan-vs-act mutations):
   see `.clinerules/github.md`.
 

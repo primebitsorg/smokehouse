@@ -1,0 +1,18 @@
+# Custom matrix dimensions: values expand the task over the Cartesian product
+# and are available as ${{ matrix.<name> }} in scripts/run and as
+# SMOKE_MATRIX_<name> in the environment.
+node: 22
+
+tasks:
+  - name: custom
+    matrix:
+      flavor: [alpha, beta]
+      size: [small, large]
+    run:
+      - 'test "$SMOKE_MATRIX_flavor" = "${{ matrix.flavor }}"'
+      - 'test "$SMOKE_MATRIX_size" = "${{ matrix.size }}"'
+      - command: 'echo "flavor=${{ matrix.flavor }} size=${{ matrix.size }}"'
+        expect:
+          all:
+            - contains: 'flavor=${{ env.SMOKE_MATRIX_flavor }}'
+            - contains: 'size=${{ env.SMOKE_MATRIX_size }}'
