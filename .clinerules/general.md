@@ -374,6 +374,10 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   packs the tarball into `examples/artifacts/smokehouse.tgz`).
 - When presenting changes, attach the relevant verification subset and
   what to check; never declare done without it.
+- Clean up after yourself in the same task: remove what a change makes stale — dead methods,
+  interface members, helpers and fakes, superseded tests/assertions, outdated comments — and
+  rewrite docs/rules that describe the old behavior; never leave cleanup for the user or a
+  follow-up.
 - CI: `.github/workflows/ci.yml` is a reusable `workflow_call` single `test` job
   (`inputs.smoke` — slow container-backend tests on/off, default off; `inputs.ref` — optional
   checkout ref) running npm ci + typecheck + vitest, then `docker/build-push-action` steps
