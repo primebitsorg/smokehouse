@@ -21,6 +21,8 @@ concurrency:
 jobs:
   test:
     uses: ./.github/workflows/ci.yml
+    with:
+      smoke: true
 
   publish:
     name: publish (${{ matrix.name }})

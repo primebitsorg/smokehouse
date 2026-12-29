@@ -540,13 +540,18 @@ CONFIG=e2e/container-backend/<name>.yml` runs one). (`anylang` is a temporary st
 
 ## Releasing
 
-Bump `version` in `package.json` on `main`: CI runs the reusable test suite — unit tests, the
-packed-CLI self-test (`make cli-test`), the showcase (`make e2e`) and every self-test
-(`make e2e-features`, `make e2e-container-backend`) — and only then publishes `X.Y.Z`, `X.Y`,
-`X`, `latest` and `dev` to both `ghcr.io/primebitsorg/smokehouse` (CLI) and
+Bump `version` in `package.json` on `main`: the release CI runs the reusable test suite — unit
+tests, the packed-CLI self-test (`make cli-test`), the showcase (`make e2e`), the quick
+feature manifests (`make e2e-features`) and the slow container-backend smoke tests
+(`make e2e-container-backend`) — and only then publishes `X.Y.Z`, `X.Y`, `X`, `latest` and
+`dev` to both `ghcr.io/primebitsorg/smokehouse` (CLI) and
 `ghcr.io/primebitsorg/smokehouse-worker` (worker), plus a `vX.Y.Z` GitHub release. Pull
-requests run the same suite and publish preview tags (`pr-<number>`, `pr-<number>-<sha>`,
-`dev`) for same-repository PRs.
+requests run only the fast suite (unit, CLI, showcase, features) before publishing preview
+tags (`pr-<number>`, `pr-<number>-<sha>`, `dev`) for same-repository PRs. To run the full
+release gate, including the container-backend smoke tests, against any branch, tag, SHA or PR
+head before merging, dispatch the manual `Smoke tests` workflow:
+`gh workflow run smoke.yml --ref <branch>` or
+`gh workflow run smoke.yml -f ref=refs/pull/<number>/head`.
 
 Publish the CLI package to npm with `npm run release` (requires `npm login` and Docker on the
 machine): it runs `typecheck`, unit tests, `build`, `make cli-test`, then `npm publish`

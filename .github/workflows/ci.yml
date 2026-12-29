@@ -1,13 +1,26 @@
 name: CI
 
-# Reusable test suite called by the image workflows: unit tests, the packed-CLI
-# self-test and every example manifest must pass before images are built or
-# published. Images are built once here with the shared buildx cache and reused
-# by the Make targets (SKIP_IMAGE_BUILD=1); the compose runtime caches are bound
-# to .ci-cache and persisted between runs with actions/cache.
+# Reusable test suite called by the image workflows and the manual smoke
+# workflow. The fast suite (unit tests, packed-CLI self-test, showcase and
+# feature manifests) always runs; the slow container-backend smoke tests run
+# only when `smoke: true` (release gate and manual runs), before any image is
+# built or published. Images are built once here with the shared buildx cache
+# and reused by the Make targets (SKIP_IMAGE_BUILD=1); compose runtime caches
+# are bound to .ci-cache and persisted between runs with actions/cache.
 
 on:
   workflow_call:
+    inputs:
+      ref:
+        description: Git ref to check out (empty = caller's ref)
+        required: false
+        type: string
+        default: ''
+      smoke:
+        description: Run the slow container-backend smoke tests
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,9 +37,15 @@ env:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.smoke && 90 || 45 }}
     steps:
       - uses: actions/checkout@v7
+        if: inputs.ref == ''
+
+      - uses: actions/checkout@v7
+        if: inputs.ref != ''
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-node@v7
         with:
@@ -59,6 +78,7 @@ jobs:
       # Nested rootless Podman needs /dev/fuse, /dev/net/tun and unprivileged
       # user namespaces; provide them when the hosted runner lacks them.
       - name: Prepare rootless Podman
+        if: inputs.smoke
         run: |
           sudo modprobe tun || true
           sudo modprobe fuse || true
@@ -68,7 +88,9 @@ jobs:
           sudo chmod 666 /dev/net/tun /dev/fuse
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
-      - run: make e2e-container-backend SKIP_IMAGE_BUILD=1
+      - name: Smoke — container backend
+        if: inputs.smoke
+        run: make e2e-container-backend SKIP_IMAGE_BUILD=1
 
       # The container writes cache files as root; hand them back to the runner
       # user so actions/cache can archive them.

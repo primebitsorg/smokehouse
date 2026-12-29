@@ -1,0 +1,27 @@
+name: Smoke tests
+
+# Manual release smoke gate: runs the full reusable CI suite, including the
+# slow container-backend tests, against any branch, tag, SHA or PR head. Runs
+# in the context of the selected branch and publishes nothing.
+#
+#   gh workflow run smoke.yml --ref feature/x
+#   gh workflow run smoke.yml -f ref=refs/pull/123/head
+#   gh workflow run smoke.yml -f ref=<sha>
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag, SHA or refs/pull/<n>/head (empty = selected branch)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ inputs.ref }}
+      smoke: true

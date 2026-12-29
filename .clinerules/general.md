@@ -259,14 +259,17 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   packs the tarball into `examples/artifacts/smokehouse.tgz`).
 - When presenting changes, attach the relevant verification subset and
   what to check; never declare done without it.
-- CI: `.github/workflows/ci.yml` is a reusable `workflow_call` single `test` job (npm ci +
-  typecheck + vitest, `make ci-images`, `make cli-test`, `make e2e`, `make e2e-features`,
-  `make e2e-container-backend`), called by `pr-preview.yml` and `release-image.yml`; their
-  image build/publish jobs `needs: test`, so images are only built/published after unit tests
-  and all examples pass. `make ci-images` builds both images with `docker buildx` and the
-  `type=gha` cache scopes `cli`/`worker`; CI runs the other targets with
-  `SKIP_IMAGE_BUILD=1`; compose cache volumes are env-overridable (`SMOKE_*_CACHE`) so CI
-  caches them via `actions/cache`.
+- CI: `.github/workflows/ci.yml` is a reusable `workflow_call` single `test` job
+  (`inputs.smoke` — slow container-backend tests on/off, default off; `inputs.ref` — optional
+  checkout ref) running npm ci + typecheck + vitest, `make ci-images`, `make cli-test`,
+  `make e2e`, `make e2e-features` and, only when `smoke` is true,
+  `make e2e-container-backend`. `pr-preview.yml` runs the fast suite (smoke off);
+  `release-image.yml` passes `smoke: true` as the release gate before publishing images;
+  manual `.github/workflows/smoke.yml` (`workflow_dispatch`, optional `ref`) runs the full
+  smoke gate against any branch/tag/SHA/PR head (`ref=refs/pull/<n>/head`) and publishes
+  nothing. `make ci-images` builds both images with `docker buildx` and the `type=gha` cache
+  scopes `cli`/`worker`; CI runs the other targets with `SKIP_IMAGE_BUILD=1`; compose cache
+  volumes are env-overridable (`SMOKE_*_CACHE`) so CI caches them via `actions/cache`.
 - GitHub tracker workflow (dedup-first triage, issue/comment shapes, plan-vs-act mutations):
   see `.clinerules/github.md`.
 
