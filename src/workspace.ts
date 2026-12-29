@@ -11,6 +11,7 @@ import { copyDir, type FileStat, type WorkspaceFs } from './fs.js';
 import type { Logger } from './log.js';
 import {
 	matrixEnv,
+	matrixView,
 	type MatrixValue,
 } from './matrix.js';
 import type { ResolvedPackageManager } from './packagemanagers.js';
@@ -18,6 +19,7 @@ import {
 	formatPeersLabel,
 	type ResolvedPeer,
 } from './peers.js';
+import { renderStrictTemplate } from './template.js';
 
 export const slugify = (value: string): string =>
 	value.replace(/[^a-zA-Z0-9._-]+/g, '-');
@@ -28,6 +30,7 @@ export type RunEnvOptions = {
 	packageManager: ResolvedPackageManager;
 	peers: ResolvedPeer[];
 	matrix: MatrixValue[];
+	forwardedEnv: Record<string, string>;
 };
 
 export function createRunEnv(
@@ -64,6 +67,7 @@ export function createRunEnv(
 	}
 	return {
 		...deps.baseEnv,
+		...options.forwardedEnv,
 		...managerEnv,
 		npm_config_prefix: paths.exec.globalDir,
 		PATH: [...binDirs, basePath].filter((part) => part.length > 0).join(':'),
@@ -400,13 +404,18 @@ export async function runStep(
 	ctx: RunContext,
 	step: StepSpec,
 ): Promise<string> {
+	const value = renderStrictTemplate(step.value, {
+		matrix: matrixView(ctx.matrix),
+		vars: ctx.variables.vars,
+		env: ctx.env,
+	});
 	if (step.kind === 'script') {
-		ctx.log.line(`$ ${ctx.packageManager.name} run ${step.value}`);
+		ctx.log.line(`$ ${ctx.packageManager.name} run ${value}`);
 		const capture = outputCapture(ctx.log);
 		const result = await ctx.deps.nodevm.exec(
 			ctx.nodeVersion,
 			ctx.packageManager.bin,
-			['run', step.value],
+			['run', value],
 			{
 				cwd: ctx.paths.exec.workDir,
 				env: ctx.env,
@@ -422,13 +431,13 @@ export async function runStep(
 		}
 		if (result.exitCode !== 0) {
 			throw new Error(
-				`${ctx.packageManager.name} run ${step.value} failed (exit code ${result.exitCode})`,
+				`${ctx.packageManager.name} run ${value} failed (exit code ${result.exitCode})`,
 			);
 		}
 		return output;
 	}
-	ctx.log.line(`$ ${step.value}`);
-	return runShell(ctx, step.value, ctx.paths.exec.workDir);
+	ctx.log.line(`$ ${value}`);
+	return runShell(ctx, value, ctx.paths.exec.workDir);
 }
 
 const copyEntry = async (

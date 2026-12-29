@@ -1,0 +1,32 @@
+# Container backend: env files and `env:` literals are forwarded into the task
+# container; the auto-loaded `.env` next to this manifest stays template-only
+# and never enters the container environment automatically.
+# Run alone with `make e2e-container-config CONFIG=e2e/container-backend/env-vars.yml`.
+node: 22
+
+backends:
+  boxed:
+    type: container
+    runtime: podman
+    environment:
+      image: localhost/smokehouse-worker:local
+
+policy:
+  backend: boxed
+
+envFile: fixtures/env-vars/forwarded.env
+env:
+  E2E_CONTAINER_LITERAL: literal
+
+tasks:
+  - name: env-vars-container
+    run:
+      - command: 'test "$E2E_CONTAINER_FORWARDED" = in-container && test "$E2E_CONTAINER_LITERAL" = literal && echo forwarded-ok'
+        expect:
+          contains: forwarded-ok
+      - command: 'test -z "$E2E_CONTAINER_DOTENV" && echo dotenv-not-in-container'
+        expect:
+          contains: dotenv-not-in-container
+      - command: 'printf "%s\n" "${{ vars.E2E_CONTAINER_DOTENV }}"'
+        expect:
+          contains: dotenv-container

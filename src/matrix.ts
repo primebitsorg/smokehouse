@@ -1,12 +1,10 @@
 import type { MatrixSpec } from './config.js';
-import { inspectTemplate, renderTemplate } from './template.js';
+import { renderStrictTemplate, templateError } from './template.js';
 
 export type MatrixValue = {
 	name: string;
 	value: string;
 };
-
-const placeholderHint = '${{ matrix.<name> }}';
 
 export function resolveMatrixCombinations(
 	specs: MatrixSpec[],
@@ -24,34 +22,22 @@ export function resolveMatrixCombinations(
 	return combinations;
 }
 
+export const matrixView = (values: MatrixValue[]): Record<string, string> => {
+	const matrix: Record<string, string> = {};
+	for (const entry of values) {
+		matrix[entry.name] = entry.value;
+	}
+	return matrix;
+};
+
 export function matrixTemplateError(
 	template: string,
 	matrixNames: ReadonlySet<string>,
 ): string | null {
-	const inspected = inspectTemplate(template);
-	if (inspected.issue !== null) {
-		if (inspected.issue.kind === 'parse') {
-			return `invalid template: ${inspected.issue.message}`;
-		}
-		if (inspected.issue.kind === 'tag') {
-			return `unsupported template tag "${inspected.issue.type}"; only ${placeholderHint} tags are allowed`;
-		}
-		return `template variable "${inspected.issue.name}" must use the form ${placeholderHint}`;
-	}
-	for (const variable of inspected.variables) {
-		if (variable.root !== 'matrix') {
-			return `template variable "${variable.root}.${variable.name}" must use the form ${placeholderHint}`;
-		}
-		if (!matrixNames.has(variable.name)) {
-			const available = [...matrixNames];
-			const suffix =
-				available.length === 0
-					? 'no matrix dimensions are declared'
-					: `declared: ${available.join(', ')}`;
-			return `unknown matrix variable "${variable.name}" (${suffix})`;
-		}
-	}
-	return null;
+	return templateError(template, {
+		allowed: ['matrix'],
+		names: { matrix: matrixNames },
+	});
 }
 
 export function renderMatrixTemplate(
@@ -63,11 +49,7 @@ export function renderMatrixTemplate(
 	if (error !== null) {
 		throw new Error(error);
 	}
-	const matrix: Record<string, string> = {};
-	for (const entry of values) {
-		matrix[entry.name] = entry.value;
-	}
-	return renderTemplate(template, { matrix });
+	return renderStrictTemplate(template, { matrix: matrixView(values) });
 }
 
 export const formatMatrixTag = (values: MatrixValue[]): string => {

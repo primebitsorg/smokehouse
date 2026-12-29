@@ -1,0 +1,35 @@
+# Environment variables from files and literals (#60): `envFile:` and `env:`
+# literals are forwarded into runs, `${{ vars.* }}` exposes CLI-resolved
+# variables, `${{ env.* }}` the effective run env, and the auto-loaded `.env`
+# next to this manifest is template-only (not forwarded automatically).
+# Run alone with `make e2e-config CONFIG=e2e/features/env-vars.yml`.
+node: 22
+
+envFile:
+  - fixtures/env-vars/base.env
+
+env:
+  E2E_LITERAL: literal-value
+  E2E_OVERRIDE: from-env
+  E2E_FROM_DOTENV: '${{ vars.E2E_DOTENV_VALUE }}'
+
+tasks:
+  - name: env-vars
+    envFile: fixtures/env-vars/task.env
+    env:
+      E2E_TASK_LITERAL: task-literal
+    run:
+      - command: 'printf "%s|%s|%s\n" "$E2E_FILE_URL" "$E2E_OVERRIDE" "$E2E_FROM_DOTENV"'
+        expect:
+          contains: "http://file|from-env|from-dotenv"
+      - command: 'printf "%s|%s\n" "$E2E_TASK_FILE" "$E2E_TASK_LITERAL"'
+        expect:
+          contains: "task-file-value|task-literal"
+      - command: 'test -z "$E2E_DOTENV_VALUE" && echo dotenv-not-forwarded'
+        expect:
+          contains: dotenv-not-forwarded
+      - command: 'printf "%s|%s|%s\n" "$E2E_LITERAL" "${{ vars.E2E_DOTENV_VALUE }}" "${{ env.E2E_OVERRIDE }}"'
+        expect:
+          contains: "literal-value|from-dotenv|from-env"
+    expect:
+      contains: "literal-value"

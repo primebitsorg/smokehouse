@@ -67,6 +67,48 @@ describe('parseCliArgs', () => {
 		});
 	});
 
+	it('parses repeated --env-file and --env flags', () => {
+		const options = parseCliArgs(
+			[
+				'--env-file',
+				'a.env',
+				'--env-file',
+				'b.env',
+				'--env',
+				'FOO=bar',
+				'--env',
+				'BAZ=a=b',
+				'--env',
+				'FROM_AMBIENT',
+			],
+			{},
+		);
+		expect(options.envFiles).toEqual(['a.env', 'b.env']);
+		expect(options.env).toEqual([
+			{ name: 'FOO', value: 'bar' },
+			{ name: 'BAZ', value: 'a=b' },
+			{ name: 'FROM_AMBIENT', value: null },
+		]);
+	});
+
+	it('defaults --env and --env-file to empty lists', () => {
+		const options = parseCliArgs([], {});
+		expect(options.envFiles).toEqual([]);
+		expect(options.env).toEqual([]);
+	});
+
+	it('rejects malformed --env arguments', () => {
+		expect(() => parseCliArgs(['--env', 'bad-name=x'], {})).toThrowError(
+			'Invalid --env variable name: bad-name',
+		);
+		expect(() => parseCliArgs(['--env'], {})).toThrowError(
+			'Missing value for --env',
+		);
+		expect(() => parseCliArgs(['--env-file'], {})).toThrowError(
+			'Missing value for --env-file',
+		);
+	});
+
 	it('parses the completion command with a shell', () => {
 		expect(parseCliArgs([COMPLETION_COMMAND, 'bash'], {})).toMatchObject({
 			command: 'completion',

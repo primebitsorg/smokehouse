@@ -45,6 +45,8 @@ describe('loadConfig', () => {
 				timeoutMs: 120_000,
 				backend: null,
 				overrides: null,
+				envFiles: [],
+				env: {},
 			},
 		]);
 	});
@@ -166,6 +168,8 @@ tasks:
 			timeoutMs: 1000,
 			backend: null,
 			overrides: null,
+			envFiles: [],
+			env: {},
 		});
 		expect(project).toEqual({
 			name: 'project',
@@ -185,6 +189,8 @@ tasks:
 			timeoutMs: 5000,
 			backend: null,
 			overrides: null,
+			envFiles: [],
+			env: {},
 		});
 	});
 
@@ -592,9 +598,9 @@ tasks:
   flavor: [alpha]
 tasks:
   - name: other
-    run: 'echo \${{ env.FOO }}'
+    run: 'echo \${{ other.FOO }}'
 `,
-				'matrix.<name>',
+				'must use the form',
 			],
 			[
 				`matrix:
@@ -621,6 +627,144 @@ tasks:
 `);
 
 		expect(config.tasks[0]?.dir).toBe('${{ matrix.dir }}');
+	});
+
+	it('normalizes env files and literal env entries', () => {
+		const config = loadConfig(`envFile: smoke.env
+env:
+  API_URL: http://127.0.0.1:3000
+  TOKEN: '\${{ vars.CI_TOKEN }}'
+tasks:
+  - name: inherited
+    run: echo hi
+  - name: overridden
+    envFile: [task.env]
+    env:
+      API_URL: http://127.0.0.1:4000
+    run: echo hi
+`);
+
+		expect(config.envFiles).toEqual(['smoke.env']);
+		expect(config.env).toEqual({
+			API_URL: 'http://127.0.0.1:3000',
+			TOKEN: '${{ vars.CI_TOKEN }}',
+		});
+		const inherited = config.tasks[0];
+		expect(inherited?.envFiles).toEqual(['smoke.env']);
+		expect(inherited?.env).toEqual({
+			API_URL: 'http://127.0.0.1:3000',
+			TOKEN: '${{ vars.CI_TOKEN }}',
+		});
+		const overridden = config.tasks[1];
+		expect(overridden?.envFiles).toEqual(['smoke.env', 'task.env']);
+		expect(overridden?.env).toEqual({
+			API_URL: 'http://127.0.0.1:4000',
+			TOKEN: '${{ vars.CI_TOKEN }}',
+		});
+	});
+
+	it('accepts lists of env files and defaults them to empty', () => {
+		const withList = loadConfig(`envFile: [a.env, b.env]
+tasks:
+  - name: app
+    run: echo hi
+`);
+		expect(withList.envFiles).toEqual(['a.env', 'b.env']);
+
+		const plain = loadConfig(`tasks:
+  - name: app
+    run: echo hi
+`);
+		expect(plain.envFiles).toEqual([]);
+		expect(plain.env).toEqual({});
+		expect(plain.tasks[0]?.envFiles).toEqual([]);
+		expect(plain.tasks[0]?.env).toEqual({});
+	});
+
+	it('allows env and vars templates structurally and rejects other roots', () => {
+		const config = loadConfig(`tasks:
+  - name: templated
+    matrix:
+      flavor: [alpha]
+    expect:
+      contains: '\${{ vars.EXPECTED }} \${{ env.API_URL }}'
+    scripts:
+      - check-\${{ vars.SCRIPT_NAME }}
+    run:
+      - echo \${{ env.API_URL }} \${{ vars.NAME }} \${{ matrix.flavor }}
+`);
+		expect(config.tasks[0]?.run[0]?.value).toBe(
+			'echo ${{ env.API_URL }} ${{ vars.NAME }} ${{ matrix.flavor }}',
+		);
+		expect(() =>
+			loadConfig(`env:
+  BAD: '\${{ env.OTHER }}'
+tasks:
+  - name: app
+    run: echo hi
+`),
+		).toThrow('must use the form');
+	});
+
+	it('rejects invalid env declarations', () => {
+		const invalidSources: Array<[string, string]> = [
+			[
+				`env:
+  SMOKE_SRC: /custom
+tasks:
+  - name: app
+    run: echo hi
+`,
+				'env: "SMOKE_SRC" is reserved for the runner',
+			],
+			[
+				`tasks:
+  - name: app
+    env:
+      SMOKE_PM: npm
+    run: echo hi
+`,
+				'task "app": env: "SMOKE_PM" is reserved for the runner',
+			],
+			[
+				`env:
+  "bad-name": value
+tasks:
+  - name: app
+    run: echo hi
+`,
+				'env: "bad-name": must be a valid environment variable name',
+			],
+			[
+				`env:
+  PORT: 3000
+tasks:
+  - name: app
+    run: echo hi
+`,
+				'smokehouse.yml is invalid',
+			],
+			[
+				`envFile: ../outside.env
+tasks:
+  - name: app
+    run: echo hi
+`,
+				'must be a relative path',
+			],
+			[
+				`env:
+  BAD: '\${{ other.VALUE }}'
+tasks:
+  - name: app
+    run: echo hi
+`,
+				'must use the form',
+			],
+		];
+		for (const [source, message] of invalidSources) {
+			expect(() => loadConfig(source)).toThrow(message);
+		}
 	});
 
 	it('normalizes expect expressions on tasks and steps', () => {
@@ -741,11 +885,11 @@ tasks:
 			],
 			[
 				`tasks:
-  - name: unknown-env
-    expect: { contains: '\${{ env.NOPE }}' }
+  - name: unknown-root-in-expect
+    expect: { contains: '\${{ other.NOPE }}' }
     run: echo hi
 `,
-				'unknown env variable "NOPE"',
+				'must use the form',
 			],
 			[
 				`tasks:

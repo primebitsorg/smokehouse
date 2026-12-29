@@ -45,6 +45,8 @@ describe('renderConfigSchema', () => {
 				'pm',
 				'peers',
 				'matrix',
+				'envFile',
+				'env',
 				'backends',
 				'policy',
 				'tasks',
@@ -72,6 +74,8 @@ describe('renderConfigSchema', () => {
 				'pm',
 				'peers',
 				'matrix',
+				'envFile',
+				'env',
 				'expect',
 				'scripts',
 				'run',
@@ -83,6 +87,7 @@ describe('renderConfigSchema', () => {
 			].sort(),
 		);
 		expect(taskFields).toHaveProperty('expect');
+		expect(JSON.stringify(taskFields.env)).toContain('vars.NAME');
 		expect(Array.isArray((taskFields.scripts as JsonSchema).anyOf)).toBe(true);
 		expect(Array.isArray((taskFields.run as JsonSchema).anyOf)).toBe(true);
 	});

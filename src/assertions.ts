@@ -1,5 +1,10 @@
 import type { ExpectExpr, RegexSpec } from './config.js';
-import { renderEnvTemplate } from './template.js';
+import { renderStrictTemplate } from './template.js';
+
+export type ExpectTemplateView = {
+	env: Record<string, string | undefined>;
+	vars?: Record<string, string>;
+};
 
 export type AssertionFailure = {
 	path: string;
@@ -39,11 +44,11 @@ const regexFlags = (spec: RegexSpec): string =>
 
 const renderLeaf = (
 	template: string,
-	env: Record<string, string | undefined>,
+	view: ExpectTemplateView,
 	path: string,
 ): { value: string } | { failure: AssertionFailure } => {
 	try {
-		return { value: renderEnvTemplate(template, env) };
+		return { value: renderStrictTemplate(template, view) };
 	} catch (error) {
 		return {
 			failure: {
@@ -57,7 +62,7 @@ const renderLeaf = (
 const evaluateNode = (
 	expr: ExpectExpr,
 	text: string,
-	env: Record<string, string | undefined>,
+	view: ExpectTemplateView,
 	path: string,
 ): AssertionFailure | null => {
 	if ('all' in expr) {
@@ -65,7 +70,7 @@ const evaluateNode = (
 			const failure = evaluateNode(
 				expr.all[index] as ExpectExpr,
 				text,
-				env,
+				view,
 				`${path}.all[${index}]`,
 			);
 			if (failure !== null) {
@@ -80,7 +85,7 @@ const evaluateNode = (
 			const failure = evaluateNode(
 				expr.anyOf[index] as ExpectExpr,
 				text,
-				env,
+				view,
 				`${path}.anyOf[${index}]`,
 			);
 			if (failure === null) {
@@ -94,13 +99,13 @@ const evaluateNode = (
 		};
 	}
 	if ('not' in expr) {
-		const failure = evaluateNode(expr.not, text, env, `${path}.not`);
+		const failure = evaluateNode(expr.not, text, view, `${path}.not`);
 		return failure === null
 			? { path: `${path}.not`, message: 'negated expectation matched' }
 			: null;
 	}
 	if ('contains' in expr) {
-		const rendered = renderLeaf(expr.contains, env, `${path}.contains`);
+		const rendered = renderLeaf(expr.contains, view, `${path}.contains`);
 		if ('failure' in rendered) {
 			return rendered.failure;
 		}
@@ -112,7 +117,7 @@ const evaluateNode = (
 				};
 	}
 	if ('notContains' in expr) {
-		const rendered = renderLeaf(expr.notContains, env, `${path}.notContains`);
+		const rendered = renderLeaf(expr.notContains, view, `${path}.notContains`);
 		if ('failure' in rendered) {
 			return rendered.failure;
 		}
@@ -126,7 +131,7 @@ const evaluateNode = (
 	if ('matches' in expr) {
 		const rendered = renderLeaf(
 			regexPattern(expr.matches),
-			env,
+			view,
 			`${path}.matches.pattern`,
 		);
 		if ('failure' in rendered) {
@@ -152,7 +157,7 @@ const evaluateNode = (
 	if ('notMatches' in expr) {
 		const rendered = renderLeaf(
 			regexPattern(expr.notMatches),
-			env,
+			view,
 			`${path}.notMatches.pattern`,
 		);
 		if ('failure' in rendered) {
@@ -181,10 +186,10 @@ const evaluateNode = (
 export function evaluateExpect(
 	expr: ExpectExpr,
 	text: string,
-	env: Record<string, string | undefined>,
+	view: ExpectTemplateView,
 	rootPath: string,
 ): AssertionFailure | null {
-	return evaluateNode(expr, text, env, rootPath);
+	return evaluateNode(expr, text, view, rootPath);
 }
 
 export const formatAssertionFailure = (failure: AssertionFailure): string =>

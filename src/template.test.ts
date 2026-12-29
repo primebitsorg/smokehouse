@@ -4,6 +4,8 @@ import {
 	envTemplateError,
 	envTemplateHasVariables,
 	renderEnvTemplate,
+	renderStrictTemplate,
+	templateError,
 } from './template.js';
 
 describe('envTemplateError', () => {
@@ -44,6 +46,81 @@ describe('envTemplateError', () => {
 				envNames,
 			),
 		).toContain('unsupported template tag');
+	});
+});
+
+describe('templateError — multiple namespaces', () => {
+	it('accepts allowed roots and validates their names', () => {
+		const options = {
+			allowed: ['env', 'vars', 'matrix'] as const,
+			names: {
+				env: new Set(['API_URL']),
+				vars: new Set(['CI_TOKEN']),
+				matrix: new Set(['flavor']),
+			},
+			hints: true,
+		};
+		expect(
+			templateError(
+				'${{ env.API_URL }} ${{ vars.CI_TOKEN }} ${{ matrix.flavor }}',
+				options,
+			),
+		).toBeNull();
+		expect(templateError('${{ other.X }}', options)).toContain('must use the form');
+	});
+
+	it('reports unknown names with cross-namespace hints', () => {
+		const options = {
+			allowed: ['env', 'vars'] as const,
+			names: {
+				env: new Set(['API_URL', 'ENV_ONLY']),
+				vars: new Set(['API_URL', 'CI_TOKEN']),
+			},
+			hints: true,
+		};
+		const envError = templateError('${{ env.CI_TOKEN }}', options);
+		expect(envError).toContain('unknown env variable "CI_TOKEN"');
+		expect(envError).toContain('available in vars');
+		expect(envError).toContain('${{ vars.CI_TOKEN }}');
+		const varsError = templateError('${{ vars.ENV_ONLY }}', options);
+		expect(varsError).toContain('unknown vars variable "ENV_ONLY"');
+		expect(varsError).toContain('available in env');
+		expect(varsError).toContain('${{ env.ENV_ONLY }}');
+		expect(templateError('${{ vars.NOPE }}', options)).not.toContain(
+			'available in',
+		);
+	});
+
+	it('skips name checks when names are not provided', () => {
+		expect(
+			templateError('${{ vars.NOPE }} ${{ env.ANY }}', {
+				allowed: ['env', 'vars'],
+			}),
+		).toBeNull();
+	});
+});
+
+describe('renderStrictTemplate', () => {
+	it('renders several namespaces in one pass and escapes literals', () => {
+		expect(
+			renderStrictTemplate(
+				'${{ vars.A }}-${{ env.B }}-${{ matrix.C }}-$${{ env.LITERAL }}',
+				{
+					vars: { A: 'v' },
+					env: { B: 'e' },
+					matrix: { C: 'm' },
+				},
+			),
+		).toBe('v-e-m-${{ env.LITERAL }}');
+	});
+
+	it('throws for missing values', () => {
+		expect(() =>
+			renderStrictTemplate('${{ vars.MISSING }}', { vars: {} }),
+		).toThrow('unknown vars variable "MISSING"');
+		expect(() =>
+			renderStrictTemplate('${{ env.MISSING }}', { env: {} }),
+		).toThrow('unknown env variable "MISSING"');
 	});
 });
 

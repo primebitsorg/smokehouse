@@ -60,6 +60,18 @@ export const CLI_OPTIONS: readonly CliOption[] = [
 		description: "Remove the environment's cache volumes before running",
 	},
 	{
+		name: 'env-file',
+		placeholder: '<path>',
+		description: 'Extra env file forwarded to runs (repeatable)',
+		completes: 'file',
+	},
+	{
+		name: 'env',
+		placeholder: '<name[=value]>',
+		description:
+			'Set a run env variable; without "=value" reads the environment (repeatable)',
+	},
+	{
 		name: 'help',
 		short: 'h',
 		description: 'Show this help',

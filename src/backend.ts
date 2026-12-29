@@ -8,6 +8,7 @@ import type { ResolvedNodeVersion } from './nodeversions.js';
 import type { ResolvedPackageManager } from './packagemanagers.js';
 import type { ResolvedPeer } from './peers.js';
 import type { EffectiveBackend } from './policy.js';
+import type { ResolvedVariables } from './variables.js';
 
 export type BackendKind = 'host' | 'container';
 export type BackendRuntime = 'host' | 'podman' | 'docker';
@@ -39,6 +40,7 @@ export type RunRequest = {
 	packages: ResolvedPackage[];
 	timeoutMs: number;
 	environmentKey: string;
+	variables: ResolvedVariables;
 };
 
 export type BackendProvenance = {

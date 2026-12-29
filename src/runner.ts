@@ -23,7 +23,6 @@ import type { RunnerDeps } from './context.js';
 import {
 	formatMatrixTag,
 	resolveMatrixCombinations,
-	renderMatrixTemplate,
 	type MatrixValue,
 } from './matrix.js';
 import {
@@ -45,6 +44,7 @@ import {
 } from './peers.js';
 import { resolveEffectiveBackend, type EffectiveBackend } from './policy.js';
 import { formatRunSlug } from './runlifecycle.js';
+import type { ResolvedVariables } from './variables.js';
 
 export type RunOutcome = {
 	taskName: string;
@@ -312,6 +312,7 @@ export async function runSmoke(
 		packageManager: ResolvedPackageManager;
 		peers: ResolvedPeer[];
 		effective: EffectiveBackend;
+		variables: ResolvedVariables;
 		runSlug: string;
 	};
 	type PlannedSkip = {
@@ -345,15 +346,13 @@ export async function runSmoke(
 		}
 		const matrixCombinations = taskMatrixCombinations.get(task) ?? [[]];
 		const peerCombinations = taskPeerCombinations.get(task) ?? [[]];
+		const variables = deps.variables?.get(task.name) ?? {
+			vars: {},
+			env: {},
+		};
 		for (const matrix of matrixCombinations) {
-			const scripts = task.scripts.map((step) => ({
-				...step,
-				value: renderMatrixTemplate(step.value, matrix),
-			}));
-			const run = task.run.map((step) => ({
-				...step,
-				value: renderMatrixTemplate(step.value, matrix),
-			}));
+			const scripts = task.scripts;
+			const run = task.run;
 			for (const node of taskNodeVersions.get(task) ?? []) {
 				const release = releaseByVersion.get(node.version);
 				if (release === undefined) {
@@ -399,6 +398,7 @@ export async function runSmoke(
 								packageManager,
 								peers,
 								effective,
+								variables,
 								runSlug: formatRunSlug(
 									task.name,
 									node.version,
@@ -492,6 +492,7 @@ export async function runSmoke(
 			packages: taskPackages.get(entry.task) ?? [],
 			timeoutMs: entry.task.timeoutMs,
 			environmentKey: entry.effective.configKey,
+			variables: entry.variables,
 		};
 		const label = formatRunLabel(
 			entry.task.name,

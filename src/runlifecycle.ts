@@ -6,6 +6,7 @@ import {
 	evaluateExpect,
 	formatAssertionFailure,
 	normalizeOutput,
+	type ExpectTemplateView,
 } from './assertions.js';
 import type { StepSpec } from './config.js';
 import type {
@@ -75,6 +76,7 @@ export function createRunContext(
 		packageManager: request.packageManager,
 		peers: request.peers,
 		matrix: request.matrix,
+		forwardedEnv: request.variables.env,
 	});
 	return {
 		deps,
@@ -87,6 +89,7 @@ export function createRunContext(
 		peers: request.peers,
 		paths,
 		env,
+		variables: request.variables,
 		log,
 		packages: request.packages,
 	};
@@ -101,10 +104,15 @@ export async function cleanupRunWorkspace(ctx: RunContext): Promise<void> {
 	await cleanupWorkspace(ctx);
 }
 
+const expectView = (ctx: RunContext): ExpectTemplateView => ({
+	env: ctx.env,
+	vars: ctx.variables.vars,
+});
+
 const evaluateStepExpect = (
 	step: StepSpec,
 	output: string,
-	env: Record<string, string | undefined>,
+	view: ExpectTemplateView,
 	pathLabel: string,
 ): void => {
 	if (step.expect === null) {
@@ -113,7 +121,7 @@ const evaluateStepExpect = (
 	const assertion = evaluateExpect(
 		step.expect,
 		normalizeOutput(output),
-		env,
+		view,
 		pathLabel,
 	);
 	if (assertion !== null) {
@@ -137,18 +145,23 @@ export async function runSteps(
 	for (const [index, step] of request.scripts.entries()) {
 		const output = await runStep(ctx, step);
 		taskOutputs.push(output);
-		evaluateStepExpect(step, output, ctx.env, `scripts[${index}].expect`);
+		evaluateStepExpect(
+			step,
+			output,
+			expectView(ctx),
+			`scripts[${index}].expect`,
+		);
 	}
 	for (const [index, step] of request.run.entries()) {
 		const output = await runStep(ctx, step);
 		taskOutputs.push(output);
-		evaluateStepExpect(step, output, ctx.env, `run[${index}].expect`);
+		evaluateStepExpect(step, output, expectView(ctx), `run[${index}].expect`);
 	}
 	if (ctx.task.expect !== null) {
 		const assertion = evaluateExpect(
 			ctx.task.expect,
 			normalizeOutput(taskOutputs.join('')),
-			ctx.env,
+			expectView(ctx),
 			'expect',
 		);
 		if (assertion !== null) {
