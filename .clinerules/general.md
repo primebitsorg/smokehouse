@@ -261,15 +261,18 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   what to check; never declare done without it.
 - CI: `.github/workflows/ci.yml` is a reusable `workflow_call` single `test` job
   (`inputs.smoke` — slow container-backend tests on/off, default off; `inputs.ref` — optional
-  checkout ref) running npm ci + typecheck + vitest, `make ci-images`, `make cli-test`,
-  `make e2e`, `make e2e-features` and, only when `smoke` is true,
-  `make e2e-container-backend`. `pr-preview.yml` runs the fast suite (smoke off);
-  `release-image.yml` passes `smoke: true` as the release gate before publishing images;
-  manual `.github/workflows/smoke.yml` (`workflow_dispatch`, optional `ref`) runs the full
-  smoke gate against any branch/tag/SHA/PR head (`ref=refs/pull/<n>/head`) and publishes
-  nothing. `make ci-images` builds both images with `docker buildx` and the `type=gha` cache
-  scopes `cli`/`worker`; CI runs the other targets with `SKIP_IMAGE_BUILD=1`; compose cache
-  volumes are env-overridable (`SMOKE_*_CACHE`) so CI caches them via `actions/cache`.
+  checkout ref) running npm ci + typecheck + vitest, then `docker/build-push-action` steps
+  (`load: true`; CLI always, worker only when `smoke` is true) with `type=gha` cache scopes
+  `cli`/`worker`, then `make cli-test`, `make e2e`, `make e2e-features` and, only when
+  `smoke` is true, `make e2e-container-backend` with `SKIP_IMAGE_BUILD=1`. Never run raw
+  `docker buildx --cache-from/--cache-to type=gha` from a `run:` step: GitHub does not expose
+  the cache URL/token there and the cache is silently unused — use
+  `docker/build-push-action` (or expose the runtime env first). `pr-preview.yml` runs the
+  fast suite (smoke off); `release-image.yml` passes `smoke: true` as the release gate before
+  publishing images; manual `.github/workflows/smoke.yml` (`workflow_dispatch`, optional
+  `ref`) runs the full smoke gate against any branch/tag/SHA/PR head
+  (`ref=refs/pull/<n>/head`) and publishes nothing. Compose cache volumes are
+  env-overridable (`SMOKE_*_CACHE`) so CI caches them via `actions/cache`.
 - GitHub tracker workflow (dedup-first triage, issue/comment shapes, plan-vs-act mutations):
   see `.clinerules/github.md`.
 

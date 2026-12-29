@@ -5,7 +5,7 @@ ANYLANG_VERSION := 5.0.3
 NANOID_VERSION := 6.0.2
 PRETTIER_VERSION := 3.10.3
 
-.PHONY: deps pack test build ci-images cli-test e2e e2e-config e2e-features e2e-container-config e2e-container-backend clean
+.PHONY: deps pack test build cli-test e2e e2e-config e2e-features e2e-container-config e2e-container-backend clean
 
 # Every example runs smokehouse inside Docker: host-backend manifests in the
 # `smoke` compose service, container-backend manifests in `nested` (rootless
@@ -26,15 +26,6 @@ test: node_modules
 
 build:
 	docker compose build smoke nested worker
-
-# CI: build both images with buildx and the GitHub Actions layer cache, then
-# load them locally for the targets run with SKIP_IMAGE_BUILD=1. Not needed
-# for local use (compose builds the images on demand).
-ci-images:
-	docker buildx build --load --file src/Dockerfile --tag localhost/smokehouse-cli:local \
-		--cache-from type=gha,scope=cli --cache-to type=gha,mode=max,scope=cli .
-	docker buildx build --load --file src/Dockerfile.worker --tag localhost/smokehouse-worker:local \
-		--cache-from type=gha,scope=worker --cache-to type=gha,mode=max,scope=worker .
 
 # Build and pack the smokehouse CLI tarball for the CLI self-test (the stable
 # name keeps examples/e2e/cli/cli.yml free of the package version).
