@@ -165,7 +165,8 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   appended) and CLI `--env-files <path>` (repeatable, CWD relative) merge env files parsed with
   dotenv (quotes/comments supported; `env file <path>:<line>` errors) and are forwarded into
   runs; `env:` literals/templates (global then task, per-name override) override files; ambient
-  CLI env overrides values of declared names only; `--env NAME=VALUE` / `--env NAME` (ambient
+  CLI env overrides values of declared names only, except declared `SMOKE_*` names (ambient
+  `SMOKE_*` values are runner defaults: declared layers win); `--env NAME=VALUE` / `--env NAME` (ambient
   lookup) is highest; auto `<manifest dir>/.env` is template-only and never forwarded. Namespaces:
   `${{ env.NAME }}` = effective run env (forwarded keys + runner defaults), `${{ vars.NAME }}` =
   all CLI-resolved keys; unknown names and `env:` literal template errors fail config before runs

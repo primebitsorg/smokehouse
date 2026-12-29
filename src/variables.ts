@@ -52,6 +52,11 @@ export type EnvSources = {
 
 const AUTO_DOTENV_FILE = '.env';
 
+// `SMOKE_*` values in the ambient env are runner defaults (the image exports
+// the path contract, CI may export cache vars); declared env layers override
+// them. For every other name ambient still overrides declared values.
+const isSmokeEnvName = (name: string): boolean => name.startsWith('SMOKE_');
+
 export const manifestEnvFilePath = (
 	manifestDir: string,
 	relative: string,
@@ -171,7 +176,7 @@ export function resolveTaskVariables(
 		const file = fileValue[name];
 		if (cli !== undefined) {
 			lower[name] = cli;
-		} else if (ambientValue !== undefined) {
+		} else if (ambientValue !== undefined && !isSmokeEnvName(name)) {
 			lower[name] = ambientValue;
 		} else if (file !== undefined) {
 			lower[name] = file;
@@ -204,7 +209,7 @@ export function resolveTaskVariables(
 			return cli;
 		}
 		const ambientValue = ambient[name];
-		if (ambientValue !== undefined) {
+		if (ambientValue !== undefined && !isSmokeEnvName(name)) {
 			return ambientValue;
 		}
 		const literalValue = literal[name];

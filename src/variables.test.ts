@@ -365,6 +365,42 @@ tasks:
 		expect(readdedResolved.resolved.unset).toBeUndefined();
 	});
 
+	it('lets declared SMOKE_ names override ambient SMOKE_ defaults', async () => {
+		const built = await build(
+			`envFile: smoke.env
+env:
+  SMOKE_OUT: /from-literal
+  SMOKE_NODE_VERSION: from-literal
+tasks:
+  - name: app
+    env:
+      SMOKE_PM: from-task
+    run: echo hi
+`,
+			{
+				'/src/smoke.env': 'SMOKE_PM=from-file\nSMOKE_SRC=from-file\n',
+			},
+			{
+				ambientEnv: {
+					SMOKE_OUT: '/ambient-default',
+					SMOKE_NODE_VERSION: 'ambient',
+					SMOKE_PM: 'ambient',
+					SMOKE_SRC: '/ambient-default',
+				},
+			},
+		);
+		const task = built.config.tasks[0] as (typeof built.config.tasks)[number];
+		const resolved = resolveTaskVariables(task, built.sources, 'task "app"');
+
+		expect(resolved.resolved.env).toEqual({
+			SMOKE_OUT: '/from-literal',
+			SMOKE_NODE_VERSION: 'from-literal',
+			SMOKE_PM: 'from-task',
+			SMOKE_SRC: 'from-file',
+		});
+		expect(resolved.resolved.vars.SMOKE_OUT).toBe('/from-literal');
+	});
+
 	it('lets every env source declare SMOKE_ names as run-env overrides', async () => {
 		const manifest = `tasks:
   - name: app

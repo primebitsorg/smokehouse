@@ -318,7 +318,7 @@ Sources, lowest → highest precedence per name:
 | 2 | manifest `envFile:` files (manifest dir; global then task, later wins) | yes | yes |
 | 3 | CLI `--env-files <path>` (repeatable, CWD relative, later wins) | yes | yes |
 | 4 | manifest `env:` literals (global → task, per-name merge) | yes | yes |
-| 5 | ambient CLI env (overrides values of already-declared names only) | yes | same value for forwarded keys |
+| 5 | ambient CLI env (overrides values of already-declared names only; never overrides declared `SMOKE_*` names — ambient `SMOKE_*` values are runner defaults) | yes | same value for forwarded keys |
 | 6 | CLI `--env NAME=VALUE` / `--env NAME` (ambient lookup), repeatable | yes | yes |
 | 7 | runner defaults `SMOKE_*`, `SMOKE_MATRIX_*` | no | injected into the child env first; declared values (layers 2-6) with those names override them per name |
 | 8 | unset markers (`env: { NAME: null }`) | no | remove the name from the child env and both namespaces, overriding files/ambient/defaults; explicit CLI `--env` re-adds it |

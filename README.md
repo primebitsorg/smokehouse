@@ -531,7 +531,8 @@ values (rendered raw; `$${{` escapes a literal `${{`):
 Sources merge in this order (lowest → highest): auto `<manifest dir>/.env` (template-only) →
 manifest `envFile:` files (string or list, relative to the manifest directory; later files win) →
 CLI `--env-files <path>` (repeatable, CWD relative) → manifest `env:` literals (global then task)
-→ ambient CLI environment (overrides already-declared names only) → CLI `--env NAME=VALUE` /
+→ ambient CLI environment (overrides already-declared names only, except `SMOKE_*` names, whose
+ambient values act as runner defaults and never override declared env) → CLI `--env NAME=VALUE` /
 `--env NAME` (repeatable; without a value it reads the ambient environment). Env files are parsed
 with [dotenv](https://github.com/motdotla/dotenv). Runner-provided `SMOKE_*` / `SMOKE_MATRIX_*`
 values are defaults injected into the child env first, so a declared value (env file, `env:`,
