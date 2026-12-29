@@ -16,6 +16,7 @@ import {
 	loadConfig,
 	type Task,
 } from './config.js';
+import { ConfigError } from './errors.js';
 import {
 	ContainerBackend,
 	type BackendFactoryOptions,
@@ -82,6 +83,8 @@ type FakeRuntimeOptions = {
 	listIds?: () => string[];
 	labels?: Record<string, Record<string, string>>;
 	onCopyFrom?: (containerPath: string, hostPath: string) => void;
+	imageError?: Error;
+	buildError?: Error;
 };
 
 const createFakeRuntime = (options: FakeRuntimeOptions) => {
@@ -117,6 +120,9 @@ const createFakeRuntime = (options: FakeRuntimeOptions) => {
 		},
 		ensureImage: async (ref) => {
 			calls.images.push(ref);
+			if (options.imageError !== undefined) {
+				throw options.imageError;
+			}
 			return {
 				imageId: 'sha256:image',
 				digest: 'sha256:digest',
@@ -125,6 +131,9 @@ const createFakeRuntime = (options: FakeRuntimeOptions) => {
 		},
 		buildImage: async (spec) => {
 			calls.builds.push(spec);
+			if (options.buildError !== undefined) {
+				throw options.buildError;
+			}
 			return {
 				imageId: 'sha256:built',
 				digest: 'sha256:built-digest',
@@ -706,6 +715,106 @@ tasks:
 
 		expect(podman.created.get('podman')?.calls.probes).toEqual(['podman']);
 		await harness.backend.dispose();
+	});
+
+	it('wraps image pull authentication failures with actionable hints', async () => {
+		const podman = createRuntimeFactory({
+			podman: {
+				kind: 'podman',
+				imageError: new Error(
+					'Image pull ghcr.io/primebitsorg/smokehouse-worker:latest failed (exit code 125): Error: unauthorized',
+				),
+			},
+		});
+		const harness = createHarness(MANIFEST, APP_FILES, podman.factory);
+		const request = createRequest(harness.task, harness.effective, [
+			resolvedPackage(),
+		]);
+
+		const caught = await harness.backend
+			.prepare([request], { log: harness.log })
+			.catch((error: unknown) => error);
+
+		expect(caught).toBeInstanceOf(ConfigError);
+		const message = caught instanceof Error ? caught.message : '';
+		expect(message).toContain(
+			'failed to pull environment image ghcr.io/primebitsorg/smokehouse-worker:latest',
+		);
+		expect(message).toContain('podman login ghcr.io');
+		expect(message).toContain('docker login ghcr.io');
+		expect(message).toContain('backends.container.environment.image');
+		expect(message).toContain('install fnm');
+	});
+
+	it('wraps other image pull failures with a generic registry hint', async () => {
+		const podman = createRuntimeFactory({
+			podman: {
+				kind: 'podman',
+				imageError: new Error(
+					'Image pull registry.example/runner:1 failed (exit code 125): connection refused',
+				),
+			},
+		});
+		const manifest = `backends:
+  boxed:
+    type: container
+    environment:
+      image: registry.example/runner:1
+tasks:
+  - name: app
+    backend: boxed
+    run: echo hi
+`;
+		const harness = createHarness(manifest, {}, podman.factory);
+		const request = createRequest(harness.task, harness.effective);
+
+		const caught = await harness.backend
+			.prepare([request], { log: harness.log })
+			.catch((error: unknown) => error);
+
+		expect(caught).toBeInstanceOf(ConfigError);
+		const message = caught instanceof Error ? caught.message : '';
+		expect(message).toContain(
+			'failed to pull environment image registry.example/runner:1:',
+		);
+		expect(message).toContain('connection refused');
+		expect(message).toContain('Check the image reference');
+		expect(message).not.toContain('podman login');
+	});
+
+	it('wraps environment image build failures with a containerfile hint', async () => {
+		const podman = createRuntimeFactory({
+			podman: {
+				kind: 'podman',
+				buildError: new Error(
+					'Image build localhost/smokehouse-env:abc failed (exit code 1): boom',
+				),
+			},
+		});
+		const manifest = `backends:
+  boxed:
+    type: container
+    environment:
+      containerfile: environment/Containerfile
+      context: environment
+tasks:
+  - name: app
+    backend: boxed
+    run: echo hi
+`;
+		const harness = createHarness(manifest, {}, podman.factory);
+		const request = createRequest(harness.task, harness.effective);
+
+		const caught = await harness.backend
+			.prepare([request], { log: harness.log })
+			.catch((error: unknown) => error);
+
+		expect(caught).toBeInstanceOf(ConfigError);
+		const message = caught instanceof Error ? caught.message : '';
+		expect(message).toContain(
+			'failed to build environment image localhost/smokehouse-env:',
+		);
+		expect(message).toContain('containerfile, context and buildArgs');
 	});
 });
 

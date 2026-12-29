@@ -16,7 +16,14 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   moving `X.Y`/`X`; `dev` = newest published image of any kind (including PR previews, do not
   pin); PR previews are `pr-<number>` and `pr-<number>-<sha>`. Releases are driven by the
   `package.json` version on `main` (idempotent when the version tag already exists; each image
-  is checked and published independently).
+  is checked and published independently). Both GHCR packages must stay **public**:
+  `release-image.yml` makes each package public after push (packages REST API with
+  `GHCR_PACKAGES_TOKEN || GITHUB_TOKEN`), has a fresh-runner `verify` job doing anonymous
+  `docker pull` of `latest` + version for both images, and an `end-user` shell job on a
+  runner without `fnm` that installs the packed CLI globally, then runs `smokehouse init` and
+  `smokehouse` in a temp project (default paths, auto-selected container backend, public
+  worker image, artifact dirs under `<project>/.smokehouse/out`); the GitHub release job
+  depends on both.
 - The npm package also ships a typed dual ESM/CJS programmatic API bundled with `tsdown`:
   `exports["."]` has `import` (`dist/index.js` + `dist/index.d.ts`) and `require`
   (`dist/index.cjs` + `dist/index.d.cts`) conditions, plus `main`/`module`/`types` fallbacks;
@@ -73,8 +80,10 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   Docker — host-backend manifests via compose `smoke` (the CLI self-test via `unprivileged`,
   uid 2000), container-backend manifests via compose `nested` (rootless Podman inside the CLI
   image). Host-side steps are only container
-  lifecycle (`deps`, `pack`, `build`, `ci-images`, save/load). Never mount the Docker socket
-  into a smokehouse container. One feature per self-test manifest, grouped by meaning in
+  lifecycle (`deps`, `pack`, `build`, `ci-images`, save/load). The prerelease end-user smoke
+  (CI `end-user` job in `release-image.yml`) is not an `examples/` self-test: it intentionally
+  runs the packed CLI on the CI runner with a container runtime to prove the real user path.
+  Never mount the Docker socket into a smokehouse container. One feature per self-test manifest, grouped by meaning in
   `examples/e2e/<group>/` (`cli`, `features`, `container-backend`); no "everything" manifests.
 - **Self-tests cover host defaults without root**: the CLI self-test
   (`examples/e2e/cli/cli.yml`, `make cli-test`) runs in the `unprivileged` compose service as

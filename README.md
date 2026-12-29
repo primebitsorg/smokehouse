@@ -551,7 +551,13 @@ or `null`; string values may reference `${{ vars.* }}` from the lower (non-liter
 each run executes in its own ephemeral rootless container with an isolated network,
 filesystem and temp dir, so fixed ports never collide under `concurrency > 1`. The default
 environment image is `ghcr.io/primebitsorg/smokehouse-worker:latest` (override with
-`environment.image` or build from `containerfile` + `context` + `buildArgs`). Per-run state
+`environment.image` or build from `containerfile` + `context` + `buildArgs`). The release
+workflow makes both GHCR packages public and verifies anonymous pulls; it then runs the real
+user flow (`npm install -g` the packed CLI, `smokehouse init`, `smokehouse`) on a clean runner
+without `fnm` using default paths and the auto-selected container backend. A private registry
+needs `podman login`/`docker login`. Image pull or build failures report the image reference
+with the available fixes (registry login, `environment.image`/containerfile environment, or
+installing `fnm` to use the host backend). Per-run state
 lives under `/tmp/smokehouse/{work,stubs,global,out,home}` inside the task container and
 caches in named runtime volumes at `/var/cache/smokehouse/{fnm,pm,npm,xdg,browsers}`
 (disabled by `cache: false` / `--no-cache`, cleared by `--flush-cache`; locally built
