@@ -32,8 +32,8 @@ How to triage, file and annotate issues through the GitHub tools.
 
 ## New issue shape
 
-- Title: one line naming the capability; include manifest syntax in backticks when useful
-  (`install: registry`, `pm:`).
+- Title: short, clear and ergonomic — one line naming the capability, no clause chains or
+  rationale; include manifest syntax in backticks when useful (`install: registry`, `pm:`).
 - Body sections, in this order:
   - `## Problem` — what today's behavior fails to do, with a concrete failure example;
   - `## Proposal` — manifest/config sketch and exact semantics;
@@ -43,7 +43,8 @@ How to triage, file and annotate issues through the GitHub tools.
 - One capability per issue; split independent mechanisms and link them instead of bundling.
 - State trade-offs and costs honestly; never present unverified claims as fact.
 - Labels: reuse existing ones (`enhancement`; `priority: high` only when the user flagged
-  importance or the repo convention clearly applies). Prefer labels over custom-field writes.
+  importance or the repo convention clearly applies; `priority: low` for deferred ideas with
+  no current consumer). Prefer labels over custom-field writes.
 
 ## Comment shape
 
