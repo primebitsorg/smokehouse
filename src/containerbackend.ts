@@ -1235,13 +1235,9 @@ export class ContainerBackend implements RunnerBackend {
 			return;
 		}
 		const options = this.operationOptions();
-		try {
-			await this.debug.step(`${label}: container stop`, () =>
-				runtime.stopContainer(id, options),
-			);
-		} catch {
-			// Container may already be stopped.
-		}
+		// Task and provisioning containers run `/bin/sleep infinity` as PID 1,
+		// which ignores SIGTERM, so `stop --time 5` always burns the full grace
+		// period. They have nothing to flush — kill immediately, then remove.
 		try {
 			await this.debug.step(`${label}: container kill`, () =>
 				runtime.killContainer(id, options),

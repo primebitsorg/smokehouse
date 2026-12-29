@@ -819,7 +819,6 @@ tasks:
 			'debug: container: ensure image ghcr.io/primebitsorg/smokehouse-worker:latest (0ms)',
 		);
 		const teardown = [
-			'debug: run app@node22.20.0-npm: container stop (0ms)',
 			'debug: run app@node22.20.0-npm: container kill (0ms)',
 			'debug: run app@node22.20.0-npm: container remove (0ms)',
 		];
@@ -951,7 +950,8 @@ describe('ContainerBackend — execute', () => {
 			hostPath: path.resolve(`/out/${request.runSlug}/report.txt`),
 		});
 		expect(calls?.removes).toContain('cid-2');
-		expect(calls?.stops).toContain('cid-2');
+		expect(calls?.kills).toContain('cid-2');
+		expect(calls?.stops).toEqual([]);
 		expect(harness.memfs.exists(`/runs/${request.runSlug}`)).toBe(false);
 		expect(harness.memfs.exists(`/out/${request.runSlug}`)).toBe(true);
 		await harness.backend.dispose();
