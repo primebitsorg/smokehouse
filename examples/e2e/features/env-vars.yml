@@ -57,3 +57,15 @@ tasks:
             - contains: "node=22"
             - notContains: "overridden-node"
             - notContains: "/tmp/overridden-out"
+
+  # Null env entries unset the variable for this task: it is removed from the
+  # child env (even though envFile/global env define it) and from the template
+  # namespaces; the rest of the env is unaffected.
+  - name: env-unset
+    env:
+      SMOKE_OUT: null
+      E2E_OVERRIDE: null
+    run:
+      - command: 'printf "out=%s override=%s file=%s\n" "${SMOKE_OUT-<unset>}" "${E2E_OVERRIDE-<unset>}" "$E2E_FILE_URL"'
+        expect:
+          contains: "out=<unset> override=<unset> file=http://file"

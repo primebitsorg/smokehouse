@@ -22,6 +22,8 @@ export type ResolvedVariables = {
 	vars: Record<string, string>;
 	/** Forwarded variables the run process receives (`${{ env.NAME }}`). */
 	env: Record<string, string>;
+	/** Names explicitly removed from the run env (`env: { NAME: null }`). */
+	unset?: readonly string[];
 };
 
 export type ConfigVariables = Map<string, ResolvedVariables>;
@@ -126,9 +128,24 @@ export function resolveTaskVariables(
 			manifestFiles.push({ path: resolved, values });
 		}
 	}
+	// `null` in `env:` explicitly unsets the name for this task/run, overriding
+	// env files, ambient values and runner defaults. CLI `--env` is the highest
+	// layer, so an explicit assignment there re-adds the name.
+	const unsetNames = new Set<string>();
+	for (const [name, raw] of Object.entries(task.env)) {
+		if (raw === null) {
+			unsetNames.add(name);
+		}
+	}
+	for (const name of Object.keys(sources.cliEnv)) {
+		unsetNames.delete(name);
+	}
 	const fileValue: Record<string, string> = {};
 	const addFileValues = (values: Record<string, string>): void => {
 		for (const [name, value] of Object.entries(values)) {
+			if (unsetNames.has(name)) {
+				continue;
+			}
 			fileValue[name] = value;
 		}
 	};
@@ -164,6 +181,9 @@ export function resolveTaskVariables(
 	const lowerNames = new Set(Object.keys(lower));
 	const literal: Record<string, string> = {};
 	for (const [name, raw] of Object.entries(task.env)) {
+		if (raw === null) {
+			continue;
+		}
 		const error = templateError(raw, {
 			allowed: ['vars'],
 			names: { vars: lowerNames },
@@ -202,16 +222,22 @@ export function resolveTaskVariables(
 	const forwardedKeys = new Set<string>();
 	for (const file of manifestFiles) {
 		for (const name of Object.keys(file.values)) {
-			forwardedKeys.add(name);
+			if (!unsetNames.has(name)) {
+				forwardedKeys.add(name);
+			}
 		}
 	}
 	for (const file of sources.cliFiles) {
 		for (const name of Object.keys(file.values)) {
-			forwardedKeys.add(name);
+			if (!unsetNames.has(name)) {
+				forwardedKeys.add(name);
+			}
 		}
 	}
-	for (const name of Object.keys(task.env)) {
-		forwardedKeys.add(name);
+	for (const [name, raw] of Object.entries(task.env)) {
+		if (raw !== null) {
+			forwardedKeys.add(name);
+		}
 	}
 	for (const name of Object.keys(sources.cliEnv)) {
 		forwardedKeys.add(name);
@@ -226,8 +252,15 @@ export function resolveTaskVariables(
 		...STATIC_SMOKE_ENV_NAMES,
 		...task.matrix.map((spec) => `SMOKE_MATRIX_${spec.name}`),
 	]);
+	for (const name of unsetNames) {
+		envNames.delete(name);
+	}
+	const resolved: ResolvedVariables = { vars, env };
+	if (unsetNames.size > 0) {
+		resolved.unset = [...unsetNames];
+	}
 	return {
-		resolved: { vars, env },
+		resolved,
 		envNames,
 		varsNames: new Set(Object.keys(vars)),
 	};

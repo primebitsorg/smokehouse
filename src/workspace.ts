@@ -35,6 +35,8 @@ export type RunEnvOptions = {
 	peers: ResolvedPeer[];
 	matrix: MatrixValue[];
 	forwardedEnv: Record<string, string>;
+	/** Names removed from the child env after defaults and forwarded values merge. */
+	unsetEnv?: readonly string[];
 };
 
 export function createRunEnv(
@@ -84,14 +86,18 @@ export function createRunEnv(
 		SMOKE_PEERS: formatPeersLabel(options.peers),
 		...matrixEnv(options.matrix),
 	};
-	return {
+	const env: Record<string, string | undefined> = {
 		...deps.baseEnv,
 		...smokeDefaults,
 		...options.forwardedEnv,
 		...managerEnv,
-		npm_config_prefix: paths.exec.globalDir,
-		PATH: [...binDirs, basePath].filter((part) => part.length > 0).join(':'),
 	};
+	for (const name of options.unsetEnv ?? []) {
+		delete env[name];
+	}
+	env.npm_config_prefix = paths.exec.globalDir;
+	env.PATH = [...binDirs, basePath].filter((part) => part.length > 0).join(':');
+	return env;
 }
 
 export const stubRelativePath = (pkg: ResolvedPackage): string =>

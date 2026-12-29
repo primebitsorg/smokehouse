@@ -114,7 +114,8 @@ self-tests for the runner in `examples/e2e/` (one feature per manifest, grouped 
   the CLI-visible variables (including the auto-loaded `<manifest dir>/.env`, which is never
   forwarded into runs automatically), and unknown variables fail the config before any run.
   Runner `SMOKE_*` values are defaults injected first, so a task may override them like any
-  other variable without affecting the runner's own paths.
+  other variable without affecting the runner's own paths; a `null` value in `env:` unsets the
+  variable for that task instead.
 - **Execution backends.** Without an explicit backend selection, smokehouse picks the first
   available built-in backend (`host`, then `container`); `host` runs in the CLI environment,
   while `container` runs every task in its own ephemeral rootless Podman/Docker container
@@ -530,10 +531,13 @@ CLI `--env-files <path>` (repeatable, CWD relative) → manifest `env:` literals
 with [dotenv](https://github.com/motdotla/dotenv). Runner-provided `SMOKE_*` / `SMOKE_MATRIX_*`
 values are defaults injected into the child env first, so a declared value (env file, `env:`,
 `--env`) with such a name overrides it for that task/run; the runner's own copy, mount and
-artifact paths keep using its internal values. Unknown `${{ env.* }}` / `${{ vars.* }}` references
-are config errors before any run (an `env` name defined only in `vars` gets a forwarding hint),
-and malformed or missing explicit env files fail with the resolved path. `env:` values are
-strings and may reference `${{ vars.* }}` from the lower (non-literal) layers only.
+artifact paths keep using its internal values. A `null` value in `env:` (`NAME: null`) unsets
+the variable for that task: it is removed from the child env and from `${{ env.* }}`/
+`${{ vars.* }}` even if an env file, ambient env or runner default defines it (an explicit
+`--env NAME=...` still re-adds it). Unknown `${{ env.* }}` / `${{ vars.* }}` references are
+config errors before any run (an `env` name defined only in `vars` gets a forwarding hint), and
+malformed or missing explicit env files fail with the resolved path. `env:` values are strings
+or `null`; string values may reference `${{ vars.* }}` from the lower (non-literal) layers only.
 
 ### Container backend
 

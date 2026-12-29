@@ -71,10 +71,10 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   lifecycle (`deps`, `pack`, `build`, `ci-images`, save/load). Never mount the Docker socket
   into a smokehouse container. One feature per self-test manifest, grouped by meaning in
   `examples/e2e/<group>/` (`cli`, `features`, `container-backend`); no "everything" manifests.
-- **Self-tests cover host defaults**: the CLI self-test (`examples/e2e/cli/cli.yml`) runs the
-  installed binary with `SMOKE_SRC`/`SMOKE_OUT`/`SMOKE_RUNS` unset (`env -u …`) to assert cwd
-  discovery, `.smokehouse/out` and the unwritable-path error; never rely on the image's env to
-  cover path defaults.
+- **Self-tests cover host defaults**: the CLI self-test (`examples/e2e/cli/cli.yml`) declares
+  `SMOKE_SRC`/`SMOKE_OUT`/`SMOKE_RUNS: null` in the task `env:` (unset markers) so the nested
+  installed binary sees no path variables, and asserts cwd discovery, `.smokehouse/out` and the
+  unwritable-path error; never rely on the image's env to cover path defaults.
 - **Host-manageable output**: smokehouse normalizes everything it copies into `$SMOKE_OUT`
   (artifacts and `smokehouse.log`): it chowns the run output tree to the `out` directory's
   owner when privileged (containers running as root), otherwise it chmods the copied
@@ -158,7 +158,9 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   (with cross-namespace hints). Run env order in `createRunEnv`: base env → runner `SMOKE_*`/
   `SMOKE_MATRIX_*` defaults → forwarded keys (declared `SMOKE_*` names override the defaults for
   the child and `${{ env.* }}`; runner copy/mount/artifact paths stay internal) → manager
-  defaults → runner `PATH`/`npm_config_prefix`; `expect` evaluates with `{ env: ctx.env, vars }`.
+  defaults → unset markers (`env: { NAME: null }` remove the name from child env and template
+  namespaces, overriding files/ambient/defaults; CLI `--env` re-adds) → runner
+  `PATH`/`npm_config_prefix`; `expect` evaluates with `{ env: ctx.env, vars }`.
 - Stub packages (`packages:` global + per-task): `packages[].file` is an abstract source path;
   identity (`name`, `version`) is read from the tarball's `package/package.json` via
   `tar -xOzf`; task entries override global by package name. Each run materializes stubs into

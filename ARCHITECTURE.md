@@ -153,8 +153,8 @@ args?, ignoreScripts?, onIncompatible? }`; `version` is rejected for `npm` (npm 
   against the **manifest file's directory** (parent of `--config`), not `--src`; task entries
   are appended after the top-level list. `env` maps env-var names (`[A-Za-z_][A-Za-z0-9_]*`;
   `SMOKE_*` names are allowed and override the runner defaults in the child env) to string
-  values; task entries override top-level entries by name.
-  `env` values may use `${{ vars.<NAME> }}` templates (see Environment variables below).
+  values or `null` (unset the variable for runs); task entries override top-level entries by
+  name. String values may use `${{ vars.<NAME> }}` templates (see Environment variables below).
 - `expect` (task-level and per-step on `{ script, expect? }` / `{ command, expect? }` objects)
   is a strict expression tree: every node has exactly one assertion key (`all`/`anyOf` with
   non-empty lists, `not`, `contains`, `notContains`, `matches`/`notMatches` with a regex string
@@ -314,6 +314,7 @@ Sources, lowest → highest precedence per name:
 | 5 | ambient CLI env (overrides values of already-declared names only) | yes | same value for forwarded keys |
 | 6 | CLI `--env NAME=VALUE` / `--env NAME` (ambient lookup), repeatable | yes | yes |
 | 7 | runner defaults `SMOKE_*`, `SMOKE_MATRIX_*` | no | injected into the child env first; declared values (layers 2-6) with those names override them per name |
+| 8 | unset markers (`env: { NAME: null }`) | no | remove the name from the child env and both namespaces, overriding files/ambient/defaults; explicit CLI `--env` re-adds it |
 
 - `env:` value templates resolve against the non-literal layers only (same-map references are
   not supported, so cycles cannot occur). Env files are parsed into `{name: value}` maps via
@@ -325,9 +326,10 @@ Sources, lowest → highest precedence per name:
   mutating the task process env).
 - The child env is composed in `createRunEnv` as base env (or the container base env) →
   runner defaults (`SMOKE_*`, `SMOKE_MATRIX_*`) → forwarded keys → manager defaults →
-  runner-controlled `PATH`/`npm_config_prefix`. Declared env may therefore override `SMOKE_*`
-  for that task/run and in `${{ env.* }}` templates, while the runner's copy/mount/artifact
-  paths keep using its internal values. Auto-`.env`-only keys never enter the run env.
+  unset markers (`env: { NAME: null }` delete the name) → runner-controlled
+  `PATH`/`npm_config_prefix`. Declared env may therefore override or unset `SMOKE_*` for that
+  task/run and in `${{ env.* }}` templates, while the runner's copy/mount/artifact paths keep
+  using its internal values. Auto-`.env`-only keys never enter the run env.
 - Validation is split: `loadConfig` checks structure (allowed roots per field, tag syntax,
   matrix names), while `resolveConfigVariables` (after files are read) resolves literal
   templates and validates every `env`/`vars` name, reporting config errors with task/field

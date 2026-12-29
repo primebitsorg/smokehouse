@@ -441,6 +441,36 @@ tasks:
 		).toBe('artifact');
 	});
 
+	it('removes null-declared SMOKE_ variables from the child env while paths stay resolved', async () => {
+		const { options, nodevm } = createOptions();
+
+		const result = await runSmokehouse({
+			...options,
+			srcDir: undefined,
+			outDir: undefined,
+			runsDir: undefined,
+			env: {
+				PATH: '/usr/bin',
+				HOME: '/home/test',
+				SMOKE_SRC: '/repo',
+				SMOKE_OUT: '/dist-out',
+				SMOKE_RUNS: '/tmp/runs',
+			},
+			manifest: `env:
+  SMOKE_OUT: null
+tasks:
+  - name: app
+    run: echo hi
+`,
+		});
+
+		expect(result.ok).toBe(true);
+		const exec = nodevm.execs.find((call) => call.command === 'bash');
+		expect(exec?.options.cwd).toBe('/tmp/runs/app@node22.20.0-npm/workdir');
+		expect(exec?.options.env?.SMOKE_SRC).toBe('/repo');
+		expect(exec?.options.env?.SMOKE_OUT).toBeUndefined();
+	});
+
 	it('fails with an actionable ConfigError when the output directory cannot be created', async () => {
 		const cwd = process.cwd();
 		const outDir = path.posix.join(cwd, '.smokehouse', 'out');

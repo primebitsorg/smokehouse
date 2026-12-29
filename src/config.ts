@@ -173,8 +173,8 @@ export type Task = {
 	overrides: BackendOverride | null;
 	/** Effective env files: top-level list followed by task-specific entries. */
 	envFiles: string[];
-	/** Effective literal env entries: top-level entries overridden per name. */
-	env: Record<string, string>;
+	/** Effective literal env entries: top-level entries overridden per name; `null` unsets. */
+	env: Record<string, string | null>;
 };
 
 export type SmokeConfig = {
@@ -185,7 +185,8 @@ export type SmokeConfig = {
 	peers: PeerSpec[];
 	matrix: MatrixSpec[];
 	envFiles: string[];
-	env: Record<string, string>;
+	/** Literal env entries; `null` marks a variable to unset in runs. */
+	env: Record<string, string | null>;
 	backends: Record<string, BackendConfig>;
 	policy: BackendPolicySpec;
 	tasks: Task[];
@@ -508,7 +509,9 @@ const backendsSchema = z.record(backendNameSchema, backendDefinitionSchema);
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const envEntriesSchema = z.record(
 	z.string(),
-	z.string().describe('Literal value or a ${{ vars.NAME }} template'),
+	z
+		.union([z.string(), z.null()])
+		.describe('Literal value, a ${{ vars.NAME }} template, or null to unset'),
 );
 const envFileListSchema = z.union([
 	relativePathSchema,
@@ -547,7 +550,7 @@ const taskSchema = z
 		env: envEntriesSchema
 			.optional()
 			.describe(
-				'Per-task literal environment variables overriding the top-level env: entries by name',
+				'Per-task literal environment variables overriding the top-level env: entries by name; null unsets the variable',
 			),
 		expect: z
 			.unknown()
@@ -626,7 +629,7 @@ export const configSchema = z
 		env: envEntriesSchema
 			.optional()
 			.describe(
-				'Literal environment variables forwarded into runs; values may use ${{ vars.NAME }} templates',
+				'Literal environment variables forwarded into runs; values may use ${{ vars.NAME }} templates; null unsets the variable',
 			),
 		backends: backendsSchema
 			.optional()
@@ -688,15 +691,19 @@ const normalizeEnvFiles = (
 	value === undefined ? [] : Array.isArray(value) ? [...value] : [value];
 
 const normalizeEnvEntries = (
-	value: Record<string, string> | undefined,
+	value: Record<string, string | null> | undefined,
 	scopePrefix: string,
-): Record<string, string> => {
-	const normalized: Record<string, string> = {};
+): Record<string, string | null> => {
+	const normalized: Record<string, string | null> = {};
 	for (const [name, raw] of Object.entries(value ?? {})) {
 		if (!ENV_NAME_PATTERN.test(name)) {
 			throw new ConfigError(
 				`${scopePrefix}env: "${name}": must be a valid environment variable name ([A-Za-z_][A-Za-z0-9_]*)`,
 			);
+		}
+		if (raw === null) {
+			normalized[name] = null;
+			continue;
 		}
 		const error = templateError(raw, { allowed: ['vars'] });
 		if (error !== null) {

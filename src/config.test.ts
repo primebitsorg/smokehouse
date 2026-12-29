@@ -723,6 +723,27 @@ tasks:
 		});
 	});
 
+	it('accepts null env entries as unset markers and merges them per name', () => {
+		const config = loadConfig(`env:
+  API_URL: http://127.0.0.1:3000
+  REMOVE_ME: null
+tasks:
+  - name: app
+    env:
+      API_URL: null
+    run: echo hi
+`);
+
+		expect(config.env).toEqual({
+			API_URL: 'http://127.0.0.1:3000',
+			REMOVE_ME: null,
+		});
+		expect(config.tasks[0]?.env).toEqual({
+			API_URL: null,
+			REMOVE_ME: null,
+		});
+	});
+
 	it('rejects invalid env declarations', () => {
 		const invalidSources: Array<[string, string]> = [
 			[

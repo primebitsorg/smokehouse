@@ -80,6 +80,7 @@ export function createRunContext(
 		peers: request.peers,
 		matrix: request.matrix,
 		forwardedEnv: request.variables.env,
+		unsetEnv: request.variables.unset ?? [],
 	});
 	return {
 		deps,

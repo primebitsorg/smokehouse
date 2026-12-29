@@ -202,24 +202,26 @@ tasks:
             - contains: "Unknown argument: --bogus"
               stream: stderr
 
-  # Host-neutral path defaults: with the path env vars removed, the installed
-  # binary discovers the manifest in cwd and writes output under
-  # `<cwd>/.smokehouse/out`; an unwritable `--out` fails with an actionable error.
-  # The manifest `env:` / `--env` feature cannot express this: it sets values for
-  # runs, and any value — even an empty string — short-circuits the facade's
-  # `SMOKE_* ?? default` fallback instead of unsetting the variable.
+  # Host-neutral path defaults: `env:` sets the path variables to null, which
+  # removes them from the child env entirely — the nested CLI then discovers the
+  # manifest in cwd and writes output under `<cwd>/.smokehouse/out`; an
+  # unwritable `--out` fails with an actionable error.
   - name: defaults
     dir: e2e/cli/fixture
     timeoutMs: 240000
+    env:
+      SMOKE_SRC: null
+      SMOKE_OUT: null
+      SMOKE_RUNS: null
     run:
-      - command: env -u SMOKE_SRC -u SMOKE_OUT -u SMOKE_RUNS smokehouse
+      - command: smokehouse
         expect:
           all:
             - contains: "PASS echo @ node v22"
             - contains: "PASS second @ node v22"
             - contains: "Summary: 2 passed, 0 failed (of 2)"
             - notContains: "/mnt/smokehouse"
-      - command: env -u SMOKE_SRC -u SMOKE_OUT -u SMOKE_RUNS smokehouse --config failing.yml
+      - command: smokehouse --config failing.yml
         expect:
           all:
             - exitCode: 1
@@ -231,7 +233,7 @@ tasks:
           contains: ".smokehouse/out/"
       # Deterministic unwritable target: the parent is a regular file (ENOTDIR),
       # independent of user permissions.
-      - command: env -u SMOKE_SRC -u SMOKE_OUT -u SMOKE_RUNS smokehouse --config smokehouse.yml --out smokehouse.yml/out
+      - command: smokehouse --config smokehouse.yml --out smokehouse.yml/out
         expect:
           all:
             - exitCode: 1

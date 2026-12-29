@@ -293,6 +293,78 @@ tasks:
 		);
 	});
 
+	it('removes null env entries from env and vars across files, ambient and defaults', async () => {
+		const built = await build(
+			`envFile: smoke.env
+env:
+  UNSET_ME: null
+  KEEP: keep
+tasks:
+  - name: app
+    env:
+      UNSET_FILE: null
+    run: echo hi
+`,
+			{
+				'/src/smoke.env':
+					'UNSET_ME=file\nUNSET_FILE=file\nKEEP=file\nAMBIENT_UNSET=file\n',
+			},
+			{
+				ambientEnv: {
+					UNSET_ME: 'ambient',
+					UNSET_FILE: 'ambient',
+					AMBIENT_UNSET: 'ambient',
+				},
+			},
+		);
+		const task = built.config.tasks[0] as (typeof built.config.tasks)[number];
+		const resolved = resolveTaskVariables(task, built.sources, 'task "app"');
+
+		expect(resolved.resolved.env).toEqual({
+			KEEP: 'keep',
+			AMBIENT_UNSET: 'ambient',
+		});
+		expect(resolved.resolved.vars).toEqual({
+			KEEP: 'keep',
+			AMBIENT_UNSET: 'ambient',
+		});
+		expect(resolved.resolved.unset).toEqual(['UNSET_ME', 'UNSET_FILE']);
+		expect(resolved.envNames.has('UNSET_ME')).toBe(false);
+
+		const templated = await build(
+			`env:
+  UNSET_ME: null
+tasks:
+  - name: app
+    run: echo '\${{ env.UNSET_ME }}'
+`,
+			{},
+		);
+		expect(() =>
+			resolveConfigVariables(templated.config, templated.sources),
+		).toThrow('unknown env variable "UNSET_ME"');
+
+		const readded = await build(
+			`env:
+  UNSET_ME: null
+tasks:
+  - name: app
+    run: echo hi
+`,
+			{},
+			{ cliEnv: [{ name: 'UNSET_ME', value: 'from-cli' }] },
+		);
+		const readdedTask =
+			readded.config.tasks[0] as (typeof readded.config.tasks)[number];
+		const readdedResolved = resolveTaskVariables(
+			readdedTask,
+			readded.sources,
+			'task "app"',
+		);
+		expect(readdedResolved.resolved.env.UNSET_ME).toBe('from-cli');
+		expect(readdedResolved.resolved.unset).toBeUndefined();
+	});
+
 	it('lets every env source declare SMOKE_ names as run-env overrides', async () => {
 		const manifest = `tasks:
   - name: app
