@@ -634,8 +634,10 @@ a distinct `2` is planned, see #24). Logging: per-run prefixed lines plus `PASS`
 a summary (`N passed, M failed (of T)`).
 
 The manifest JSON Schema is generated from the validator's Zod schema and versioned by the
-package version: `prepack` runs `npm run schema` (`smokehouse schema > smokehouse.schema.json`)
-on every pack and publish, so the npm tarball (`files`) always ships a schema matching the CLI it
+package version: `prepack` runs `npm run build && npm run schema` on every pack and publish.
+`npm run schema` runs `tsx scripts/write-schema.ts`, which imports `renderConfigSchema` from
+`src/schema.ts` directly (no build artifact required) and writes `smokehouse.schema.json`, so the
+npm tarball (`files`) always ships a schema matching the CLI it
 ships with; the committed copy at the repo root serves the `main` raw URL. The schema carries no
 `$id` — it is self-contained, so its version identity is the URL it is served from (npm CDN with
 `@version`, `v<version>` GitHub tag, `main` raw for this repo's examples, or the installed
