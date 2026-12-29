@@ -106,7 +106,7 @@ self-tests for the runner in `examples/e2e/` (one feature per manifest, grouped 
   `${{ env.SMOKE_NODE_VERSION }}`-style templates; failed runs preserve the complete normalized
   output in `$SMOKE_OUT/<run>/smokehouse.log`.
 - **Environment variables from files and literals.** `envFile:` (manifest, relative to the
-  manifest directory) and `--env-file <path>` (CLI, repeatable) inject env files into runs like
+  manifest directory) and `--env-files <path>` (CLI, repeatable) inject env files into runs like
   `docker run --env-file`; `env:` literals override them per name, ambient env and `--env`
   override further. `${{ env.NAME }}` renders the effective run environment, `${{ vars.NAME }}`
   the CLI-visible variables (including the auto-loaded `<manifest dir>/.env`, which is never
@@ -412,7 +412,7 @@ values (rendered raw; `$${{` escapes a literal `${{`):
 
 Sources merge in this order (lowest → highest): auto `<manifest dir>/.env` (template-only) →
 manifest `envFile:` files (string or list, relative to the manifest directory; later files win) →
-CLI `--env-file <path>` (repeatable, CWD relative) → manifest `env:` literals (global then task)
+CLI `--env-files <path>` (repeatable, CWD relative) → manifest `env:` literals (global then task)
 → ambient CLI environment (overrides already-declared names only) → CLI `--env NAME=VALUE` /
 `--env NAME` (repeatable; without a value it reads the ambient environment). Env files are parsed
 with [dotenv](https://github.com/motdotla/dotenv); `SMOKE_*` names are reserved and rejected.

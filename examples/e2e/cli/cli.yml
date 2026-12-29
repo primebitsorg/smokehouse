@@ -29,7 +29,7 @@ tasks:
             - contains: "--keep"
             - contains: "--no-cache"
             - contains: "--flush-cache"
-            - contains: "--env-file <path>"
+            - contains: "--env-files <path>"
             - contains: "--env <name[=value]>"
             - contains: "-h, --help"
 
@@ -164,7 +164,7 @@ tasks:
           all:
             - contains: "No task named missing"
             - contains: "exit:1"
-      - command: 'CLI_AMBIENT=from-ambient smokehouse --config env.yml --src . --out out --runs runs --env-file extra.env --env CLI_ENV=from-flag --env CLI_AMBIENT'
+      - command: 'CLI_AMBIENT=from-ambient smokehouse --config env.yml --src . --out out --runs runs --env-files extra.env --env CLI_ENV=from-flag --env CLI_AMBIENT'
         expect:
           all:
             - contains: "backend: host (auto-selected)"
@@ -172,7 +172,7 @@ tasks:
             - contains: "from-flag=from-flag"
             - contains: "from-ambient=from-ambient"
             - contains: "Summary: 1 passed, 0 failed (of 1)"
-      - command: "sh -c 'smokehouse --env-file missing.env --config env.yml --src . --out out --runs runs 2>&1; echo exit:$?'"
+      - command: "sh -c 'smokehouse --env-files missing.env --config env.yml --src . --out out --runs runs 2>&1; echo exit:$?'"
         expect:
           all:
             - contains: "env file missing.env: file not found"

@@ -286,7 +286,7 @@ Sources, lowest → highest precedence per name:
 |---|---|---|---|
 | 1 | auto `<manifest dir>/.env` (optional, [dotenv](https://github.com/motdotla/dotenv) format) | yes | no |
 | 2 | manifest `envFile:` files (manifest dir; global then task, later wins) | yes | yes |
-| 3 | CLI `--env-file <path>` (repeatable, CWD relative, later wins) | yes | yes |
+| 3 | CLI `--env-files <path>` (repeatable, CWD relative, later wins) | yes | yes |
 | 4 | manifest `env:` literals (global → task, per-name merge) | yes | yes |
 | 5 | ambient CLI env (overrides values of already-declared names only) | yes | same value for forwarded keys |
 | 6 | CLI `--env NAME=VALUE` / `--env NAME` (ambient lookup), repeatable | yes | yes |
@@ -601,7 +601,7 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `--task <name>`               | all                         | Run only this task                                    |
 | `--no-cache`                  | off                         | Do not attach container cache volumes                 |
 | `--flush-cache`               | off                         | Remove environment cache volumes first                |
-| `--env-file <path>`           | —                           | Extra env file forwarded to runs (repeatable, CWD relative) |
+| `--env-files <path>`          | —                           | Extra env file forwarded to runs (repeatable, CWD relative) |
 | `--env <name[=value]>`        | —                           | Set a run env var; without `=value` reads the ambient env (repeatable) |
 | `completion <shell>`          | —                           | Print a completion script for `bash`, `zsh` or `fish` |
 | `init`                        | —                           | Write a starter `smokehouse.yml` in cwd (`--config` selects the path, never overwrites) |
@@ -630,7 +630,7 @@ package path). There is no drift check: the published artifact is always generat
 | `config.ts`           | Parse YAML, validate/normalize with zod (incl. `backends`/`policy`/task backend+overrides, `env`/`envFile`; structural template checks)                 |
 | `containerdefaults.ts`| Default container image and cache paths shared by `config.ts` and the built-in container backend                          |
 | `envfile.ts`          | Dotenv content parsing (path/line errors) and env-file reading through `WorkspaceFs`                                                                      |
-| `variables.ts`        | Env source loading (`envFile`/`--env-file`/`.env`/ambient/`--env`), precedence resolution into per-task `vars`/`env`, template-name validation           |
+| `variables.ts`        | Env source loading (`envFile`/`--env-files`/`.env`/ambient/`--env`), precedence resolution into per-task `vars`/`env`, template-name validation           |
 | `policy.ts`           | Effective backend resolution (built-in host/container configs, policy/task scopes, shallow override, switch reset, implicit flag), validation, config keys |
 | `backend.ts`          | `RunnerBackend` contract, capabilities, availability type, `RunRequest`/`RunResult`, provenance, backend factory types                                     |
 | `backendfactory.ts`   | Default preference order, built-in candidate selection + no-usable-backend error; build backends from effective config (host or container)                |

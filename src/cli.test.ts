@@ -67,12 +67,12 @@ describe('parseCliArgs', () => {
 		});
 	});
 
-	it('parses repeated --env-file and --env flags', () => {
+	it('parses repeated --env-files and --env flags', () => {
 		const options = parseCliArgs(
 			[
-				'--env-file',
+				'--env-files',
 				'a.env',
-				'--env-file',
+				'--env-files',
 				'b.env',
 				'--env',
 				'FOO=bar',
@@ -91,7 +91,7 @@ describe('parseCliArgs', () => {
 		]);
 	});
 
-	it('defaults --env and --env-file to empty lists', () => {
+	it('defaults --env and --env-files to empty lists', () => {
 		const options = parseCliArgs([], {});
 		expect(options.envFiles).toEqual([]);
 		expect(options.env).toEqual([]);
@@ -104,9 +104,21 @@ describe('parseCliArgs', () => {
 		expect(() => parseCliArgs(['--env'], {})).toThrowError(
 			'Missing value for --env',
 		);
-		expect(() => parseCliArgs(['--env-file'], {})).toThrowError(
-			'Missing value for --env-file',
+		expect(() => parseCliArgs(['--env-files'], {})).toThrowError(
+			'Missing value for --env-files',
 		);
+	});
+
+	it('avoids Node.js pre-scanned argv option names', () => {
+		// Node 22/24 scan the entire argv (including script arguments) for these
+		// before the CLI runs, so CLI flags must never be named like them.
+		const scanned = new Set(['--env-file', '--env-file-if-exists']);
+		for (const option of CLI_OPTIONS) {
+			const flag = optionFlag(option);
+			expect(scanned.has(flag)).toBe(false);
+			expect(flag.startsWith('--env-file=')).toBe(false);
+			expect(flag.startsWith('--env-file-if-exists=')).toBe(false);
+		}
 	});
 
 	it('parses the completion command with a shell', () => {

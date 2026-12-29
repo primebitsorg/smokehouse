@@ -117,10 +117,10 @@ export function parseCliArgs(
 			case '--flush-cache':
 				options.flushCache = true;
 				break;
-			case '--env-file': {
+			case '--env-files': {
 				const value = argv[++index];
 				if (value === undefined) {
-					throw new Error('Missing value for --env-file');
+					throw new Error('Missing value for --env-files');
 				}
 				options.envFiles.push(value);
 				break;

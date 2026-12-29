@@ -59,8 +59,12 @@ export const CLI_OPTIONS: readonly CliOption[] = [
 		name: 'flush-cache',
 		description: "Remove the environment's cache volumes before running",
 	},
+	// Never name a CLI option like Node's pre-scanned argv flags
+	// (`--env-file`, `--env-file-if-exists`): Node 22/24 scan the whole argv,
+	// including the script path and its arguments, and act on them before the
+	// CLI runs (node_dotenv.cc GetDataFromArgs), so the flag is plural.
 	{
-		name: 'env-file',
+		name: 'env-files',
 		placeholder: '<path>',
 		description: 'Extra env file forwarded to runs (repeatable)',
 		completes: 'file',

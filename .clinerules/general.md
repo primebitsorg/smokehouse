@@ -110,7 +110,7 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   no `setup`, no page/browser contract (`ARCHITECTURE.md` is the normative spec).
 - Environment variables (`env:`, `envFile:`; `src/envfile.ts`, `src/variables.ts`):
   `envFile:` (string or list, resolved relative to the **manifest directory**; task entries
-  appended) and CLI `--env-file <path>` (repeatable, CWD relative) merge env files parsed with
+  appended) and CLI `--env-files <path>` (repeatable, CWD relative) merge env files parsed with
   dotenv (quotes/comments supported; `env file <path>:<line>` errors) and are forwarded into
   runs; `env:` literals/templates (global then task, per-name override) override files; ambient
   CLI env overrides values of declared names only; `--env NAME=VALUE` / `--env NAME` (ambient
@@ -197,7 +197,10 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   the active group is terminated, remaining runs are skipped, the workspace is cleaned up and
   the CLI exits 130/143 (`compose.yml` sets `init: true`).
 - CLI: `--config`, `--src`, `--out`, `--runs`, `--keep`, `--task <name>`, `--no-cache`,
-  `--flush-cache`, `--env-file <path>` (repeatable), `--env <name[=value]>` (repeatable;
+  `--flush-cache`, `--env-files <path>` (repeatable; never name a CLI flag like Node's
+  pre-scanned argv options `--env-file` / `--env-file-if-exists`: Node 22/24 scan the whole
+  argv including script arguments and act on them before the CLI runs),
+  `--env <name[=value]>` (repeatable;
   no value reads the ambient env), `--help`, and commands `completion <bash|zsh|fish>` (shell completion
   script), `schema` (draft-07 JSON Schema for `smokehouse.yml` generated via `z.toJSONSchema`)
   and `init` (writes a starter `smokehouse.yml` — `lts` across npm and pnpm — in cwd,
