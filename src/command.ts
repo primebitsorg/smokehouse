@@ -17,11 +17,15 @@ export const isMissingCommandFailure = (result: CommandResult): boolean =>
 	result.exitCode !== 0 &&
 	missingCommandDetail(`${result.stderr}\n${result.stdout}`);
 
+export type OutputStream = 'stdout' | 'stderr';
+
+export type OutputHandler = (chunk: string, stream: OutputStream) => void;
+
 export type CommandOptions = {
 	cwd: string;
 	env: Record<string, string | undefined>;
 	timeoutMs?: number;
-	onOutput?: (chunk: string) => void;
+	onOutput?: OutputHandler;
 	signal?: AbortSignal;
 };
 
@@ -29,6 +33,8 @@ export type CommandResult = {
 	exitCode: number;
 	stdout: string;
 	stderr: string;
+	/** Set when the runner itself terminated the command after `timeoutMs`. */
+	timedOut?: boolean;
 };
 
 export interface CommandRunner {
@@ -117,7 +123,12 @@ export class SpawnCommandRunner implements CommandRunner {
 				if (killTimer !== undefined) {
 					clearTimeout(killTimer);
 				}
-				resolve({ exitCode, stdout, stderr });
+				resolve({
+					exitCode,
+					stdout,
+					stderr,
+					...(timedOut ? { timedOut: true } : {}),
+				});
 			};
 
 			if (options.timeoutMs !== undefined) {
@@ -131,13 +142,13 @@ export class SpawnCommandRunner implements CommandRunner {
 			child.stdout.on('data', (chunk: Buffer) => {
 				const text = chunk.toString('utf8');
 				stdout += text;
-				options.onOutput?.(text);
+				options.onOutput?.(text, 'stdout');
 			});
 
 			child.stderr.on('data', (chunk: Buffer) => {
 				const text = chunk.toString('utf8');
 				stderr += text;
-				options.onOutput?.(text);
+				options.onOutput?.(text, 'stderr');
 			});
 
 			child.on('error', (error) => {

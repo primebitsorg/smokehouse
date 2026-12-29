@@ -5,6 +5,7 @@ import {
 	evaluateExpect,
 	formatAssertionFailure,
 	normalizeOutput,
+	type ExpectTarget,
 } from './assertions.js';
 
 const ENV = {
@@ -18,6 +19,17 @@ const ENV = {
 	},
 };
 
+const out = (
+	combined: string,
+	extra: Partial<ExpectTarget> = {},
+): ExpectTarget => ({
+	exitCode: 0,
+	stdout: combined,
+	stderr: combined,
+	combined,
+	...extra,
+});
+
 describe('normalizeOutput', () => {
 	it('strips ANSI escape sequences and normalizes CRLF', () => {
 		expect(
@@ -29,19 +41,34 @@ describe('normalizeOutput', () => {
 describe('evaluateExpect', () => {
 	it('evaluates contains and notContains', () => {
 		expect(
-			evaluateExpect({ contains: 'hello' }, 'hello world', ENV, 'expect'),
+			evaluateExpect({ contains: 'hello' }, out('hello world'), ENV, 'expect'),
 		).toBeNull();
 		expect(
-			evaluateExpect({ notContains: 'forbidden' }, 'hello world', ENV, 'expect'),
+			evaluateExpect(
+				{ notContains: 'forbidden' },
+				out('hello world'),
+				ENV,
+				'expect',
+			),
 		).toBeNull();
 		expect(
-			evaluateExpect({ notContains: 'hello' }, 'hello world', ENV, 'expect'),
+			evaluateExpect(
+				{ notContains: 'hello' },
+				out('hello world'),
+				ENV,
+				'expect',
+			),
 		).toEqual({
 			path: 'expect.notContains',
 			message: 'output contains "hello"',
 		});
 		expect(
-			evaluateExpect({ contains: 'missing' }, 'hello', ENV, 'run[0].expect'),
+			evaluateExpect(
+				{ contains: 'missing' },
+				out('hello'),
+				ENV,
+				'run[0].expect',
+			),
 		).toEqual({
 			path: 'run[0].expect.contains',
 			message: 'output does not contain "missing"',
@@ -50,12 +77,12 @@ describe('evaluateExpect', () => {
 
 	it('evaluates matches and notMatches with flags', () => {
 		expect(
-			evaluateExpect({ matches: '^hello' }, 'hello', ENV, 'expect'),
+			evaluateExpect({ matches: '^hello' }, out('hello'), ENV, 'expect'),
 		).toBeNull();
 		expect(
 			evaluateExpect(
 				{ matches: { pattern: '^HELLO', flags: 'i' } },
-				'hello',
+				out('hello'),
 				ENV,
 				'expect',
 			),
@@ -63,7 +90,7 @@ describe('evaluateExpect', () => {
 		expect(
 			evaluateExpect(
 				{ matches: { pattern: '^line2$', flags: 'm' } },
-				'line1\nline2\n',
+				out('line1\nline2\n'),
 				ENV,
 				'expect',
 			),
@@ -71,22 +98,22 @@ describe('evaluateExpect', () => {
 		expect(
 			evaluateExpect(
 				{ matches: { pattern: 'a.b', flags: 's' } },
-				'a\nb',
+				out('a\nb'),
 				ENV,
 				'expect',
 			),
 		).toBeNull();
 		expect(
-			evaluateExpect({ notMatches: 'error' }, 'ok', ENV, 'expect'),
+			evaluateExpect({ notMatches: 'error' }, out('ok'), ENV, 'expect'),
 		).toBeNull();
 		expect(
-			evaluateExpect({ notMatches: 'error' }, 'error', ENV, 'expect'),
+			evaluateExpect({ notMatches: 'error' }, out('error'), ENV, 'expect'),
 		).toEqual({
 			path: 'expect.notMatches',
 			message: 'output matches /error/',
 		});
 		expect(
-			evaluateExpect({ matches: '^nope$' }, 'hello', ENV, 'expect'),
+			evaluateExpect({ matches: '^nope$' }, out('hello'), ENV, 'expect'),
 		).toEqual({
 			path: 'expect.matches',
 			message: 'output does not match /^nope$/',
@@ -108,7 +135,7 @@ describe('evaluateExpect', () => {
 						{ not: { contains: 'forbidden' } },
 					],
 				},
-				'hello world',
+				out('hello world'),
 				ENV,
 				'expect',
 			),
@@ -121,7 +148,7 @@ describe('evaluateExpect', () => {
 						{ contains: 'missing' },
 					],
 				},
-				'hello world',
+				out('hello world'),
 				ENV,
 				'expect',
 			),
@@ -137,7 +164,7 @@ describe('evaluateExpect', () => {
 						{ matches: 'nope' },
 					],
 				},
-				'hello',
+				out('hello'),
 				ENV,
 				'expect',
 			),
@@ -149,7 +176,7 @@ describe('evaluateExpect', () => {
 		expect(
 			evaluateExpect(
 				{ not: { contains: 'hello' } },
-				'hello',
+				out('hello'),
 				ENV,
 				'expect',
 			),
@@ -159,11 +186,209 @@ describe('evaluateExpect', () => {
 		});
 	});
 
+	it('evaluates exitCode leaves with exact and nonZero expectations', () => {
+		expect(
+			evaluateExpect({ exitCode: 0 }, out('', { exitCode: 0 }), ENV, 'expect'),
+		).toBeNull();
+		expect(
+			evaluateExpect({ exitCode: 1 }, out('', { exitCode: 1 }), ENV, 'expect'),
+		).toBeNull();
+		expect(
+			evaluateExpect({ exitCode: 1 }, out('', { exitCode: 2 }), ENV, 'expect'),
+		).toEqual({
+			path: 'expect.exitCode',
+			message: 'exit code is 2, expected 1',
+		});
+		expect(
+			evaluateExpect(
+				{ exitCode: 'nonZero' },
+				out('', { exitCode: 1 }),
+				ENV,
+				'run[0].expect',
+			),
+		).toBeNull();
+		expect(
+			evaluateExpect(
+				{ exitCode: 'nonZero' },
+				out('', { exitCode: 0 }),
+				ENV,
+				'run[0].expect',
+			),
+		).toEqual({
+			path: 'run[0].expect.exitCode',
+			message: 'exit code is 0, expected a non-zero status',
+		});
+	});
+
+	it('composes exitCode leaves inside all, anyOf and not', () => {
+		expect(
+			evaluateExpect(
+				{
+					all: [
+						{ exitCode: 1 },
+						{ contains: 'error', stream: 'stderr' },
+					],
+				},
+				out('error\n', { exitCode: 1, stdout: '', stderr: 'error\n' }),
+				ENV,
+				'expect',
+			),
+		).toBeNull();
+		expect(
+			evaluateExpect(
+				{ anyOf: [{ exitCode: 1 }, { exitCode: 2 }] },
+				out('', { exitCode: 2 }),
+				ENV,
+				'expect',
+			),
+		).toBeNull();
+		expect(
+			evaluateExpect(
+				{ anyOf: [{ exitCode: 1 }, { exitCode: 2 }] },
+				out('', { exitCode: 3 }),
+				ENV,
+				'expect',
+			),
+		).toEqual({
+			path: 'expect.anyOf',
+			message:
+				'no alternative matched (anyOf[0]: exit code is 3, expected 1; anyOf[1]: exit code is 3, expected 2)',
+		});
+		expect(
+			evaluateExpect(
+				{ not: { exitCode: 0 } },
+				out('', { exitCode: 1 }),
+				ENV,
+				'expect',
+			),
+		).toBeNull();
+		expect(
+			evaluateExpect(
+				{ not: { exitCode: 0 } },
+				out('', { exitCode: 0 }),
+				ENV,
+				'expect',
+			),
+		).toEqual({ path: 'expect.not', message: 'negated expectation matched' });
+	});
+
+	it('requires exit 0 implicitly when the tree has no exitCode leaf', () => {
+		expect(
+			evaluateExpect(
+				{ contains: 'boom' },
+				out('boom\n', { exitCode: 1 }),
+				ENV,
+				'run[0].expect',
+			),
+		).toEqual({
+			path: 'run[0].expect.exitCode',
+			message: 'exit code is 1, expected 0',
+		});
+		expect(
+			evaluateExpect({ contains: 'ok' }, out('ok'), ENV, 'expect'),
+		).toBeNull();
+		expect(
+			evaluateExpect(
+				{ anyOf: [{ exitCode: 1 }, { contains: 'ok' }] },
+				out('nope', { exitCode: 1 }),
+				ENV,
+				'expect',
+			),
+		).toBeNull();
+	});
+
+	it('scopes output matchers to stdout, stderr or combined', () => {
+		const target = out('out\nerr\n', {
+			stdout: 'out\n',
+			stderr: 'err\n',
+			combined: 'out\nerr\n',
+		});
+		expect(
+			evaluateExpect(
+				{ contains: 'err', stream: 'stderr' },
+				target,
+				ENV,
+				'expect',
+			),
+		).toBeNull();
+		expect(
+			evaluateExpect(
+				{ contains: 'err', stream: 'stdout' },
+				target,
+				ENV,
+				'expect',
+			),
+		).toEqual({
+			path: 'expect.contains',
+			message: 'stdout does not contain "err"',
+		});
+		expect(
+			evaluateExpect(
+				{ notContains: 'err', stream: 'stdout' },
+				target,
+				ENV,
+				'expect',
+			),
+		).toBeNull();
+		expect(
+			evaluateExpect(
+				{ notContains: 'out', stream: 'stdout' },
+				target,
+				ENV,
+				'expect',
+			),
+		).toEqual({
+			path: 'expect.notContains',
+			message: 'stdout contains "out"',
+		});
+		expect(
+			evaluateExpect(
+				{ matches: '^err$', stream: 'stderr' },
+				target,
+				ENV,
+				'run[0].expect',
+			),
+		).toEqual({
+			path: 'run[0].expect.matches',
+			message: 'stderr does not match /^err$/',
+		});
+		expect(
+			evaluateExpect(
+				{ matches: { pattern: '^ERR$', flags: 'im' }, stream: 'stderr' },
+				target,
+				ENV,
+				'expect',
+			),
+		).toBeNull();
+		expect(
+			evaluateExpect(
+				{ notMatches: 'out', stream: 'stderr' },
+				target,
+				ENV,
+				'expect',
+			),
+		).toBeNull();
+		expect(
+			evaluateExpect(
+				{ notMatches: 'err', stream: 'stderr' },
+				target,
+				ENV,
+				'expect',
+			),
+		).toEqual({
+			path: 'expect.notMatches',
+			message: 'stderr matches /err/',
+		});
+		expect(
+			evaluateExpect({ contains: 'err' }, target, ENV, 'expect'),
+		).toBeNull();
+	});
+
 	it('renders env templates in matcher strings', () => {
 		expect(
 			evaluateExpect(
 				{ contains: 'v${{ env.SMOKE_NODE_VERSION }}' },
-				'node v22.20.0',
+				out('node v22.20.0'),
 				ENV,
 				'expect',
 			),
@@ -174,7 +399,7 @@ describe('evaluateExpect', () => {
 					matches:
 						'^v${{ env.SMOKE_NODE_VERSION }}$',
 				},
-				'v22.20.0',
+				out('v22.20.0'),
 				ENV,
 				'run[0].expect',
 			),
@@ -182,7 +407,7 @@ describe('evaluateExpect', () => {
 		expect(
 			evaluateExpect(
 				{ contains: '${{ env.SMOKE_RAW }}' },
-				'a&b"c',
+				out('a&b"c'),
 				ENV,
 				'expect',
 			),
@@ -190,14 +415,14 @@ describe('evaluateExpect', () => {
 		expect(
 			evaluateExpect(
 				{ contains: '$${{ env.SMOKE_NODE_VERSION }}' },
-				'${{ env.SMOKE_NODE_VERSION }}',
+				out('${{ env.SMOKE_NODE_VERSION }}'),
 				ENV,
 				'expect',
 			),
 		).toBeNull();
 		const unclosed = evaluateExpect(
 			{ matches: '${{ env.SMOKE_NODE_VERSION' },
-			'v22.20.0',
+			out('v22.20.0'),
 			ENV,
 			'expect',
 		);
@@ -209,7 +434,7 @@ describe('evaluateExpect', () => {
 		expect(
 			evaluateExpect(
 				{ contains: '${{ env.NOPE }}' },
-				'x',
+				out('x'),
 				ENV,
 				'run[0].expect',
 			),
@@ -223,7 +448,7 @@ describe('evaluateExpect', () => {
 		expect(
 			evaluateExpect(
 				{ contains: 'pkg=${{ vars.PACKAGE_NAME }} node=${{ env.SMOKE_NODE_VERSION }}' },
-				'pkg=demo node=22.20.0',
+				out('pkg=demo node=22.20.0'),
 				ENV,
 				'expect',
 			),
@@ -231,7 +456,7 @@ describe('evaluateExpect', () => {
 		expect(
 			evaluateExpect(
 				{ contains: '${{ vars.NOPE }}' },
-				'x',
+				out('x'),
 				ENV,
 				'run[0].expect',
 			),
@@ -244,7 +469,7 @@ describe('evaluateExpect', () => {
 	it('reports invalid regex after template expansion', () => {
 		const failure = evaluateExpect(
 			{ matches: { pattern: '[${{ env.SMOKE_NODE_VERSION }}' } },
-			'v22.20.0',
+			out('v22.20.0'),
 			ENV,
 			'expect',
 		);

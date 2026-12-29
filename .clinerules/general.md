@@ -101,13 +101,16 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   is outermost
   (`task → matrix → node → pm → peers`; `runs = Π(matrix) × nodes × pm × Π(peers)`), labels
   insert `[name=value, …]` after the task name, dirs/artifacts append `-<matrixSlug>` after
-  peers, env adds `SMOKE_MATRIX_<name>`; task/step `expect` (one-key `all`/`anyOf`/`not`,
-  `contains`/`notContains`, `matches`/`notMatches` + flags `i m s u v`) asserts captured
-  stdout+stderr (arrival order, ANSI/CRLF normalized); step expect runs after each successful
-  step, task expect after all steps (install output excluded); failed runs save the full
-  normalized transcript to `smokehouse.log` in run dir + `$SMOKE_OUT/<runSlug>` (no truncation,
-  independent of `--keep`); `timeoutMs` default 120000; `node` default `22`. No task types,
-  no `setup`, no page/browser contract (`ARCHITECTURE.md` is the normative spec).
+  peers, env adds `SMOKE_MATRIX_<name>`; task/step `expect` (one assertion key
+  `all`/`anyOf`/`not`, output leaves `contains`/`notContains`/`matches`/`notMatches` + flags
+  `i m s u v` with optional `stream: stdout|stderr|combined`, or step-only `exitCode`:
+  non-negative integer | `nonZero`) asserts per-stream captured output (normalized per stream);
+  trees without `exitCode` require exit 0 (implicit check at `<root>.exitCode`), trees with it
+  may accept non-zero exits; timeout/cancel always fail before `expect`; step expect runs after
+  each step, task expect after all steps (output-only, install output excluded); failed runs
+  save the full normalized transcript to `smokehouse.log` in run dir + `$SMOKE_OUT/<runSlug>`
+  (no truncation, independent of `--keep`); `timeoutMs` default 120000; `node` default `22`.
+  No task types, no `setup`, no page/browser contract (`ARCHITECTURE.md` is the normative spec).
 - Environment variables (`env:`, `envFile:`; `src/envfile.ts`, `src/variables.ts`):
   `envFile:` (string or list, resolved relative to the **manifest directory**; task entries
   appended) and CLI `--env-files <path>` (repeatable, CWD relative) merge env files parsed with

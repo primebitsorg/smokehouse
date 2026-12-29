@@ -53,8 +53,10 @@ the example's own scripts must work in its directory without smokehouse.
   observed state it asserts (actual values, with an explicit sentinel such as `<unset>` for
   missing variables) and its `expect:` states the expected output. Never assert with
   `test … && echo <marker>` or `|| echo <marker>`: the shell exit status is not the spec, hides
-  actual values on failure, and makes `expect` a tautology. Manifests must read like
-  specifications.
+  actual values on failure, and makes `expect` a tautology. Negative tests declare the expected
+  status and stream in `expect:` (`exitCode: 1` plus `contains: …` with `stream: stderr`) instead
+  of `sh -c '… 2>&1; echo exit:$?'` glue, and bare checks use `expect: { exitCode: 0 }` instead
+  of `&& echo <marker>`. Manifests must read like specifications.
 
 ## Runner constraints that shape examples
 

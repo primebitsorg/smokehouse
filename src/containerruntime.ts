@@ -1,4 +1,8 @@
-import type { CommandResult, CommandRunner } from './command.js';
+import type {
+	CommandResult,
+	CommandRunner,
+	OutputHandler,
+} from './command.js';
 import type { ContainerLimits, ContainerNetwork } from './config.js';
 
 export type ContainerRuntimeName = 'podman' | 'docker';
@@ -37,14 +41,14 @@ export type ContainerCreateSpec = {
 export type ContainerOperationOptions = {
 	timeoutMs: number;
 	signal?: AbortSignal;
-	onOutput?: (chunk: string) => void;
+	onOutput?: OutputHandler;
 };
 
 export type ContainerExecOptions = {
 	cwd: string;
 	env: Record<string, string | undefined>;
 	timeoutMs: number;
-	onOutput?: (chunk: string) => void;
+	onOutput?: OutputHandler;
 	signal?: AbortSignal;
 };
 

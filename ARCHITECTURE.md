@@ -138,12 +138,16 @@ args?, ignoreScripts?, onIncompatible? }`; `version` is rejected for `npm` (npm 
   `SMOKE_` prefix reserved) to string values; task entries override top-level entries by name.
   `env` values may use `${{ vars.<NAME> }}` templates (see Environment variables below).
 - `expect` (task-level and per-step on `{ script, expect? }` / `{ command, expect? }` objects)
-  is a one-key expression tree: `all`/`anyOf` (non-empty lists), `not`, `contains`,
-  `notContains`, `matches`/`notMatches` (regex string or strict `{ pattern, flags? }`). Allowed
-  flags are `i`, `m`, `s`, `u`, `v` (duplicates and `g`/`y`/`d` are rejected); flags and
-  static regex patterns compile at load, patterns with templates compile after per-run env
-  expansion. Matcher strings support `${{ env.<NAME> }}` and `${{ vars.<NAME> }}` templates
-  (see below); unknown variables are config errors.
+  is a strict expression tree: every node has exactly one assertion key (`all`/`anyOf` with
+  non-empty lists, `not`, `contains`, `notContains`, `matches`/`notMatches` with a regex string
+  or strict `{ pattern, flags? }`, or the step-only `exitCode` leaf with a non-negative integer
+  or `nonZero`) plus the optional `stream` modifier (`stdout | stderr | combined`, default
+  `combined`) on the four output leaves only; `stream` on groups or `exitCode` and `exitCode`
+  at task level are config errors. Allowed regex flags are `i`, `m`, `s`, `u`, `v` (duplicates
+  and `g`/`y`/`d` are rejected); flags and static regex patterns compile at load, patterns
+  with templates compile after per-run env expansion. Matcher strings support
+  `${{ env.<NAME> }}` and `${{ vars.<NAME> }}` templates (see below); unknown variables are
+  config errors.
 - Paths (`dir`, `artifacts`, `packages[].file`) are relative POSIX paths without `..` and
   without leading `/`; `artifacts` entries cannot be `.`. (`envFile` is manifest-relative, see
   above.)
@@ -444,10 +448,14 @@ tasks:
       - '"$SMOKE_PM_BIN" --version'
 ```
 
-- Expression grammar: one node = strict object with **exactly one key**; groups nest
-  arbitrarily: `all: [<expr>, ...]`, `anyOf: [<expr>, ...]`, `not: <expr>`; leaves:
-  `contains`, `notContains` (literal substrings) and `matches`, `notMatches` (regex string or
-  `{ pattern, flags? }`).
+- Expression grammar: one node = strict object with **exactly one assertion key** plus
+  optional leaf modifiers (`stream`); groups nest arbitrarily: `all: [<expr>, ...]`,
+  `anyOf: [<expr>, ...]`, `not: <expr>`; output leaves: `contains`, `notContains` (literal
+  substrings) and `matches`, `notMatches` (regex string or `{ pattern, flags? }`); exit leaf:
+  `exitCode: <code>` where `<code>` is a non-negative integer or `nonZero` (any status
+  `>= 1`, step-level only). `stream: stdout | stderr | combined` is allowed only on the four
+  output leaves (rejected on groups and `exitCode`); omitted or `combined` matches
+  stdout+stderr in arrival order.
 - Matcher strings reuse the shared [mustache](https://github.com/janl/mustache.js) template
   engine with custom delimiters `${{` / `}}`, raw output and `$${{` escaping. `${{ env.<NAME> }}`
   and `${{ vars.<NAME> }}` tags are allowed; known `env` names are the per-run vars (`SMOKE_SRC`,
@@ -455,17 +463,25 @@ tasks:
   `SMOKE_PM_BIN`, `SMOKE_PEERS` and `SMOKE_MATRIX_<name>` for the task's matrix) plus forwarded
   keys, and `vars` names are the resolved manifest-visible variables. A literal `${{` is
   written `$${{`.
-- Matching text is the command output (`stdout` + `stderr`) captured in arrival order,
-  normalized by stripping ANSI escape sequences and converting `\r\n` to `\n`. Step `expect`
-  sees only that step's normalized output; task `expect` sees the normalized concatenation of
-  all declared steps (`scripts` then `run`); install output is not part of task `expect`.
-- Evaluation order: a step must exit `0` first — non-zero/timeout/cancel fails the run without
-  evaluating its `expect`. After each successful step its `expect` is evaluated immediately;
-  failure fails the run and skips remaining steps. Only after every step succeeds is task
-  `expect` evaluated. Assertion failures are ordinary run failures.
+- Stream-aware capture: `CommandRunner.onOutput(chunk, stream)` carries `stdout`/`stderr`
+  through the fnm wrapper and container `exec` (`ContainerExecOptions`); each step accumulates
+  `stdout`, `stderr` and `combined` (arrival order) buffers, normalized per stream by
+  stripping ANSI escape sequences and converting `\r\n` to `\n`. Step `expect` sees only that
+  step's buffers; task `expect` sees the per-stream concatenation of all declared steps
+  (`scripts` then `run`); install output is not part of task `expect`.
+- Evaluation order: if the `expect` tree contains no `exitCode` leaf, the step must exit `0`
+  (implicit check reported at `<root>.exitCode`, backward compatible); if it contains any
+  `exitCode` leaf, the tree's own predicates define the exit expectation and a non-zero exit
+  can pass. Timeout/cancel never reach `expect` and always fail the run. Step `expect` is
+  evaluated immediately after the step; failure fails the run and skips remaining steps. Task
+  `expect` is output-only (no `exitCode` leaves) and runs after every step succeeded.
+  Assertion failures are ordinary run failures.
 - Failure messages identify the failing matcher path and constraint, e.g.
-  `Assertion failed at expect.all[0].contains: output does not contain "v22.20.0"`; paths are
-  rooted at `expect`, `scripts[i].expect` or `run[i].expect`.
+  `Assertion failed at expect.all[0].contains: output does not contain "v22.20.0"`; combined
+  matches say `output …`, stream-scoped matches name the stream (`stderr does not contain …`,
+  `stdout matches …`), and exit assertions report `exit code is <actual>, expected <expected>`
+  / `expected a non-zero status`. Paths are rooted at `expect`, `scripts[i].expect` or
+  `run[i].expect`.
 - **Transcript preservation:** on any failed run the complete normalized transcript of every
   command executed in the run (global install, dependency install, declared scripts/run) is
   written without truncation to `<runDir>/smokehouse.log` and
@@ -535,14 +551,17 @@ Duplicate names inside one list are an error.
    5. **Install** — if `workdir/` has a `package.json`, run
       `npm install --no-audit --no-fund` (with the task's Node). Plain `install` is used so
       stub overrides apply even if the example ships a lockfile in the copy.
-   6. **Scripts** — for each `scripts` entry, `npm run <name>` in the workspace root. A
-      successful step's `expect` is evaluated immediately against that step's normalized
-      output; failure fails the run and skips remaining steps.
+   6. **Scripts** — for each `scripts` entry, `npm run <name>` in the workspace root. Its
+      `expect` is evaluated immediately against that step's exit status and normalized
+      per-stream output (steps without an `exitCode` leaf must exit `0`); failure fails the
+      run and skips remaining steps.
    7. **Commands** — for each `run` entry, `bash -c <line>` in the workspace root, with the
       same inline step `expect` evaluation. Ordering is deterministic: **all `scripts` first,
-      then all `run` lines**. Execution stops at the first failing step.
+      then all `run` lines**. Execution stops at the first failing step. Timeout/cancel always
+      fails the step without evaluating its `expect`.
    8. **Task expectation** — after every declared step succeeded, evaluate task `expect` (if
-      any) against the combined normalized output of the declared steps.
+      any) against the per-stream normalized output of the declared steps (output-only; no
+      `exitCode` leaves).
    9. **Preserve failure log** — on failure, write the complete normalized transcript to
       `<runDir>/logs/smokehouse.log` and
       `<outDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]/smokehouse.log`
@@ -645,7 +664,7 @@ package path). There is no drift check: the published artifact is always generat
 | `peers.ts`            | Fetch peer package versions; resolve ranges into peer combinations; labels/slugs                                                                          |
 | `template.ts`         | Shared mustache template engine: token validation, multi-namespace `${{ env.* }}`/`${{ vars.* }}`/`${{ matrix.* }}` checks + strict rendering, hints, `$${{` escaping |
 | `matrix.ts`           | Resolve custom matrix combinations; matrix template wrappers; matrix labels/slugs/env                                                                     |
-| `assertions.ts`       | Evaluate `expect` expression trees; normalize output (ANSI/CRLF); full transcript accumulation                                                            |
+| `assertions.ts`       | Evaluate `expect` expression trees (`exitCode` leaf, `stream` modifier); normalize per-stream output (ANSI/CRLF); full transcript accumulation           |
 | `artifacts.ts`        | Read stub identity from tarballs; resolve/merge stub sets                                                                                                 |
 | `nodevm.ts`           | fnm wrapper: `ensure(version)` (deduped installs), `exec(version, cmd, args, opts)`                                                                       |
 | `command.ts`          | `SpawnCommandRunner`: process-group spawn, timeout kill, output streaming                                                                                 |

@@ -100,11 +100,13 @@ self-tests for the runner in `examples/e2e/` (one feature per manifest, grouped 
   `${{ matrix.bundler }}` interpolates values into `run:` and `scripts:` (rendered with
   [mustache](https://github.com/janl/mustache.js)) and `SMOKE_MATRIX_bundler` exposes them as
   environment variables.
-- **Output assertions.** Task and per-step `expect:` expressions (`all`, `anyOf`, `not`,
-  `contains`, `notContains`, `matches`, `notMatches` with regex flags) assert against captured
-  stdout/stderr without shell `grep` plumbing. Matcher strings support
-  `${{ env.SMOKE_NODE_VERSION }}`-style templates; failed runs preserve the complete normalized
-  output in `$SMOKE_OUT/<run>/smokehouse.log`.
+- **Output and exit-code assertions.** Task and per-step `expect:` expressions (`all`, `anyOf`,
+  `not`, `contains`, `notContains`, `matches`, `notMatches` with regex flags, plus the
+  step-only `exitCode` leaf — exact code or `nonZero`) assert against captured output without
+  shell `grep` plumbing. Output matchers take an optional `stream` modifier (`stdout`,
+  `stderr` or `combined`, the default) and trees without `exitCode` still require exit `0`.
+  Matcher strings support `${{ env.SMOKE_NODE_VERSION }}`-style templates; failed runs
+  preserve the complete normalized output in `$SMOKE_OUT/<run>/smokehouse.log`.
 - **Environment variables from files and literals.** `envFile:` (manifest, relative to the
   manifest directory) and `--env-files <path>` (CLI, repeatable) inject env files into runs like
   `docker run --env-file`; `env:` literals override them per name, ambient env and `--env`
@@ -392,7 +394,7 @@ Field reference:
 | `tasks[].packages[]`                       | task             | `[]`      | Per-task stub overrides (by package name).                                                                                                                                                                                                                       |
 | `tasks[].scripts[]`                        | task             | `[]`      | npm scripts (`npm run <name>`), strings or `{ script, expect? }` objects in order.                                                                                                                                                                               |
 | `tasks[].run[]`                            | task             | `[]`      | Shell lines (`bash -c`), strings or `{ command, expect? }` objects in order.                                                                                                                                                                                     |
-| `tasks[].expect`                           | task / step      | none      | Output assertion expression: one-key nodes `all`, `anyOf`, `not`, `contains`, `notContains`, `matches`/`notMatches` (string or `{ pattern, flags? }`, flags `i m s u v`); strings support `${{ env.NAME }}` and `${{ vars.NAME }}` templates (`$${{` escapes literal `${{`).            |
+| `tasks[].expect`                           | task / step      | none      | Assertion expression: one assertion key (`all`, `anyOf`, `not`, output leaves `contains`/`notContains`/`matches`/`notMatches` — regex string or `{ pattern, flags? }`, flags `i m s u v` — or the step-only `exitCode` leaf: non-negative integer or `nonZero`) plus optional `stream: stdout \| stderr \| combined` on output leaves (default `combined`). Trees without `exitCode` require exit `0`; task-level `expect` is output-only. Matcher strings support `${{ env.NAME }}` and `${{ vars.NAME }}` templates (`$${{` escapes literal `${{`).            |
 | `tasks[].artifacts[]`                      | task             | `[]`      | Paths relative to the run workspace, copied to `$SMOKE_OUT/<run>/` on success and failure; failure transcript is also saved as `smokehouse.log`.                                                                                                                  |
 | `tasks[].backend` / `tasks[].overrides`    | task             | inherited | Per-task backend selection / partial backend config (switching backend drops inherited overrides).                                                                                                                                                               |
 | `tasks[].node` / `pm` / `peers` / `matrix` | task             | inherited | Per-task overrides replacing the global list/map.                                                                                                                                                                                                                |

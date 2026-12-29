@@ -1,0 +1,22 @@
+# Exit-code and stream assertions inside a task container: the container exec
+# path preserves the process exit status and keeps stdout/stderr separate.
+# Run alone with `make e2e-container-config CONFIG=e2e/container-backend/expect.yml`.
+node: 22
+
+policy:
+  backend: container
+  overrides:
+    environment:
+      image: localhost/smokehouse-worker:local
+
+tasks:
+  - name: container-expect
+    run:
+      - command: "node -e \"console.error('error: unknown option'); process.exit(3)\""
+        expect:
+          all:
+            - exitCode: 3
+            - contains: 'error: unknown option'
+              stream: stderr
+            - notContains: 'error: unknown option'
+              stream: stdout

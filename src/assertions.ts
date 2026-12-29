@@ -1,9 +1,20 @@
-import type { ExpectExpr, RegexSpec } from './config.js';
+import type { ExpectExpr, ExpectStream, RegexSpec } from './config.js';
 import { renderStrictTemplate } from './template.js';
 
 export type ExpectTemplateView = {
 	env: Record<string, string | undefined>;
 	vars?: Record<string, string>;
+};
+
+export type OutputBuffers = {
+	stdout: string;
+	stderr: string;
+	combined: string;
+};
+
+export type ExpectTarget = OutputBuffers & {
+	/** Process exit status; `null` for task-level expectations. */
+	exitCode: number | null;
 };
 
 export type AssertionFailure = {
@@ -59,9 +70,43 @@ const renderLeaf = (
 	}
 };
 
+const scopeLabel = (stream: ExpectStream): string =>
+	stream === 'combined' ? 'output' : stream;
+
+export const expectHasExitCode = (expr: ExpectExpr): boolean => {
+	if ('all' in expr) {
+		return expr.all.some(expectHasExitCode);
+	}
+	if ('anyOf' in expr) {
+		return expr.anyOf.some(expectHasExitCode);
+	}
+	if ('not' in expr) {
+		return expectHasExitCode(expr.not);
+	}
+	return 'exitCode' in expr;
+};
+
+const evaluateExitCode = (
+	expected: number | 'nonZero',
+	exitCode: number | null,
+	path: string,
+): AssertionFailure | null => {
+	if (exitCode === null) {
+		return { path, message: 'no exit code is available' };
+	}
+	if (expected === 'nonZero') {
+		return exitCode >= 1
+			? null
+			: { path, message: 'exit code is 0, expected a non-zero status' };
+	}
+	return exitCode === expected
+		? null
+		: { path, message: `exit code is ${exitCode}, expected ${expected}` };
+};
+
 const evaluateNode = (
 	expr: ExpectExpr,
-	text: string,
+	target: ExpectTarget,
 	view: ExpectTemplateView,
 	path: string,
 ): AssertionFailure | null => {
@@ -69,7 +114,7 @@ const evaluateNode = (
 		for (let index = 0; index < expr.all.length; index += 1) {
 			const failure = evaluateNode(
 				expr.all[index] as ExpectExpr,
-				text,
+				target,
 				view,
 				`${path}.all[${index}]`,
 			);
@@ -84,7 +129,7 @@ const evaluateNode = (
 		for (let index = 0; index < expr.anyOf.length; index += 1) {
 			const failure = evaluateNode(
 				expr.anyOf[index] as ExpectExpr,
-				text,
+				target,
 				view,
 				`${path}.anyOf[${index}]`,
 			);
@@ -99,21 +144,25 @@ const evaluateNode = (
 		};
 	}
 	if ('not' in expr) {
-		const failure = evaluateNode(expr.not, text, view, `${path}.not`);
+		const failure = evaluateNode(expr.not, target, view, `${path}.not`);
 		return failure === null
 			? { path: `${path}.not`, message: 'negated expectation matched' }
 			: null;
+	}
+	if ('exitCode' in expr) {
+		return evaluateExitCode(expr.exitCode, target.exitCode, `${path}.exitCode`);
 	}
 	if ('contains' in expr) {
 		const rendered = renderLeaf(expr.contains, view, `${path}.contains`);
 		if ('failure' in rendered) {
 			return rendered.failure;
 		}
-		return text.includes(rendered.value)
+		const stream = expr.stream ?? 'combined';
+		return target[stream].includes(rendered.value)
 			? null
 			: {
 					path: `${path}.contains`,
-					message: `output does not contain ${JSON.stringify(rendered.value)}`,
+					message: `${scopeLabel(stream)} does not contain ${JSON.stringify(rendered.value)}`,
 				};
 	}
 	if ('notContains' in expr) {
@@ -121,10 +170,11 @@ const evaluateNode = (
 		if ('failure' in rendered) {
 			return rendered.failure;
 		}
-		return text.includes(rendered.value)
+		const stream = expr.stream ?? 'combined';
+		return target[stream].includes(rendered.value)
 			? {
 					path: `${path}.notContains`,
-					message: `output contains ${JSON.stringify(rendered.value)}`,
+					message: `${scopeLabel(stream)} contains ${JSON.stringify(rendered.value)}`,
 				}
 			: null;
 	}
@@ -147,11 +197,12 @@ const evaluateNode = (
 				message: `invalid regex /${rendered.value}/${flags}: ${error instanceof Error ? error.message : String(error)}`,
 			};
 		}
-		return regex.test(text)
+		const stream = expr.stream ?? 'combined';
+		return regex.test(target[stream])
 			? null
 			: {
 					path: `${path}.matches`,
-					message: `output does not match /${rendered.value}/${flags}`,
+					message: `${scopeLabel(stream)} does not match /${rendered.value}/${flags}`,
 				};
 	}
 	if ('notMatches' in expr) {
@@ -173,10 +224,11 @@ const evaluateNode = (
 				message: `invalid regex /${rendered.value}/${flags}: ${error instanceof Error ? error.message : String(error)}`,
 			};
 		}
-		return regex.test(text)
+		const stream = expr.stream ?? 'combined';
+		return regex.test(target[stream])
 			? {
 					path: `${path}.notMatches`,
-					message: `output matches /${rendered.value}/${flags}`,
+					message: `${scopeLabel(stream)} matches /${rendered.value}/${flags}`,
 				}
 			: null;
 	}
@@ -185,11 +237,21 @@ const evaluateNode = (
 
 export function evaluateExpect(
 	expr: ExpectExpr,
-	text: string,
+	target: ExpectTarget,
 	view: ExpectTemplateView,
 	rootPath: string,
 ): AssertionFailure | null {
-	return evaluateNode(expr, text, view, rootPath);
+	if (
+		!expectHasExitCode(expr) &&
+		target.exitCode !== null &&
+		target.exitCode !== 0
+	) {
+		return {
+			path: `${rootPath}.exitCode`,
+			message: `exit code is ${target.exitCode}, expected 0`,
+		};
+	}
+	return evaluateNode(expr, target, view, rootPath);
 }
 
 export const formatAssertionFailure = (failure: AssertionFailure): string =>

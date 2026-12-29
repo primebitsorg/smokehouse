@@ -6,7 +6,9 @@ import {
 	evaluateExpect,
 	formatAssertionFailure,
 	normalizeOutput,
+	type ExpectTarget,
 	type ExpectTemplateView,
+	type OutputBuffers,
 } from './assertions.js';
 import type { StepSpec } from './config.js';
 import type {
@@ -28,6 +30,7 @@ import {
 	materializeStubs,
 	runStep,
 	slugify,
+	type StepExecution,
 } from './workspace.js';
 
 export const formatRunSlug = (
@@ -109,21 +112,29 @@ const expectView = (ctx: RunContext): ExpectTemplateView => ({
 	vars: ctx.variables.vars,
 });
 
+const normalizeBuffers = (output: OutputBuffers): OutputBuffers => ({
+	stdout: normalizeOutput(output.stdout),
+	stderr: normalizeOutput(output.stderr),
+	combined: normalizeOutput(output.combined),
+});
+
 const evaluateStepExpect = (
 	step: StepSpec,
-	output: string,
+	execution: StepExecution,
 	view: ExpectTemplateView,
 	pathLabel: string,
 ): void => {
 	if (step.expect === null) {
+		if (execution.exitCode !== 0) {
+			throw new Error(execution.failureMessage);
+		}
 		return;
 	}
-	const assertion = evaluateExpect(
-		step.expect,
-		normalizeOutput(output),
-		view,
-		pathLabel,
-	);
+	const target: ExpectTarget = {
+		exitCode: execution.exitCode,
+		...normalizeBuffers(execution.output),
+	};
+	const assertion = evaluateExpect(step.expect, target, view, pathLabel);
 	if (assertion !== null) {
 		throw new Error(formatAssertionFailure(assertion));
 	}
@@ -141,26 +152,40 @@ export async function runSteps(
 ): Promise<void> {
 	await installGlobalPackages(ctx, ctx.packages);
 	await installDependencies(ctx);
-	const taskOutputs: string[] = [];
+	const taskOutput: OutputBuffers = {
+		stdout: '',
+		stderr: '',
+		combined: '',
+	};
+	const appendOutput = (output: OutputBuffers): void => {
+		taskOutput.stdout += output.stdout;
+		taskOutput.stderr += output.stderr;
+		taskOutput.combined += output.combined;
+	};
 	for (const [index, step] of request.scripts.entries()) {
-		const output = await runStep(ctx, step);
-		taskOutputs.push(output);
+		const execution = await runStep(ctx, step);
+		appendOutput(execution.output);
 		evaluateStepExpect(
 			step,
-			output,
+			execution,
 			expectView(ctx),
 			`scripts[${index}].expect`,
 		);
 	}
 	for (const [index, step] of request.run.entries()) {
-		const output = await runStep(ctx, step);
-		taskOutputs.push(output);
-		evaluateStepExpect(step, output, expectView(ctx), `run[${index}].expect`);
+		const execution = await runStep(ctx, step);
+		appendOutput(execution.output);
+		evaluateStepExpect(
+			step,
+			execution,
+			expectView(ctx),
+			`run[${index}].expect`,
+		);
 	}
 	if (ctx.task.expect !== null) {
 		const assertion = evaluateExpect(
 			ctx.task.expect,
-			normalizeOutput(taskOutputs.join('')),
+			{ exitCode: null, ...normalizeBuffers(taskOutput) },
 			expectView(ctx),
 			'expect',
 		);
