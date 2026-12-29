@@ -168,9 +168,9 @@ tasks:
         expect:
           all:
             - contains: "backend: host (auto-selected)"
-            - contains: "file-ok"
-            - contains: "flag-ok"
-            - contains: "ambient-ok"
+            - contains: "from-file=from-file"
+            - contains: "from-flag=from-flag"
+            - contains: "from-ambient=from-ambient"
             - contains: "Summary: 1 passed, 0 failed (of 1)"
       - command: "sh -c 'smokehouse --env-file missing.env --config env.yml --src . --out out --runs runs 2>&1; echo exit:$?'"
         expect:

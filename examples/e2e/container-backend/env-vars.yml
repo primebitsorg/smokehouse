@@ -21,12 +21,15 @@ env:
 tasks:
   - name: env-vars-container
     run:
-      - command: 'test "$E2E_CONTAINER_FORWARDED" = in-container && test "$E2E_CONTAINER_LITERAL" = literal && echo forwarded-ok'
+      # envFile: and env: values are in the container process environment.
+      - command: 'printf "forwarded=%s literal=%s\n" "$E2E_CONTAINER_FORWARDED" "$E2E_CONTAINER_LITERAL"'
         expect:
-          contains: forwarded-ok
-      - command: 'test -z "$E2E_CONTAINER_DOTENV" && echo dotenv-not-in-container'
+          contains: "forwarded=in-container literal=literal"
+      # The auto-loaded .env is not forwarded into the container.
+      - command: 'printf "dotenv-env=%s\n" "${E2E_CONTAINER_DOTENV-<unset>}"'
         expect:
-          contains: dotenv-not-in-container
-      - command: 'printf "%s\n" "${{ vars.E2E_CONTAINER_DOTENV }}"'
+          contains: "dotenv-env=<unset>"
+      # `vars.*` resolves the auto-loaded .env on the CLI side and inlines it.
+      - command: 'printf "dotenv-vars=%s\n" "${{ vars.E2E_CONTAINER_DOTENV }}"'
         expect:
-          contains: dotenv-container
+          contains: "dotenv-vars=dotenv-container"

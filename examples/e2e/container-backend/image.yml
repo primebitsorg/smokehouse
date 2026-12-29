@@ -21,12 +21,12 @@ tasks:
   # requested version into the cache volume, fnm itself is installed).
   - name: worker-minimal
     run:
-      - command: "sh -c 'command -v smokehouse || echo no-smokehouse'"
+      - command: 'command -v smokehouse || echo "smokehouse=<missing>"'
         expect:
-          contains: no-smokehouse
-      - command: "sh -c 'test ! -e /usr/local/bin/node && echo no-system-node'"
+          contains: "smokehouse=<missing>"
+      - command: 'stat /usr/local/bin/node 2>/dev/null || echo "system-node=<missing>"'
         expect:
-          contains: no-system-node
+          contains: "system-node=<missing>"
       - command: command -v fnm
         expect:
           contains: fnm

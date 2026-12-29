@@ -49,6 +49,12 @@ the example's own scripts must work in its directory without smokehouse.
   run.
 - **Stub package**: the example must import and execute the task's `packages:` tarball at
   runtime; it must be genuinely used, not optional and not reimplemented.
+- **Self-tests declare expectations, not shell pass/fail markers.** A step's command prints the
+  observed state it asserts (actual values, with an explicit sentinel such as `<unset>` for
+  missing variables) and its `expect:` states the expected output. Never assert with
+  `test … && echo <marker>` or `|| echo <marker>`: the shell exit status is not the spec, hides
+  actual values on failure, and makes `expect` a tautology. Manifests must read like
+  specifications.
 
 ## Runner constraints that shape examples
 
