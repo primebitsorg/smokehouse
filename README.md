@@ -105,10 +105,13 @@ self-tests for the runner in `examples/e2e/` (one feature per manifest, grouped 
   stdout/stderr without shell `grep` plumbing. Matcher strings support
   `${{ env.SMOKE_NODE_VERSION }}`-style templates; failed runs preserve the complete normalized
   output in `$SMOKE_OUT/<run>/smokehouse.log`.
-- **Execution backends.** The default `host` backend runs in the CLI environment; an optional
-  `container` backend runs every task in its own ephemeral rootless Podman/Docker container
+- **Execution backends.** Without an explicit backend selection, smokehouse picks the first
+  available built-in backend (`host`, then `container`); `host` runs in the CLI environment,
+  while `container` runs every task in its own ephemeral rootless Podman/Docker container
   (isolated network, filesystem and temp dir, so fixed ports never collide under
   `concurrency > 1`), with configurable image or Containerfile environment and cache volumes.
+  `policy.backend: container` (or a task `backend: container`) uses the container backend
+  without a `backends:` block, and a declared `backends.container` overrides its defaults.
 - **One flat task shape.** A task is `name` + optional `dir`, `packages`, `scripts`, `run`,
   `expect`, `artifacts`; no test framework API to learn — examples are ordinary projects and
   scripts that consume your package the way a user would.
@@ -370,8 +373,8 @@ Field reference:
 | `pm`                                       | top level / task | `[npm]`   | Package manager targets (npm/pnpm/Yarn 4): shorthands or `{ name, version?, label?, args?, ignoreScripts?, onIncompatible? }`. Versions resolve per Node against `engines.node`. Task value replaces the global list.                                            |
 | `peers`                                    | top level / task | `{}`      | Peer dependency matrix: `packageName -> semverRange \| semverRange[]`. Ranges resolve to exact registry versions, pinned in the manifest and exported as `SMOKE_PEERS`. Task value replaces the global map (`{}` clears).                                        |
 | `matrix`                                   | top level / task | `{}`      | Custom matrix dimensions: `name -> scalar \| scalar[]`. `${{ matrix.<name> }}` ([mustache](https://github.com/janl/mustache.js)) is rendered in `scripts`/`run`; values are exported as `SMOKE_MATRIX_<name>`. Task value replaces the global map (`{}` clears). |
-| `backends`                                 | top level        | `{}`      | Named execution backends: `name -> { type: host }` or `{ type: container, runtime?, concurrency?, environment?, network?, limits?, cache?, mounts? }`. Built-in default is the serial `host` backend.                                                            |
-| `policy`                                   | top level        | none      | Global backend selection: `{ backend?, overrides? }`. Overrides shallow-replace top-level backend config keys.                                                                                                                                                   |
+| `backends`                                 | top level        | `{}`      | Named execution backends: `name -> { type: host }` or `{ type: container, runtime?, concurrency?, environment?, network?, limits?, cache?, mounts? }`. `host` is reserved; `container` is the built-in container backend and may be declared to override its defaults. |
+| `policy`                                   | top level        | none      | Global backend selection: `{ backend?, overrides? }`; `backend` is `host`, `container` or a declared name. Without any backend selection/overrides, the first available built-in candidate (`host`, then `container`) is auto-selected. Overrides shallow-replace top-level backend config keys. |
 | `tasks[].name`                             | task             | —         | Unique task name used in labels and run directories.                                                                                                                                                                                                             |
 | `tasks[].dir`                              | task             | none      | Example project directory relative to the source root; copied into each run workspace.                                                                                                                                                                           |
 | `tasks[].packages[]`                       | task             | `[]`      | Per-task stub overrides (by package name).                                                                                                                                                                                                                       |
@@ -403,6 +406,19 @@ normalized so the host user can always read and delete the output: chowned to th
 directory's owner when smokehouse runs with privileges, or with world-writable directories
 under rootless Podman.
 
+When a manifest selects no backend (`policy.backend` / task `backend`) and sets no overrides,
+smokehouse asks the built-in candidates in preference order (`host`, then `container`) and uses
+the first available one: `host` checks that [fnm](https://github.com/Schniz/fnm), `bash` and
+`tar` are on `PATH`; `container` checks for a usable rootless [Podman](https://podman.io/)
+runtime or a usable [Docker](https://www.docker.com/) daemon (the built-in container
+backend uses `runtime: auto`, other container defaults apply). The selected backend is logged
+once (`backend: host (auto-selected)`); if none is available, the run stops before any task
+with an error listing each candidate's reason and install guidance. Selecting
+`policy.backend: container` (or a task `backend: container`) uses the same built-in container
+defaults, and declaring `backends: { container: { ... } }` replaces those defaults for both
+explicit selection and auto-selection. There is no fallback to the next candidate when a
+selected backend fails later.
+
 To run the container backend **inside** the smokehouse Docker container, use the `nested`
 compose service (`make e2e-container-backend`, manifests under
 `examples/e2e/container-backend/`; run one alone with
@@ -419,8 +435,10 @@ Cgroups are disabled inside the nested service, so `limits:` is unsupported ther
 worker task image cannot run nested Podman by design (task containers are created with
 `--cap-drop=ALL --security-opt=no-new-privileges`, which breaks rootless uid mapping).
 The container-backend manifests use the worker image built locally from
-`src/Dockerfile.worker` (image by name in `image.yml`, and a Containerfile extending it in
-`containerfile.yml`) loaded into nested Podman (`docker save ... | podman load`).
+`src/Dockerfile.worker` (image by name in `image.yml`, a Containerfile extending it in
+`containerfile.yml`, and the built-in `container` name selected without a `backends:` block
+in `builtin-container.yml` and with a declared override in `container-override.yml`) loaded
+into nested Podman (`docker save ... | podman load`).
 `make e2e-features` runs the quick feature manifests under `examples/e2e/features/`
 (including the named host backend selection in `backends.yml`) inside the same CLI container.
 

@@ -12,6 +12,10 @@ import type { EffectiveBackend } from './policy.js';
 export type BackendKind = 'host' | 'container';
 export type BackendRuntime = 'host' | 'podman' | 'docker';
 
+export type BackendAvailability =
+	| { available: true }
+	| { available: false; reason: string; install: string };
+
 export type BackendCapabilities = {
 	kind: BackendKind;
 	runtime: BackendRuntime;
@@ -64,6 +68,7 @@ export type BackendExecuteOptions = {
 
 export interface RunnerBackend {
 	readonly capabilities: BackendCapabilities;
+	checkAvailability(signal?: AbortSignal): Promise<BackendAvailability>;
 	prepare(
 		runs: readonly RunRequest[],
 		options: BackendPrepareOptions,

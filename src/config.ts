@@ -2,6 +2,10 @@ import semver from 'semver';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 
+import {
+	DEFAULT_CONTAINER_CACHE_PATHS,
+	DEFAULT_CONTAINER_IMAGE,
+} from './containerdefaults.js';
 import { ConfigError } from './errors.js';
 import {
 	isIdiomaticContainerPath,
@@ -179,8 +183,7 @@ export type SmokeConfig = {
 
 export const DEFAULT_NODE_VERSION = '22';
 export const DEFAULT_TIMEOUT_MS = 120_000;
-export const DEFAULT_CONTAINER_IMAGE =
-	'ghcr.io/primebitsorg/smokehouse-worker:latest';
+export { DEFAULT_CONTAINER_IMAGE };
 
 const nodeSpecPattern = /^(?:v?\d+(?:\.\d+){0,2}|lts|latest)$/i;
 const nodeValueSchema = z.union([
@@ -936,14 +939,6 @@ const normalizeMatrix = (
 		return { name, values };
 	});
 
-const DEFAULT_CACHE_PATHS: ContainerCachePaths = {
-	fnm: '/var/cache/smokehouse/fnm',
-	pm: '/var/cache/smokehouse/pm',
-	npm: '/var/cache/smokehouse/npm',
-	xdg: '/var/cache/smokehouse/xdg',
-	browsers: '/var/cache/smokehouse/browsers',
-};
-
 type RawContainerEnvironment = z.infer<typeof containerEnvironmentSchema>;
 type RawContainerLimits = z.infer<typeof containerLimitsSchema>;
 type RawContainerCache = z.infer<typeof containerCacheSchema>;
@@ -980,16 +975,16 @@ const normalizeContainerCache = (
 	value: RawContainerCache | undefined,
 ): ContainerCacheConfig => {
 	if (value === false) {
-		return { enabled: false, paths: { ...DEFAULT_CACHE_PATHS } };
+		return { enabled: false, paths: { ...DEFAULT_CONTAINER_CACHE_PATHS } };
 	}
 	return {
 		enabled: true,
 		paths: {
-			fnm: value?.fnm ?? DEFAULT_CACHE_PATHS.fnm,
-			pm: value?.pm ?? DEFAULT_CACHE_PATHS.pm,
-			npm: value?.npm ?? DEFAULT_CACHE_PATHS.npm,
-			xdg: value?.xdg ?? DEFAULT_CACHE_PATHS.xdg,
-			browsers: value?.browsers ?? DEFAULT_CACHE_PATHS.browsers,
+			fnm: value?.fnm ?? DEFAULT_CONTAINER_CACHE_PATHS.fnm,
+			pm: value?.pm ?? DEFAULT_CONTAINER_CACHE_PATHS.pm,
+			npm: value?.npm ?? DEFAULT_CONTAINER_CACHE_PATHS.npm,
+			xdg: value?.xdg ?? DEFAULT_CONTAINER_CACHE_PATHS.xdg,
+			browsers: value?.browsers ?? DEFAULT_CONTAINER_CACHE_PATHS.browsers,
 		},
 	};
 };
@@ -1109,6 +1104,10 @@ export function loadConfig(source: string): SmokeConfig {
 		throw new ConfigError(
 			'backend "host" is reserved for the built-in host backend',
 		);
+	}
+	const rawContainer = rawBackends.container;
+	if (rawContainer !== undefined && rawContainer.type !== 'container') {
+		throw new ConfigError('backend "container": must be a container backend');
 	}
 	const backends: Record<string, BackendConfig> = {};
 	for (const [name, definition] of Object.entries(rawBackends)) {

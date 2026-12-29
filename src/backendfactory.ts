@@ -1,9 +1,98 @@
-import type { BackendFactory } from './backend.js';
+import type {
+	BackendFactory,
+	BackendFactoryContext,
+	RunnerBackend,
+} from './backend.js';
 import {
 	ContainerBackend,
 	type BackendFactoryOptions,
 } from './containerbackend.js';
+import type { BackendConfig } from './config.js';
+import { ConfigError } from './errors.js';
 import { HostBackend } from './hostbackend.js';
+import {
+	backendConfigKey,
+	resolveBuiltinBackendConfig,
+	type BuiltinBackendName,
+	type EffectiveBackend,
+} from './policy.js';
+
+// Preference order for tasks without an explicit backend selection; reordering
+// this list is the only change needed to prefer container over host.
+export const DEFAULT_BACKEND_PREFERENCE: readonly BuiltinBackendName[] = [
+	'host',
+	'container',
+];
+
+export const builtinBackendEffective = (
+	name: BuiltinBackendName,
+	backends: Record<string, BackendConfig>,
+): EffectiveBackend => {
+	const config = resolveBuiltinBackendConfig(backends, name);
+	return {
+		name,
+		config,
+		configKey: backendConfigKey(name, config),
+		implicit: false,
+	};
+};
+
+export type DefaultBackendFailure = {
+	name: string;
+	reason: string;
+	install: string;
+};
+
+export const formatNoUsableBackendError = (
+	failures: readonly DefaultBackendFailure[],
+): string => {
+	const checked = failures.map((failure) => failure.name).join(', ');
+	const blocks = failures.map(
+		(failure) =>
+			`${failure.name}:\n  ${failure.reason}\n  Install: ${failure.install}`,
+	);
+	return `no usable execution backend (checked: ${checked})\n\n${blocks.join('\n\n')}`;
+};
+
+export type DefaultBackendSelectionInput = {
+	factory: BackendFactory;
+	context: BackendFactoryContext;
+	backends: Record<string, BackendConfig>;
+	signal?: AbortSignal;
+	preference?: readonly BuiltinBackendName[];
+};
+
+export type DefaultBackendSelection = {
+	effective: EffectiveBackend;
+	backend: RunnerBackend;
+};
+
+export async function selectDefaultBackend(
+	input: DefaultBackendSelectionInput,
+): Promise<DefaultBackendSelection> {
+	const { factory, context, backends, signal } = input;
+	const preference = input.preference ?? DEFAULT_BACKEND_PREFERENCE;
+	const failures: DefaultBackendFailure[] = [];
+	for (const name of preference) {
+		const effective = builtinBackendEffective(name, backends);
+		const backend = factory.create(effective, context);
+		const availability = await backend.checkAvailability(signal);
+		if (availability.available) {
+			context.log.line(`backend: ${name} (auto-selected)`);
+			return { effective, backend };
+		}
+		failures.push({
+			name,
+			reason: availability.reason,
+			install: availability.install,
+		});
+		await backend.dispose().catch(() => undefined);
+		if (signal?.aborted) {
+			break;
+		}
+	}
+	throw new ConfigError(formatNoUsableBackendError(failures));
+}
 
 export function createBackendFactory(
 	options: BackendFactoryOptions = {},

@@ -2,6 +2,21 @@ import { spawn } from 'node:child_process';
 
 export const CANCELLED_EXIT_CODE = 130;
 
+const missingCommandDetail = (detail: string): boolean =>
+	detail.includes('ENOENT');
+
+export const commandFailureDetail = (result: CommandResult): string => {
+	const detail = result.stderr.trim() || result.stdout.trim();
+	if (missingCommandDetail(detail)) {
+		return 'not found on PATH';
+	}
+	return detail.length > 0 ? detail : `exit code ${result.exitCode}`;
+};
+
+export const isMissingCommandFailure = (result: CommandResult): boolean =>
+	result.exitCode !== 0 &&
+	missingCommandDetail(`${result.stderr}\n${result.stdout}`);
+
 export type CommandOptions = {
 	cwd: string;
 	env: Record<string, string | undefined>;

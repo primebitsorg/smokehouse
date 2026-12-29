@@ -7,20 +7,65 @@ import type {
 	ContainerBackendConfig,
 	HostBackendConfig,
 } from './config.js';
+import {
+	DEFAULT_CONTAINER_CACHE_PATHS,
+	DEFAULT_CONTAINER_IMAGE,
+} from './containerdefaults.js';
 import { ConfigError } from './errors.js';
 import { containerPathsOverlap } from './containerpaths.js';
 
 export const DEFAULT_BACKEND_NAME = 'host';
+export const DEFAULT_CONTAINER_BACKEND_NAME = 'container';
+
+export const BUILTIN_BACKEND_NAMES = [
+	DEFAULT_BACKEND_NAME,
+	DEFAULT_CONTAINER_BACKEND_NAME,
+] as const;
+export type BuiltinBackendName = (typeof BUILTIN_BACKEND_NAMES)[number];
 
 export const BUILTIN_HOST_CONFIG: HostBackendConfig = {
 	type: 'host',
 	concurrency: 1,
 };
 
+// Built-in `container` backend defaults: `runtime: auto` probes rootless podman
+// first and falls back to docker, so a host with either runtime can run it
+// without declaring a `backends:` entry. A manifest may override this built-in
+// with its own `backends: { container: { ... } }` definition.
+export const builtinContainerBackendConfig = (): ContainerBackendConfig => ({
+	type: 'container',
+	runtime: 'auto',
+	concurrency: 1,
+	environment: { kind: 'image', image: DEFAULT_CONTAINER_IMAGE },
+	network: null,
+	limits: { memory: null, cpus: null, pids: null },
+	cache: {
+		enabled: true,
+		paths: { ...DEFAULT_CONTAINER_CACHE_PATHS },
+	},
+	mounts: [],
+});
+
+export const resolveBuiltinBackendConfig = (
+	backends: Record<string, BackendConfig>,
+	name: BuiltinBackendName,
+): BackendConfig => {
+	if (name === DEFAULT_BACKEND_NAME) {
+		return BUILTIN_HOST_CONFIG;
+	}
+	return backends[name] ?? builtinContainerBackendConfig();
+};
+
 export type EffectiveBackend = {
 	name: string;
 	config: BackendConfig;
 	configKey: string;
+	/**
+	 * True only when the resolution used the built-in default with no policy or
+	 * task backend selection/overrides; such tasks participate in automatic
+	 * default-backend selection by availability.
+	 */
+	implicit: boolean;
 };
 
 export type BackendResolutionInput = {
@@ -138,14 +183,20 @@ const definitionFor = (
 	if (name === DEFAULT_BACKEND_NAME) {
 		return BUILTIN_HOST_CONFIG;
 	}
+	if (name === DEFAULT_CONTAINER_BACKEND_NAME) {
+		return resolveBuiltinBackendConfig(
+			backends,
+			DEFAULT_CONTAINER_BACKEND_NAME,
+		);
+	}
 	const config = backends[name] as BackendConfig | undefined;
 	if (config === undefined) {
-		const available = [
-			DEFAULT_BACKEND_NAME,
+		const available = new Set<string>([
+			...BUILTIN_BACKEND_NAMES,
 			...Object.keys(backends),
-		];
+		]);
 		throw new ConfigError(
-			`${scope}: unknown backend "${name}" (declared: ${available.join(', ')})`,
+			`${scope}: unknown backend "${name}" (declared: ${[...available].join(', ')})`,
 		);
 	}
 	return config;
@@ -157,6 +208,11 @@ export function resolveEffectiveBackend(
 	const { backends, policy, task } = input;
 	const taskScope =
 		task.name === undefined ? 'task' : `task "${task.name}"`;
+	const implicit =
+		policy.backend === null &&
+		policy.overrides === null &&
+		task.backend === null &&
+		task.overrides === null;
 	let name = DEFAULT_BACKEND_NAME;
 	let config: BackendConfig = BUILTIN_HOST_CONFIG;
 	if (policy.backend !== null && policy.backend !== name) {
@@ -181,6 +237,7 @@ export function resolveEffectiveBackend(
 		name,
 		config,
 		configKey: backendConfigKey(name, config),
+		implicit,
 	};
 }
 

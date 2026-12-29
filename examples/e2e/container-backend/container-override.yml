@@ -1,0 +1,28 @@
+# A declared `backends.container` definition overrides the built-in container
+# backend: concurrency and the environment image come from the declaration, and
+# tasks select it by its built-in name. The worker image is loaded into nested
+# Podman by `make e2e-container-backend`.
+# Run alone with `make e2e-container-config CONFIG=e2e/container-backend/container-override.yml`.
+node: 22
+
+backends:
+  container:
+    type: container
+    concurrency: 2
+    environment:
+      image: localhost/smokehouse-worker:local
+
+policy:
+  backend: container
+
+tasks:
+  - name: override-first
+    run:
+      - command: echo override-container-ok
+        expect:
+          contains: override-container-ok
+  - name: override-second
+    run:
+      - command: node --version
+        expect:
+          contains: "v22"

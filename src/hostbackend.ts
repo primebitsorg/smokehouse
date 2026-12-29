@@ -1,4 +1,5 @@
 import type {
+	BackendAvailability,
 	BackendCapabilities,
 	BackendExecuteOptions,
 	BackendFactoryContext,
@@ -8,7 +9,11 @@ import type {
 	RunResult,
 	RunnerBackend,
 } from './backend.js';
-import { CANCELLED_EXIT_CODE } from './command.js';
+import {
+	CANCELLED_EXIT_CODE,
+	commandFailureDetail,
+	isMissingCommandFailure,
+} from './command.js';
 import type { EffectiveBackend } from './policy.js';
 import {
 	packageManagerBinPath,
@@ -36,10 +41,35 @@ const HOST_CAPABILITIES: BackendCapabilities = {
 	supportsResourceLimits: false,
 };
 
+const HOST_INSTALL_GUIDE =
+	'https://github.com/Schniz/fnm#installation — also needs Node.js 22+, bash and tar.';
+
+const HOST_REQUIREMENTS: ReadonlyArray<{
+	command: string;
+	missingReason: string;
+}> = [
+	{
+		command: 'fnm',
+		missingReason:
+			'fnm was not found on PATH (required to install Node.js versions)',
+	},
+	{
+		command: 'bash',
+		missingReason: 'bash was not found on PATH (required to run shell steps)',
+	},
+	{
+		command: 'tar',
+		missingReason:
+			'tar was not found on PATH (required to read stub package tarballs)',
+	},
+];
+
 export class HostBackend implements RunnerBackend {
 	public readonly capabilities: BackendCapabilities = HOST_CAPABILITIES;
 
 	private readonly provenance: BackendProvenance;
+
+	private availability: BackendAvailability | null = null;
 
 	constructor(
 		effective: EffectiveBackend,
@@ -53,11 +83,56 @@ export class HostBackend implements RunnerBackend {
 		};
 	}
 
+	public async checkAvailability(
+		signal?: AbortSignal,
+	): Promise<BackendAvailability> {
+		if (this.availability !== null) {
+			return this.availability;
+		}
+		const availability = await this.detectAvailability(signal);
+		if (signal?.aborted) {
+			return availability;
+		}
+		this.availability = availability;
+		return availability;
+	}
+
+	private async detectAvailability(
+		signal?: AbortSignal,
+	): Promise<BackendAvailability> {
+		for (const requirement of HOST_REQUIREMENTS) {
+			const result = await this.context.runner.run(
+				requirement.command,
+				['--version'],
+				{
+					cwd: '/',
+					env: this.context.baseEnv,
+					timeoutMs: this.context.defaultTimeoutMs,
+					signal,
+				},
+			);
+			if (result.exitCode === 0) {
+				continue;
+			}
+			const reason = isMissingCommandFailure(result)
+				? requirement.missingReason
+				: `${requirement.command} is not usable: ${commandFailureDetail(result)}`;
+			return { available: false, reason, install: HOST_INSTALL_GUIDE };
+		}
+		return { available: true };
+	}
+
 	public async prepare(
 		runs: readonly RunRequest[],
 		options: BackendPrepareOptions,
 	): Promise<void> {
 		const { signal } = options;
+		const availability = await this.checkAvailability(signal);
+		if (!availability.available) {
+			throw new Error(
+				`host: ${availability.reason}\nInstall: ${availability.install}`,
+			);
+		}
 		const uniqueVersions: string[] = [];
 		for (const run of runs) {
 			if (!uniqueVersions.includes(run.node.version)) {

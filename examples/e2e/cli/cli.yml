@@ -145,6 +145,7 @@ tasks:
       - command: smokehouse --config smokehouse.yml --src . --out out --runs runs
         expect:
           all:
+            - contains: "backend: host (auto-selected)"
             - contains: "==> echo @ node v22"
             - contains: "==> second @ node v22"
             - contains: "PASS echo @ node v22"

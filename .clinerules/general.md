@@ -125,18 +125,32 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   into `$SMOKE_OUT/<slug>/<path>` (on success and failure; missing skipped; copy errors warn) →
   cleanup run temp dir. First failing step fails the run; other runs continue.
 - Execution backends (`src/backend.ts`, `src/policy.ts`, `src/hostbackend.ts`,
-  `src/containerbackend.ts`, `src/backendfactory.ts`): manifest `backends:` (host |
-  container), `policy: { backend?, overrides? }`, task `backend`/`overrides`; built-in
-  default `host` (reserved name, serial only); overrides shallow-replace top-level keys;
-  same-name selection keeps inherited overrides, switching backend resets them; every
+  `src/containerbackend.ts`, `src/backendfactory.ts`, `src/containerdefaults.ts`): manifest
+  `backends:` (host | container), `policy: { backend?, overrides? }`, task `backend`/`overrides`;
+  built-in names `host` (reserved, serial only) and `container` (built-in container defaults,
+  overridden by a declared `backends.container` with `type: container`); `policy.backend`/task
+  `backend` accept `host`, `container` or a declared name. Tasks with no backend selection or
+  overrides are implicit: the runner auto-selects once per invocation by asking
+  `DEFAULT_BACKEND_PREFERENCE` (`['host', 'container']` in `src/backendfactory.ts`) through each
+  backend's `checkAvailability` (host: `fnm`/`bash`/`tar` on PATH; container: runtime probe,
+  rootless podman or docker per `runtime`); the first available candidate is used for all
+  implicit tasks, logged once as `backend: <name> (auto-selected)`, and never falls back when
+  it fails later; none available → `ConfigError` (`no usable execution backend (checked: …)`
+  with per-candidate reason/`Install:`), aligned with #24. `prepare` gates on the same
+  availability check and throws that remediation for explicit selections too. Overrides
+  shallow-replace top-level keys; same-name selection keeps inherited overrides, switching
+  backend resets them; every
   scope validated (host rejects container options/concurrency > 1; podman rejects bridge,
   docker rejects pasta; cache/mount paths are idiomatic absolute paths outside the workspace
   and must not overlap each other). Container
-  defaults: `runtime: podman` (rootless required; `docker`/`auto` via probe),
+  defaults: `runtime: podman` (rootless required; `docker`/`auto` via probe; the built-in
+  `container` backend uses `runtime: auto`, built by `builtinContainerBackendConfig()` in
+  `src/policy.ts`),
   concurrency 1 (or `auto` = `availableParallelism`), environment default
   `DEFAULT_CONTAINER_IMAGE` (`ghcr.io/primebitsorg/smokehouse-worker:latest`, in
-  `src/config.ts`), cache enabled with default container paths (`cache: false`,
-  `--no-cache`, `--flush-cache`), mounts []. `network: none` isolates task containers while
+  `src/containerdefaults.ts`, re-exported by `src/config.ts`), cache enabled with default
+  container paths (`cache: false`, `--no-cache`, `--flush-cache`), mounts []. `network: none`
+  isolates task containers while
   the cache provisioning container keeps the runtime default network (`pasta`/`bridge`);
   with `cache: false` provisioning happens in the task container, so `network: none` needs an
   image that already provides the requested toolchain.
@@ -158,7 +172,8 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `prepare` once per group; worker pool bounded by that config's concurrency; outcomes stored
   at planned index (declaration-order summary); failures isolated; abort broadcasts to all
   backends, dispose always runs; provenance recorded in `RunOutcome.provenance` and logged
-  only when explicit backend config is used.
+  (`backend: backend …, kind …`) only when explicit backend config is used, while implicit
+  runs log the single `backend: <name> (auto-selected)` selection line.
 - Per-run env: PATH prefixed `<exec workdir>/node_modules/.bin` and `<exec global dir>/bin`;
   `npm_config_prefix=<exec global dir>`; plus
   `SMOKE_SRC`, `SMOKE_WORK` (exec workdir), `SMOKE_OUT`, `SMOKE_MATRIX_<name>`. Commands run in their own
@@ -189,9 +204,12 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   implementations: `createNodeFs` (`src/fs.ts`), `SpawnCommandRunner` (`src/command.ts`),
   `FnmNodeVersionManager` (`src/nodevm.ts`).
 - Modules: `errors.ts` (`ConfigError`), `config.ts` (schema+normalize incl.
-  backends/policy/overrides), `policy.ts` (effective backend, override merge, validation,
-  config key), `backend.ts` (backend contract/types), `backendfactory.ts` (backend
-  construction), `hostbackend.ts` (host prepare+execute), `containerruntime.ts`
+  backends/policy/overrides), `containerdefaults.ts` (default container image + cache
+  paths), `policy.ts` (effective backend, built-in host/container configs, override merge,
+  validation, config key, implicit flag), `backend.ts` (backend contract/types, availability
+  type), `backendfactory.ts` (default preference order, candidate selection + no-backend
+  error, backend construction), `hostbackend.ts` (host availability+prepare+execute),
+  `containerruntime.ts`
   (Podman/Docker CLI adapter, arg builders, probe), `containerbackend.ts` (container
   prepare/provision/execute/artifacts/abort/keep), `session.ts` (session lock/journal/GC),
   `reaper.ts` (parent-death cleanup process), `runlifecycle.ts` (run temp

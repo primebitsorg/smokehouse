@@ -1,10 +1,12 @@
 import { createFsFromVolume, Volume } from 'memfs';
 
 import type {
-	CommandResult,
-	CommandOptions,
-	CommandRunner,
-} from '../command.js';
+	BackendAvailability,
+	BackendFactory,
+	BackendProvenance,
+	RunRequest,
+	RunnerBackend,
+} from '../backend.js';
 import type { WorkspaceFs } from '../fs.js';
 import type {
 	PackageManagerRegistryName,
@@ -14,6 +16,12 @@ import type {
 import type { PeerVersionIndex } from '../peers.js';
 import type { NodeRelease, NodeReleaseIndex } from '../nodeversions.js';
 import type { NodeVersionManager } from '../nodevm.js';
+import type { EffectiveBackend } from '../policy.js';
+import type {
+	CommandResult,
+	CommandOptions,
+	CommandRunner,
+} from '../command.js';
 
 export function createFakeNodeReleaseIndex(
 	releases: NodeRelease[],
@@ -238,4 +246,107 @@ export function createFakeNodeVersionManager(
 		},
 	};
 	return { manager, ensured, execs };
+}
+
+export type FakeBackendFactoryOptions = {
+	availability?: (
+		effective: EffectiveBackend,
+	) => BackendAvailability | Promise<BackendAvailability>;
+	prepare?: (
+		runs: readonly RunRequest[],
+		effective: EffectiveBackend,
+	) => Promise<void>;
+	execute?: (
+		request: RunRequest,
+		effective: EffectiveBackend,
+	) => Promise<{ ok: boolean; error: string | null }>;
+};
+
+export function createFakeBackendFactory(
+	options: FakeBackendFactoryOptions = {},
+): {
+	factory: BackendFactory;
+	records: {
+		created: string[];
+		checked: string[];
+		prepared: Array<{ effective: EffectiveBackend; runSlugs: string[] }>;
+		executed: string[];
+		aborted: number;
+		disposed: number;
+		active: number;
+		maxActive: number;
+	};
+} {
+	const records = {
+		created: [] as string[],
+		checked: [] as string[],
+		prepared: [] as Array<{ effective: EffectiveBackend; runSlugs: string[] }>,
+		executed: [] as string[],
+		aborted: 0,
+		disposed: 0,
+		active: 0,
+		maxActive: 0,
+	};
+	const factory: BackendFactory = {
+		create(effective) {
+			records.created.push(effective.name);
+			const runtime = effective.config.type === 'host' ? 'host' : 'podman';
+			const provenance: BackendProvenance = {
+				backend: effective.name,
+				kind: effective.config.type,
+				runtime,
+				configKey: effective.configKey,
+			};
+			const backend: RunnerBackend = {
+				capabilities: {
+					kind: effective.config.type,
+					runtime,
+					isolatesNetwork: false,
+					isolatesFilesystem: false,
+					isolatesProcesses: false,
+					safeConcurrency: false,
+					supportsCustomEnvironment: false,
+					supportsResourceLimits: false,
+				},
+				checkAvailability: async () => {
+					records.checked.push(effective.name);
+					if (options.availability === undefined) {
+						return { available: true };
+					}
+					return options.availability(effective);
+				},
+				prepare: async (runs) => {
+					records.prepared.push({
+						effective,
+						runSlugs: runs.map((run) => run.runSlug),
+					});
+					if (options.prepare !== undefined) {
+						await options.prepare(runs, effective);
+					}
+				},
+				execute: async (request) => {
+					records.executed.push(request.runSlug);
+					records.active += 1;
+					records.maxActive = Math.max(records.maxActive, records.active);
+					try {
+						const result =
+							options.execute === undefined
+								? { ok: true, error: null }
+								: await options.execute(request, effective);
+						return { ...result, provenance };
+					} finally {
+						records.active -= 1;
+					}
+				},
+				abort: async () => {
+					records.aborted += 1;
+				},
+				dispose: async () => {
+					records.disposed += 1;
+				},
+			};
+			return backend;
+		},
+	};
+	return { factory, records };
 }
