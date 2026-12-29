@@ -17,8 +17,8 @@ export const CLI_OPTIONS: readonly CliOption[] = [
 	{
 		name: 'config',
 		placeholder: '<path>',
-		description: 'Path to smokehouse.yml',
-		defaultText: '$SMOKE_SRC/smokehouse.yml',
+		description: 'Path to a config file (JS, TS, YAML or JSON)',
+		defaultText: 'discovered in $SMOKE_SRC',
 		completes: 'file',
 	},
 	{

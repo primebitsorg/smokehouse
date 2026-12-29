@@ -28,6 +28,10 @@ the example's own scripts must work in its directory without smokehouse.
   their fixtures beside the manifest that uses them. At least one showcase example calls the
   real `anylang` translation API (`smoke/modules`); matrix/concurrency configs use offline
   stubs (`nanoid`).
+- **Config-format fixtures.** Feature manifests stay YAML (the runner executes them); self-tests
+  for config discovery/formats put fixture configs beside the manifest under
+  `examples/e2e/features/fixtures/config-*/` and invoke the installed `smokehouse` binary inside
+  a task (nested CLI) so `--config`/discovery runs without a local `smokehouse` install.
 
 ## Non-negotiable: real execution, no simulation
 

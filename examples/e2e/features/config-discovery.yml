@@ -1,0 +1,13 @@
+# Config discovery: without `--config`, the first existing candidate in the
+# documented extension order is used and the ignored candidates are reported.
+node: 22
+
+tasks:
+  - name: discovery
+    run:
+      - command: smokehouse --src "$SMOKE_SRC/e2e/features/fixtures/config-discovery" --out "$SMOKE_WORK/config-out" --runs "$SMOKE_WORK/config-runs"
+        expect:
+          all:
+            - contains: "config: using smokehouse.cjs (ignored: smokehouse.yml, smokehouse.json)"
+            - contains: "discovery-cjs-ok"
+            - contains: "PASS discovery-cjs @ node"

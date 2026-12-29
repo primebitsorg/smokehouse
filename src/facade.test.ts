@@ -292,4 +292,55 @@ tasks:
 			'smokehouse.yml is invalid',
 		);
 	});
+
+	it('discovers config candidates and logs ignored files', async () => {
+		const { options, lines } = createOptions({
+			'/src/smokehouse.json': JSON.stringify({
+				tasks: [{ name: 'json', run: 'echo json' }],
+			}),
+			'/src/smokehouse.cjs': '',
+		});
+		const calls: string[] = [];
+
+		const result = await runSmokehouse({
+			...options,
+			configModuleLoader: async (filePath) => {
+				calls.push(filePath);
+				return {
+					tasks: [{ name: 'cjs', run: 'echo cjs' }],
+				};
+			},
+		});
+
+		expect(calls).toEqual(['/src/smokehouse.cjs']);
+		expect(result.outcomes.map((outcome) => outcome.taskName)).toEqual([
+			'cjs',
+		]);
+		expect(lines).toContain(
+			'config: using smokehouse.cjs (ignored: smokehouse.json)',
+		);
+	});
+
+	it('passes env to JS config factories through the facade', async () => {
+		const { options } = createOptions({ '/src/smokehouse.mjs': '' });
+
+		const result = await runSmokehouse({
+			...options,
+			env: {
+				PATH: '/usr/bin',
+				HOME: '/home/test',
+				CONFIG_FLAG: 'alpha',
+			},
+			configModuleLoader: async () =>
+				(env: Record<string, string | undefined>) => ({
+					tasks: [
+						{ name: `factory-${env.CONFIG_FLAG}`, run: 'echo hi' },
+					],
+				}),
+		});
+
+		expect(result.outcomes.map((outcome) => outcome.taskName)).toEqual([
+			'factory-alpha',
+		]);
+	});
 });

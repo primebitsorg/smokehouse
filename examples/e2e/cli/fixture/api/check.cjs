@@ -10,6 +10,7 @@ const {
 	DEFAULT_NODE_VERSION,
 	createBackendFactory,
 	createLogger,
+	defineConfig,
 	formatSummary,
 	loadConfig,
 	normalizeOutput,
@@ -25,6 +26,8 @@ assert.equal(
 	loadConfig('tasks:\n  - name: app\n    run: echo hi\n').tasks.length,
 	1,
 );
+const definedConfig = { tasks: [{ name: 'defined', run: 'echo hi' }] };
+assert.equal(defineConfig(definedConfig), definedConfig);
 
 const main = async () => {
 	const tempRoot = mkdtempSync(path.join(tmpdir(), 'smokehouse-cjs-'));

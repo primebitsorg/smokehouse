@@ -638,6 +638,20 @@ export const configSchema = z
 	})
 	.describe('smokehouse manifest (smokehouse.yml)');
 
+export type SmokeConfigInput = z.input<typeof configSchema>;
+
+export type ConfigEnvironment = Record<string, string | undefined>;
+
+export type SmokeConfigFactory = (
+	env: ConfigEnvironment,
+) => SmokeConfigInput | Promise<SmokeConfigInput>;
+
+export function defineConfig<T extends SmokeConfigInput | SmokeConfigFactory>(
+	config: T,
+): T {
+	return config;
+}
+
 type NodeValue = string | number;
 
 const normalizeNodeVersions = (
@@ -1266,17 +1280,24 @@ const normalizeBackendOverride = (
 	return override;
 };
 
-export function loadConfig(source: string): SmokeConfig {
-	let document: unknown;
+export function parseYamlConfig(
+	source: string,
+	sourceLabel = 'smokehouse.yml',
+): unknown {
 	try {
-		document = parseYaml(source);
+		return parseYaml(source);
 	} catch (error) {
 		throw new ConfigError(
-			`smokehouse.yml is not valid YAML: ${error instanceof Error ? error.message : String(error)}`,
+			`${sourceLabel} is not valid YAML: ${error instanceof Error ? error.message : String(error)}`,
 		);
 	}
+}
 
-	const parsed = configSchema.safeParse(document);
+export function validateConfig(
+	value: unknown,
+	sourceLabel = 'smokehouse.yml',
+): SmokeConfig {
+	const parsed = configSchema.safeParse(value);
 	if (!parsed.success) {
 		const issues = parsed.error.issues
 			.map(
@@ -1284,7 +1305,7 @@ export function loadConfig(source: string): SmokeConfig {
 					`${issue.path.join('.') || '<root>'}: ${issue.message}`,
 			)
 			.join('\n');
-		throw new ConfigError(`smokehouse.yml is invalid:\n${issues}`);
+		throw new ConfigError(`${sourceLabel} is invalid:\n${issues}`);
 	}
 
 	const raw = parsed.data;
@@ -1412,4 +1433,8 @@ export function loadConfig(source: string): SmokeConfig {
 		});
 	}
 	return config;
+}
+
+export function loadConfig(source: string): SmokeConfig {
+	return validateConfig(parseYamlConfig(source), 'smokehouse.yml');
 }

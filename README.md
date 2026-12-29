@@ -238,11 +238,12 @@ environment), `envFiles`, `envAssignments`, `signal`, `log` (logger or callback;
 `nodevm`, `nodeReleases`, `packageManagerVersions`, `peerVersions`, `availableParallelism`,
 `now`).
 
-- **Config and helpers:** `loadConfig(source)`, `ConfigError`, `formatSummary(outcomes)`,
+- **Config and helpers:** `defineConfig` (typing-only identity helper for JS/TS configs),
+  `loadConfig(source)` (YAML source), `ConfigError`, `formatSummary(outcomes)`,
   `renderConfigSchema()`, defaults (`DEFAULT_NODE_VERSION`, `DEFAULT_TIMEOUT_MS`,
-  `DEFAULT_CONTAINER_IMAGE`), assertion helpers (`evaluateExpect`, `normalizeOutput`,
-  `createTranscript`) and stub helpers (`resolvePackages`, `mergeStubs`,
-  `readPackageIdentity`).
+  `DEFAULT_CONTAINER_IMAGE`), config input types (`SmokeConfigInput`, `SmokeConfigFactory`),
+  assertion helpers (`evaluateExpect`, `normalizeOutput`, `createTranscript`) and stub helpers
+  (`resolvePackages`, `mergeStubs`, `readPackageIdentity`).
 - **Extension contracts (advanced, pre-1.0):** implement `RunnerBackend` and pass a custom
   `BackendFactory` (or start from `createBackendFactory(options)`), plug an alternative
   `ContainerRuntime` via `backendOptions`, replace `NodeVersionManager` for preinstalled
@@ -369,7 +370,57 @@ fields and simple formats; semantic rules (semver ranges, `${{ … }}` templates
 names, backend policy, "a task needs `scripts` or `run`") remain runtime checks — `smokehouse`
 stays the authority.
 
-## `smokehouse.yml`
+## Config file
+
+Without `--config`, smokehouse discovers a config file in `--src` by probing these extensions
+in exact order (first existing file wins):
+
+1. TypeScript: `smokehouse.mts` → `smokehouse.ts` → `smokehouse.cts`
+2. JavaScript: `smokehouse.mjs` → `smokehouse.js` → `smokehouse.cjs`
+3. YAML: `smokehouse.yml`
+4. JSON: `smokehouse.json`
+
+Any other matching candidates are reported as ignored; if none exists the error lists the
+searched filenames in order. `--config <path>` selects an explicit file instead and skips
+discovery (the extension chooses the loader; `.yaml` is not a supported extension). Every format
+produces the same manifest object and goes through the same strict validation/normalization.
+
+- **YAML / JSON**: the manifest shape documented below; JSON is parsed strictly.
+- **JavaScript / TypeScript**: the module's default export is either a config object or a
+  synchronous/asynchronous factory — `(env) => config` — called once before planning with the
+  process environment. `.mjs`/`.cjs`/`.js` follow Node module rules (nearest `package.json`
+  `type`), while `.mts`/`.ts`/`.cts` are loaded without a compile step (via
+  [jiti](https://github.com/unjs/jiti), including local helper imports and `tsconfig` paths).
+- **`defineConfig`**: a typing-only identity helper exported from the package root, for editor
+  completion/type checking; it performs no validation.
+
+```ts
+// smokehouse.ts
+import { defineConfig } from 'smokehouse';
+
+export default defineConfig({
+  node: 'lts',
+  tasks: [{ name: 'cli', run: ['my-cli --version'] }],
+});
+```
+
+```ts
+// dynamic config: smokehouse.mjs
+export default async (env) => ({
+  node: env.CI ? 'lts' : 22,
+  tasks: [{ name: 'cli', run: ['my-cli --version'] }],
+});
+```
+
+`import { defineConfig } from 'smokehouse'` resolves to the running smokehouse package, so
+configs work from Docker images, global installs and `npx` without a local `node_modules`;
+relative imports from the config file resolve normally. `smokehouse init` still writes
+`smokehouse.yml`.
+
+> [!NOTE]
+> JS/TS configs execute arbitrary project code inside the smokehouse CLI process — the same trust
+> boundary as YAML in a trusted source directory. Task execution isolation and backends are
+> unaffected.
 
 ```yaml
 node: [lts, 22] # Node specs: version, 'lts' (all active LTS lines) or 'latest'; default ['22']

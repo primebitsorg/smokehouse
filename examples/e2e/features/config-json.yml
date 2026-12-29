@@ -1,0 +1,11 @@
+# JSON config: a persisted/generated manifest loaded with `--config`.
+node: 22
+
+tasks:
+  - name: json-config
+    run:
+      - command: smokehouse --config "$SMOKE_SRC/e2e/features/fixtures/config-json/smokehouse.json" --src "$SMOKE_SRC/e2e/features/fixtures/config-json" --out "$SMOKE_WORK/config-out" --runs "$SMOKE_WORK/config-runs"
+        expect:
+          all:
+            - contains: "json-config-ok"
+            - contains: "PASS json-config @ node"

@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import path from 'node:path';
 
 import type { CliCommandName } from './clioptions.js';
 import {
@@ -20,7 +19,7 @@ import type { CliEnvAssignment } from './variables.js';
 export type CliOptions = {
 	command: 'run' | CliCommandName;
 	completionShell: string | null;
-	configPath: string;
+	configPath: string | null;
 	configSpecified: boolean;
 	srcDir: string;
 	outDir: string;
@@ -43,7 +42,7 @@ export function parseCliArgs(
 	const options: CliOptions = {
 		command: 'run',
 		completionShell: null,
-		configPath: path.posix.join(srcDir, MANIFEST_FILE_NAME),
+		configPath: null,
 		configSpecified: false,
 		srcDir,
 		outDir,
@@ -64,10 +63,14 @@ export function parseCliArgs(
 			case '--help':
 				options.help = true;
 				break;
-			case '--config':
-				options.configPath = argv[++index] ?? options.configPath;
+			case '--config': {
+				const value = argv[++index];
+				if (value !== undefined) {
+					options.configPath = value;
+				}
 				options.configSpecified = true;
 				break;
+			}
 			case '--src':
 				options.srcDir = argv[++index] ?? options.srcDir;
 				break;
@@ -159,9 +162,10 @@ export async function main(
 		return 0;
 	}
 	if (options.command === INIT_COMMAND) {
-		const target = options.configSpecified
-			? options.configPath
-			: MANIFEST_FILE_NAME;
+		const target =
+			options.configSpecified && options.configPath !== null
+				? options.configPath
+				: MANIFEST_FILE_NAME;
 		const created = await writeStarterManifest(createNodeFs(), target);
 		if (!created) {
 			throw new Error(`${target} already exists`);
@@ -188,7 +192,7 @@ export async function main(
 
 	try {
 		const result = await runSmokehouse({
-			configPath: options.configPath,
+			configPath: options.configPath ?? undefined,
 			srcDir: options.srcDir,
 			outDir: options.outDir,
 			runsDir: options.runsDir,
