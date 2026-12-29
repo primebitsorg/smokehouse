@@ -84,6 +84,11 @@ export const CLI_OPTIONS: readonly CliOption[] = [
 			'Set a run env variable; without "=value" reads the environment (repeatable)',
 	},
 	{
+		name: 'version',
+		short: 'v',
+		description: 'Print the smokehouse version',
+	},
+	{
 		name: 'help',
 		short: 'h',
 		description: 'Show this help',

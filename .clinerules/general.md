@@ -269,7 +269,8 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   pre-scanned argv options `--env-file` / `--env-file-if-exists`: Node 22/24 scan the whole
   argv including script arguments and act on them before the CLI runs),
   `--env <name[=value]>` (repeatable;
-  no value reads the ambient env), `--help`, and commands `completion <bash|zsh|fish>` (shell completion
+  no value reads the ambient env), `-v, --version` (package version from the manifest beside the
+  module, printed alone), `-h, --help`, and commands `completion <bash|zsh|fish>` (shell completion
   script), `schema` (draft-07 JSON Schema for `smokehouse.yml` generated via `z.toJSONSchema`)
   and `init` (writes a starter `smokehouse.yml` — `lts` across npm and pnpm — in cwd,
   `--config` selects the path, never overwrites; `src/init.ts`);
@@ -317,7 +318,8 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   cleanup), `log.ts`, `runner.ts` (matrix + backend scheduling + summary), `clioptions.ts` (CLI
   option/command spec + help render), `completions.ts` (bash/zsh/fish script renderers),
   `schema.ts` (`configSchema` → JSON Schema), `init.ts` (starter manifest template + exclusive
-  write), `cli.ts` (args + command dispatch + signal/exit wrapper over the facade). `tasks.ts`,
+  write), `version.ts` (package version read from the `package.json` beside the module),
+  `cli.ts` (args + command dispatch + signal/exit wrapper over the facade). `tasks.ts`,
   `browser.ts`, `http.ts` are removed.
 - Unit tests live beside sources as `src/*.test.ts` (vitest; shared fakes in
   `src/__tests__/fakes.ts`). Rules:

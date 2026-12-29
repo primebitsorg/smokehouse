@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { parseCliArgs } from './cli.js';
+import { main, parseCliArgs } from './cli.js';
 import {
 	CLI_OPTIONS,
 	COMPLETION_COMMAND,
@@ -27,8 +27,18 @@ describe('parseCliArgs', () => {
 			noOutput: false,
 			flushCache: false,
 			debug: false,
+			version: false,
 			help: false,
 		});
+	});
+
+	it('parses --version and its short alias', () => {
+		expect(parseCliArgs(['--version'])).toMatchObject({
+			command: 'run',
+			version: true,
+			help: false,
+		});
+		expect(parseCliArgs(['-v']).version).toBe(true);
 	});
 
 	it('parses flags and values', () => {
@@ -222,5 +232,18 @@ describe('parseCliArgs', () => {
 		for (const option of CLI_OPTIONS) {
 			expect(option.defaultText ?? '').not.toContain('/mnt/smokehouse');
 		}
+	});
+});
+
+describe('main', () => {
+	it('prints the version and exits 0 without loading a manifest', async () => {
+		const lines: string[] = [];
+		const log = vi.spyOn(console, 'log').mockImplementation((line: string) => {
+			lines.push(line);
+		});
+		onTestFinished(() => log.mockRestore());
+		const code = await main(['--version'], {}, () => '1.2.3');
+		expect(code).toBe(0);
+		expect(lines).toEqual(['1.2.3']);
 	});
 });

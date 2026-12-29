@@ -673,6 +673,7 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `completion <shell>`          | —                           | Print a completion script for `bash`, `zsh` or `fish` |
 | `init`                        | —                           | Write a starter `smokehouse.yml` in cwd (`--config` selects the path, never overwrites) |
 | `schema`                      | —                           | Print a JSON Schema (draft-07) for `smokehouse.yml`   |
+| `-v`, `--version`             | —                           | Print the smokehouse version                          |
 | `-h`, `--help`                | —                           | Usage                                                 |
 | `FNM_DIR`                     | fnm's own default on a host; `/var/cache/smokehouse/fnm` in the image | Node runtime cache |
 | `SMOKE_PM_DIR`                | `${XDG_CACHE_HOME:-$HOME/.cache}/smokehouse/pm` on a host; `/var/cache/smokehouse/pm` in the image | pnpm/Yarn prefixes |
@@ -772,6 +773,7 @@ not per-source modules: `index.js` (ESM) + `index.d.ts`, `index.cjs` (CJS) + `in
 | `completions.ts`      | Render bash/zsh/fish completion scripts from the CLI option/command spec                                                                                  |
 | `schema.ts`           | Render the JSON Schema for `smokehouse.yml` from `configSchema` via `z.toJSONSchema`                                                                      |
 | `init.ts`             | Starter `smokehouse.yml` template and exclusive write (never overwrites)                                                                                  |
+| `version.ts`          | Package version read from the `package.json` beside the module (`src/` and bundled `dist/` are both one level under the package root)                    |
 | `cli.ts`              | Argument parsing, command dispatch, signal handling; delegates runs to `runSmokehouse`                                                                   |
 | `log.ts`              | `Logger`                                                                                                                                                  |
 

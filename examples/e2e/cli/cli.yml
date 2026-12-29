@@ -33,11 +33,18 @@ tasks:
             - contains: "--debug"
             - contains: "--env-files <path>"
             - contains: "--env <name[=value]>"
+            - contains: "-v, --version"
             - contains: "-h, --help"
             - contains: "(default: discovered in --src)"
             - contains: "(default: $SMOKE_SRC or cwd)"
             - contains: "(default: $SMOKE_OUT or <src>/.smokehouse/out)"
             - contains: "(default: $SMOKE_RUNS or <tmpdir>/smokehouse)"
+      - command: smokehouse --version
+        expect:
+          matches: '^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\n$'
+      - command: smokehouse -v
+        expect:
+          matches: '^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\n$'
 
   # Shell completion scripts: emitted source, bash's completion contract
   # (registration + COMP_WORDS/COMP_CWORD, exactly what readline passes on Tab)
