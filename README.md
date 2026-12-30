@@ -576,8 +576,8 @@ under rootless Podman.
 
 When a manifest selects no backend (`policy.backend` / task `backend`) and sets no overrides,
 smokehouse asks the built-in candidates in preference order (`host`, then `container`) and uses
-the first available one: `host` checks that [fnm](https://github.com/Schniz/fnm), `bash` and
-`tar` are on `PATH`; `container` checks for a usable rootless [Podman](https://podman.io/)
+the first available one: `host` checks that [fnm](https://github.com/Schniz/fnm) and
+`bash` are on `PATH`; `container` checks for a usable rootless [Podman](https://podman.io/)
 runtime or a usable [Docker](https://www.docker.com/) daemon (the built-in container
 backend uses `runtime: auto`, other container defaults apply). The selected backend is logged
 once (`backend: host (auto-selected)`); if none is available, the run stops before any task

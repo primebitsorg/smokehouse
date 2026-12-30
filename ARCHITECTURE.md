@@ -572,8 +572,8 @@ Duplicate names inside one list are an error.
 4. Backend preparation per effective backend config (host backend): ensure every resolved
    Node version once, deduplicated across that group's runs (`fnm install <version>`), then
    provision each required pnpm/Yarn version once into the PM prefix directory.
-5. Resolve the global stub packages: read identity (`tar -xOzf <tgz> package/package.json` →
-   `name`, `version`), fail on missing/invalid tarballs.
+5. Resolve the global stub packages: read identity (`package/package.json` from the tarball
+   bytes via the `tar` package → `name`, `version`), fail on missing/invalid tarballs.
 6. For each run, in matrix order:
    1. **Fresh run temp directory** — `<runsDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]` is `rm -rf`'d and created with its `workdir/`; `stubs/`, `global/` and `logs/` are created as needed. `workdir/` is the copy of the target; `packages[].file` is an abstract source materialized into `stubs/`; the whole directory is removed after the run unless `--keep`.
    2. **Copy example** — if `task.dir` is set, its contents are copied into `workdir/`,
@@ -708,7 +708,7 @@ a devDependency; build-time Node `^22.18 || ^24.11 || >=26`). `dist/` contains o
 not per-source modules: `index.js` (ESM) + `index.d.ts`, `index.cjs` (CJS) + `index.d.cts`,
 `cli.js` (ESM bin with shebang) and `reaper.js` (ESM worker spawned by `launchReaper`). Runtime
 `dependencies` stay external (`zod`, `yaml`, `dotenv`, `mustache`, `semver`, `picomatch`);
-the ESM-only ones (`execa`, `strip-ansi`) are inlined via `deps.alwaysBundle` because
+the ESM-only ones (`execa`, `strip-ansi`, `tar`) are inlined via `deps.alwaysBundle` because
 Node's `require(esm)` namespace differs from bundler ESM-to-CJS interop.
 `exports["."]` maps `import` to `index.js`/`index.d.ts` and `require` to
 `index.cjs`/`index.d.cts`, with `main`/`module`/`types` fallbacks; runtime Node.js >= 22.12.
@@ -764,7 +764,7 @@ Node's `require(esm)` namespace differs from bundler ESM-to-CJS interop.
 | `template.ts`         | Shared mustache template engine: token validation, multi-namespace `${{ env.* }}`/`${{ vars.* }}`/`${{ matrix.* }}` checks + strict rendering, hints, `$${{` escaping |
 | `matrix.ts`           | Resolve custom matrix combinations; matrix template wrappers; matrix labels/slugs/env                                                                     |
 | `assertions.ts`       | Evaluate `expect` expression trees (`exitCode` leaf, `stream` modifier); normalize per-stream output (ANSI/CRLF); full transcript accumulation           |
-| `artifacts.ts`        | Read stub identity from tarballs; resolve/merge stub sets                                                                                                 |
+| `artifacts.ts`        | Read stub identity from tarball bytes (`tar` package); resolve/merge stub sets                                                                                                 |
 | `nodevm.ts`           | fnm wrapper: `ensure(version)` (deduped installs), `exec(version, cmd, args, opts)`                                                                       |
 | `command.ts`          | `SpawnCommandRunner` over `execa`: timeout, cancel, force-kill grace, descendant kill, output streaming                                                  |
 | `fs.ts`               | `WorkspaceFs` adapter over `node:fs` (+ `copyDir` with include filter; ancestor-walking `mkdirp` avoids Node's recursive-mkdir hang on pseudo filesystems) |
@@ -777,7 +777,7 @@ Node's `require(esm)` namespace differs from bundler ESM-to-CJS interop.
 | `completions.ts`      | Render bash/zsh/fish completion scripts from the CLI option/command spec                                                                                  |
 | `schema.ts`           | Render the JSON Schema for `smokehouse.yml` from `configSchema` via `z.toJSONSchema`                                                                      |
 | `init.ts`             | Starter `smokehouse.yml` template and exclusive write (never overwrites)                                                                                  |
-| `version.ts`          | Package version read from the `package.json` beside the module (`src/` and bundled `dist/` are both one level under the package root)                    |
+| `version.ts`          | Package version imported from `package.json` (inlined at build time; no runtime filesystem access)                                                       |
 | `cli.ts`              | `yargs` setup (option definitions, help, errors), command dispatch, signal handling; delegates runs to `runSmokehouse`                                   |
 | `log.ts`              | `Logger`                                                                                                                                                  |
 

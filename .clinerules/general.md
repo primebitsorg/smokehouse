@@ -219,7 +219,7 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `backend` accept `host`, `container` or a declared name. Tasks with no backend selection or
   overrides are implicit: the runner auto-selects once per invocation by asking
   `DEFAULT_BACKEND_PREFERENCE` (`['host', 'container']` in `src/backendfactory.ts`) through each
-  backend's `checkAvailability` (host: `fnm`/`bash`/`tar` on PATH; container: runtime probe,
+  backend's `checkAvailability` (host: `fnm`/`bash` on PATH; container: runtime probe,
   rootless podman or docker per `runtime`); the first available candidate is used for all
   implicit tasks, logged once as `backend: <name> (auto-selected)`, and never falls back when
   it fails later; none available → `ConfigError` (`no usable execution backend (checked: …)`
@@ -321,13 +321,13 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   name validation), `template.ts` (shared mustache multi-namespace validation/strict render +
   `$${{` escape), `matrix.ts` (custom matrix combinations +
   labels/slugs/env), `assertions.ts` (`expect` evaluator + output normalization + full
-  transcript), `artifacts.ts` (tgz identity, resolve/merge stub packages), `nodevm.ts` (fnm),
+  transcript), `artifacts.ts` (tgz identity via the `tar` package, resolve/merge stub packages), `nodevm.ts` (fnm),
   `fs.ts` (fs adapter + `copyDir`), `workspace.ts` (example copy, stub materialization/pin
   injection per manager, install/script/command helpers, failure log, artifact collection,
   cleanup), `log.ts`, `runner.ts` (matrix + backend scheduling + summary), `clioptions.ts` (CLI
   option/command spec + commands help block), `completions.ts` (bash/zsh/fish script renderers),
   `schema.ts` (`configSchema` → JSON Schema), `init.ts` (starter manifest template + exclusive
-  write), `version.ts` (package version read from the `package.json` beside the module),
+  write), `version.ts` (package version from an inlined `package.json` import),
   `cli.ts` (yargs setup + command dispatch + signal/exit wrapper over the facade). `tasks.ts`,
   `browser.ts`, `http.ts` are removed.
 - Unit tests live beside sources as `src/*.test.ts` (vitest; shared fakes in

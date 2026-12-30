@@ -19,7 +19,7 @@ import { createNodeFs } from './fs.js';
 import { MANIFEST_FILE_NAME, writeStarterManifest } from './init.js';
 import { renderConfigSchema } from './schema.js';
 import type { CliEnvAssignment } from './variables.js';
-import { readPackageVersion } from './version.js';
+import { PACKAGE_VERSION } from './version.js';
 
 export type CliOptions = {
 	command: 'run' | CliCommandName;
@@ -251,7 +251,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
 export async function main(
 	argv: string[],
 	env: Record<string, string | undefined> = process.env,
-	readVersion: () => string = () => readPackageVersion(),
+	readVersion: () => string = () => PACKAGE_VERSION,
 ): Promise<number> {
 	const cli = configureCli(argv);
 	const options = readCliOptions(cli);

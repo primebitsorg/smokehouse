@@ -43,7 +43,7 @@ const HOST_CAPABILITIES: BackendCapabilities = {
 };
 
 const HOST_INSTALL_GUIDE =
-	'https://github.com/Schniz/fnm#installation — also needs Node.js 22.12+, bash and tar.';
+	'https://github.com/Schniz/fnm#installation — also needs Node.js 22.12+ and bash.';
 
 const HOST_REQUIREMENTS: ReadonlyArray<{
 	command: string;
@@ -57,11 +57,6 @@ const HOST_REQUIREMENTS: ReadonlyArray<{
 	{
 		command: 'bash',
 		missingReason: 'bash was not found on PATH (required to run shell steps)',
-	},
-	{
-		command: 'tar',
-		missingReason:
-			'tar was not found on PATH (required to read stub package tarballs)',
 	},
 ];
 

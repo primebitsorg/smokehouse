@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { createFakeCommandRunner, createMemfsFs } from './__tests__/fakes.js';
+import { createMemfsFs } from './__tests__/fakes.js';
+import { createPackageTarball, createTarball } from './__tests__/tarball.js';
 import {
 	mergeStubs,
 	readPackageIdentity,
@@ -9,7 +10,6 @@ import {
 } from './artifacts.js';
 
 const packageJson = JSON.stringify({ name: 'demo', version: '1.0.0' });
-const BASE_ENV = { PATH: '/usr/bin', HOME: '/root' };
 
 const resolved = (
 	file: string,
@@ -25,65 +25,49 @@ const resolved = (
 });
 
 describe('readPackageIdentity', () => {
-	it('reads name and version from the tarball with the ambient env', async () => {
-		const runner = createFakeCommandRunner(() => ({
-			exitCode: 0,
-			stdout: packageJson,
-			stderr: '',
-		}));
+	it('reads name and version from the tarball bytes', async () => {
+		const { fs } = createMemfsFs({
+			'/src/artifacts/demo-1.0.0.tgz': createPackageTarball(packageJson),
+		});
 		const identity = await readPackageIdentity(
-			runner,
+			fs,
 			'/src/artifacts/demo-1.0.0.tgz',
-			BASE_ENV,
 		);
 		expect(identity).toEqual({ name: 'demo', version: '1.0.0' });
-		expect(runner.calls).toEqual([
-			{
-				command: 'tar',
-				args: ['-xOzf', '/src/artifacts/demo-1.0.0.tgz', 'package/package.json'],
-				options: { cwd: '/', env: BASE_ENV },
-			},
-		]);
 	});
 
-	it('throws when tar fails', async () => {
-		const runner = createFakeCommandRunner(() => ({
-			exitCode: 2,
-			stdout: '',
-			stderr: 'boom',
-		}));
-		await expect(
-			readPackageIdentity(runner, '/src/broken.tgz', BASE_ENV),
-		).rejects.toThrow('Failed to read package.json');
+	it('throws when the tarball has no package manifest', async () => {
+		const { fs } = createMemfsFs({
+			'/src/empty.tgz': createTarball({ 'README.md': 'hi' }),
+		});
+		await expect(readPackageIdentity(fs, '/src/empty.tgz')).rejects.toThrow(
+			'Missing package/package.json in /src/empty.tgz',
+		);
 	});
 
 	it('throws when the manifest is not valid JSON', async () => {
-		const runner = createFakeCommandRunner(() => ({
-			exitCode: 0,
-			stdout: 'not-json',
-			stderr: '',
-		}));
-		await expect(
-			readPackageIdentity(runner, '/src/demo.tgz', BASE_ENV),
-		).rejects.toThrow('Invalid package.json');
+		const { fs } = createMemfsFs({
+			'/src/broken.tgz': createPackageTarball('not-json'),
+		});
+		await expect(readPackageIdentity(fs, '/src/broken.tgz')).rejects.toThrow(
+			'Invalid package.json',
+		);
+	});
+
+	it('throws when the file is not a tarball', async () => {
+		const { fs } = createMemfsFs({ '/src/garbage.tgz': 'not a tar archive' });
+		await expect(readPackageIdentity(fs, '/src/garbage.tgz')).rejects.toThrow();
 	});
 });
 
 describe('resolvePackages', () => {
 	it('resolves paths and reads identities', async () => {
-		const { fs } = createMemfsFs({ '/src/artifacts/demo-1.0.0.tgz': '' });
-		const runner = createFakeCommandRunner(() => ({
-			exitCode: 0,
-			stdout: packageJson,
-			stderr: '',
-		}));
-		const packages = await resolvePackages(
-			runner,
-			fs,
-			'/src',
-			[{ file: 'artifacts/demo-1.0.0.tgz', install: 'local' }],
-			BASE_ENV,
-		);
+		const { fs } = createMemfsFs({
+			'/src/artifacts/demo-1.0.0.tgz': createPackageTarball(packageJson),
+		});
+		const packages = await resolvePackages(fs, '/src', [
+			{ file: 'artifacts/demo-1.0.0.tgz', install: 'local' },
+		]);
 		expect(packages).toEqual([
 			{
 				file: 'artifacts/demo-1.0.0.tgz',
@@ -97,43 +81,22 @@ describe('resolvePackages', () => {
 
 	it('throws when the package tarball is missing', async () => {
 		const { fs } = createMemfsFs({});
-		const runner = createFakeCommandRunner(() => ({
-			exitCode: 0,
-			stdout: packageJson,
-			stderr: '',
-		}));
 		await expect(
-			resolvePackages(
-				runner,
-				fs,
-				'/src',
-				[{ file: 'missing.tgz', install: 'local' }],
-				BASE_ENV,
-			),
+			resolvePackages(fs, '/src', [{ file: 'missing.tgz', install: 'local' }]),
 		).rejects.toThrow('Package tarball not found');
 	});
 
 	it('throws on duplicate package names in one list', async () => {
+		const duplicate = createPackageTarball(packageJson);
 		const { fs } = createMemfsFs({
-			'/src/artifacts/a.tgz': '',
-			'/src/artifacts/b.tgz': '',
+			'/src/artifacts/a.tgz': duplicate,
+			'/src/artifacts/b.tgz': duplicate,
 		});
-		const runner = createFakeCommandRunner(() => ({
-			exitCode: 0,
-			stdout: packageJson,
-			stderr: '',
-		}));
 		await expect(
-			resolvePackages(
-				runner,
-				fs,
-				'/src',
-				[
-					{ file: 'artifacts/a.tgz', install: 'local' },
-					{ file: 'artifacts/b.tgz', install: 'local' },
-				],
-				BASE_ENV,
-			),
+			resolvePackages(fs, '/src', [
+				{ file: 'artifacts/a.tgz', install: 'local' },
+				{ file: 'artifacts/b.tgz', install: 'local' },
+			]),
 		).rejects.toThrow('Duplicate stub package: demo');
 	});
 });

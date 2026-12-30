@@ -1,6 +1,6 @@
 import path from 'node:path';
+import { list } from 'tar';
 
-import type { CommandRunner } from './command.js';
 import type { PackageSpec } from './config.js';
 import type { WorkspaceFs } from './fs.js';
 
@@ -35,29 +35,29 @@ const parseIdentity = (source: string, tgzPath: string): PackageIdentity => {
 };
 
 export async function readPackageIdentity(
-	runner: CommandRunner,
+	fs: WorkspaceFs,
 	tgzPath: string,
-	env: Record<string, string | undefined>,
 ): Promise<PackageIdentity> {
-	const result = await runner.run(
-		'tar',
-		['-xOzf', tgzPath, 'package/package.json'],
-		{ cwd: '/', env },
-	);
-	if (result.exitCode !== 0) {
-		throw new Error(
-			`Failed to read package.json from ${tgzPath} (exit code ${result.exitCode})`,
-		);
+	const archive = await fs.readBytes(tgzPath);
+	let source: string | null = null;
+	await list({
+		input: archive,
+		onEntry: async (entry) => {
+			if (entry.path === 'package/package.json') {
+				source = await entry.text();
+			}
+		},
+	});
+	if (source === null) {
+		throw new Error(`Missing package/package.json in ${tgzPath}`);
 	}
-	return parseIdentity(result.stdout, tgzPath);
+	return parseIdentity(source, tgzPath);
 }
 
 export async function resolvePackages(
-	runner: CommandRunner,
 	fs: WorkspaceFs,
 	srcDir: string,
 	packages: PackageSpec[],
-	env: Record<string, string | undefined>,
 ): Promise<ResolvedPackage[]> {
 	const resolved: ResolvedPackage[] = [];
 	const names = new Set<string>();
@@ -66,7 +66,7 @@ export async function resolvePackages(
 		if (!(await fs.exists(packagePath))) {
 			throw new Error(`Package tarball not found: ${packagePath}`);
 		}
-		const identity = await readPackageIdentity(runner, packagePath, env);
+		const identity = await readPackageIdentity(fs, packagePath);
 		if (names.has(identity.name)) {
 			throw new Error(`Duplicate stub package: ${identity.name}`);
 		}
