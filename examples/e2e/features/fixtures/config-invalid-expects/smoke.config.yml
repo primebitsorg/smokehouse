@@ -30,3 +30,9 @@ tasks:
     expect:
       exitCode: 0
     run: echo ok
+  # Relative paths must stay inside the source root.
+  - name: escaping-dir
+    dir: ../outside
+    run: echo ok
+  # A task must define at least one script or run step.
+  - name: no-steps

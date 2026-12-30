@@ -172,8 +172,14 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   the same grammar is a strict getter-recursive `z.xor` schema (separate step/task variants,
   `src/config/config.ts`) with inferred runtime types, exclusified `SmokeConfigInput` types
   (exact one assertion key, non-empty tuples, step-only `exitCode`) and a draft-07 JSON Schema
-  (`oneOf`, definitions + `$ref` for recursive groups, raw input pre-normalized to preserve
-  runtime error messages);
+  (`oneOf`, named `expectStep`/`expectTask` definitions + `$ref` for recursive groups, branch
+  titles/descriptions/examples, non-empty matchers, regex flag pattern rejecting duplicates and
+  `u`+`v`, raw input pre-normalized to preserve runtime error messages); regex-expressible
+  manifest rules (relative paths, env names, copy globs) are zod regex checks and the task
+  `scripts`/`run` requirement is added via `toJSONSchema` `override`; semantic rules needing
+  resolved context stay runtime checks; pre-validation keeps targeted `ConfigError`s with the
+  config path prefix, `tasks[0].run[1]`-style zod issue paths, typo suggestions and rewrite
+  hints;
   trees without `exitCode` require exit 0 (implicit check at `<root>.exitCode`), trees with it
   may accept non-zero exits; timeout/cancel always fail before `expect`; step expect runs after
   each step, task expect after all steps (output-only, install output excluded); failed runs

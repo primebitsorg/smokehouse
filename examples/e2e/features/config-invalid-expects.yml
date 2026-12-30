@@ -31,6 +31,9 @@ tasks:
             - contains: "/tasks/1/run/0/expect/stream: must be equal to one of the allowed values (stdout, stderr, combined)"
             - contains: "/tasks/2/run/0/expect/all: must NOT have fewer than 1 items"
             - contains: "/tasks/3/expect: must NOT have additional properties (exitCode)"
+            - contains: "/tasks/4/dir: must match pattern"
+            - contains: "/tasks/5: must match a schema in anyOf"
+            - contains: "/tasks/5: must have required property 'scripts'"
 
       - command: tsc --noEmit
         expect:

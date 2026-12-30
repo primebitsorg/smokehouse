@@ -297,6 +297,17 @@ tasks:
             - exitCode: 1
             - contains: "invalid.yml is invalid:"
               stream: stderr
+      # Expect errors name the config, the task/step path and suggest the fix.
+      - command: smokehouse validate --config bad-expect.yml
+        expect:
+          all:
+            - exitCode: 1
+            - contains: "bad-expect.yml is invalid:"
+              stream: stderr
+            - contains: 'task "typo": run[0].expect: unknown expectation key "contain"'
+              stream: stderr
+            - contains: 'Did you mean "contains"?'
+              stream: stderr
       - command: smokehouse validate --config missing.yml
         expect:
           all:

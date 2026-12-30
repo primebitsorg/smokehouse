@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { loadConfig } from './config';
+import { ConfigError, loadConfig } from './config';
 
 describe('loadConfig — expect expressions', () => {
 	it('normalizes expect expressions on tasks and steps', () => {
@@ -295,10 +295,143 @@ describe('loadConfig — expect expressions', () => {
 `,
 				'must be a string',
 			],
+			[
+				`tasks:
+  - name: empty-contains
+    expect: { contains: '' }
+    run: echo hi
+`,
+				'must not be empty',
+			],
+			[
+				`tasks:
+  - name: empty-not-contains
+    expect: { notContains: '' }
+    run: echo hi
+`,
+				'must not be empty',
+			],
+			[
+				`tasks:
+  - name: empty-matches
+    expect: { matches: '' }
+    run: echo hi
+`,
+				'must not be empty',
+			],
+			[
+				`tasks:
+  - name: empty-pattern
+    expect: { matches: { pattern: '', flags: m } }
+    run: echo hi
+`,
+				'must not be empty',
+			],
+			[
+				`tasks:
+  - name: uv-flags
+    expect: { matches: { pattern: a, flags: uv } }
+    run: echo hi
+`,
+				'regex flags "u" and "v" cannot be combined',
+			],
 		];
 		for (const [source, message] of invalidSources) {
 			expect(() => loadConfig(source)).toThrow(message);
 		}
+	});
+
+	it('suggests fixes for mistyped or misplaced expectations', () => {
+		const cases: Array<[string, string]> = [
+			[
+				`tasks:
+  - name: typo
+    expect: { contain: ok }
+    run: echo ok
+`,
+				'Did you mean "contains"?',
+			],
+			[
+				`tasks:
+  - name: two-keys
+    expect: { contains: a, notContains: b }
+    run: echo hi
+`,
+				'wrap them in an "all" group',
+			],
+			[
+				`tasks:
+  - name: group-stream
+    expect:
+      all: [{ contains: a }]
+      stream: stderr
+    run: echo hi
+`,
+				'stream is a leaf modifier',
+			],
+			[
+				`tasks:
+  - name: task-exit
+    expect: { exitCode: 0 }
+    run: echo hi
+`,
+				'Attach the expect to a step',
+			],
+			[
+				`tasks:
+  - name: regex-option
+    expect: { matches: { pattern: a, patern: b } }
+    run: echo hi
+`,
+				'Did you mean "pattern"?',
+			],
+			[
+				`tasks:
+  - name: regex-option-allowed-list
+    expect: { matches: { pattern: a, flag: i } }
+    run: echo hi
+`,
+				'unknown regex option "flag" (allowed: pattern, flags)',
+			],
+			[
+				`tasks:
+  - name: non-object
+    expect: ok
+    run: echo hi
+`,
+				'e.g. { contains: "ok" }',
+			],
+			[
+				`tasks:
+  - name: bad-stream
+    expect: { contains: a, stream: both }
+    run: echo hi
+`,
+				'got "both"',
+			],
+		];
+		for (const [source, message] of cases) {
+			expect(() => loadConfig(source)).toThrow(message);
+		}
+	});
+
+	it('labels expect errors with the config file and step path', () => {
+		let caught: unknown = null;
+		try {
+			loadConfig(`tasks:
+  - name: bad
+    run:
+      - command: echo hi
+        expect: { contain: hi }
+`);
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toBeInstanceOf(ConfigError);
+		const message = caught instanceof Error ? caught.message : '';
+		expect(message).toContain('smoke.config.yml is invalid:');
+		expect(message).toContain('task "bad": run[0].expect:');
+		expect(message).toContain('Did you mean "contains"?');
 	});
 
 	it('accepts matrix env variables in expect templates', () => {

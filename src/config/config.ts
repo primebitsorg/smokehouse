@@ -18,6 +18,7 @@ import {
 	templateError,
 	templateHasVariables,
 } from './template';
+import { suggestName } from './suggest';
 
 export { ConfigError };
 
@@ -130,7 +131,8 @@ export type BackendPolicySpec = {
 	overrides: BackendOverride | null;
 };
 
-const regexFlagsPattern = /^(?!.*(.).*\1)[imsuv]*$/;
+// Flags may appear in any order, but not twice; `u` and `v` cannot be combined.
+const regexFlagsPattern = /^(?!.*(.).*\1)(?!.*u.*v)(?!.*v.*u)[imsuv]*$/;
 
 const expectStreamSchema = z
 	.enum(['stdout', 'stderr', 'combined'])
@@ -144,18 +146,20 @@ const exitCodeExpectationSchema = z
 
 const regexSpecSchema = z
 	.union([
-		z.string().describe('Regular expression pattern without flags'),
+		z.string().min(1).describe('Regular expression pattern without flags'),
 		z
 			.strictObject({
-				pattern: z.string().describe('Regular expression pattern'),
+				pattern: z.string().min(1).describe('Regular expression pattern'),
 				flags: z
 					.string()
 					.regex(regexFlagsPattern, {
 						message:
-							'must use only i, m, s, u, v without duplicates',
+							'must use only i, m, s, u, v without duplicates (u and v are mutually exclusive)',
 					})
 					.optional()
-					.describe('Regex flags: i, m, s, u, v (no duplicates)'),
+					.describe(
+						'Regex flags: i, m, s, u, v (no duplicates; u and v are mutually exclusive)',
+					),
 			})
 			.describe('Regular expression with optional flags'),
 	])
@@ -188,39 +192,62 @@ const expectContainsSchema = z
 	.strictObject({
 		contains: z
 			.string()
+			.min(1)
 			.describe('Literal substring the output must contain'),
 		stream: expectStreamSchema.optional(),
 	})
-	.describe('Assert the captured output contains a literal substring');
+	.meta({
+		title: 'contains',
+		description: 'Assert the captured output contains a literal substring',
+		examples: [{ contains: 'ok' }],
+	});
 
 const expectNotContainsSchema = z
 	.strictObject({
 		notContains: z
 			.string()
+			.min(1)
 			.describe('Literal substring the output must not contain'),
 		stream: expectStreamSchema.optional(),
 	})
-	.describe('Assert the captured output does not contain a substring');
+	.meta({
+		title: 'notContains',
+		description: 'Assert the captured output does not contain a substring',
+		examples: [{ notContains: 'error' }],
+	});
 
 const expectMatchesSchema = z
 	.strictObject({
 		matches: regexSpecSchema,
 		stream: expectStreamSchema.optional(),
 	})
-	.describe('Assert the captured output matches a regular expression');
+	.meta({
+		title: 'matches',
+		description: 'Assert the captured output matches a regular expression',
+		examples: [{ matches: { pattern: '^ok$', flags: 'm' } }],
+	});
 
 const expectNotMatchesSchema = z
 	.strictObject({
 		notMatches: regexSpecSchema,
 		stream: expectStreamSchema.optional(),
 	})
-	.describe('Assert the captured output does not match a regular expression');
+	.meta({
+		title: 'notMatches',
+		description:
+			'Assert the captured output does not match a regular expression',
+		examples: [{ notMatches: 'debug' }],
+	});
 
 const expectExitCodeSchema = z
 	.strictObject({
 		exitCode: exitCodeExpectationSchema,
 	})
-	.describe('Assert the process exit status (step-level only)');
+	.meta({
+		title: 'exitCode',
+		description: 'Assert the process exit status (step-level only)',
+		examples: [{ exitCode: 0 }],
+	});
 
 const stepAllSchema = z
 	.strictObject({
@@ -233,7 +260,11 @@ const stepAllSchema = z
 				);
 		},
 	})
-	.describe('Match every child expectation');
+	.meta({
+		title: 'all',
+		description: 'Match every child expectation',
+		examples: [{ all: [{ contains: 'ok' }, { notContains: 'bad' }] }],
+	});
 
 const stepAnyOfSchema = z
 	.strictObject({
@@ -246,7 +277,11 @@ const stepAnyOfSchema = z
 				);
 		},
 	})
-	.describe('Match at least one child expectation');
+	.meta({
+		title: 'anyOf',
+		description: 'Match at least one child expectation',
+		examples: [{ anyOf: [{ contains: 'ok' }, { contains: 'ready' }] }],
+	});
 
 const stepNotSchema = z
 	.strictObject({
@@ -254,7 +289,11 @@ const stepNotSchema = z
 			return stepExpectSchema;
 		},
 	})
-	.describe('Match when the child expectation does not');
+	.meta({
+		title: 'not',
+		description: 'Match when the child expectation does not',
+		examples: [{ not: { contains: 'forbidden' } }],
+	});
 
 const taskAllSchema = z
 	.strictObject({
@@ -267,7 +306,11 @@ const taskAllSchema = z
 				);
 		},
 	})
-	.describe('Match every child expectation');
+	.meta({
+		title: 'all',
+		description: 'Match every child expectation',
+		examples: [{ all: [{ contains: 'ok' }, { notContains: 'bad' }] }],
+	});
 
 const taskAnyOfSchema = z
 	.strictObject({
@@ -280,7 +323,11 @@ const taskAnyOfSchema = z
 				);
 		},
 	})
-	.describe('Match at least one child expectation');
+	.meta({
+		title: 'anyOf',
+		description: 'Match at least one child expectation',
+		examples: [{ anyOf: [{ contains: 'ok' }, { contains: 'ready' }] }],
+	});
 
 const taskNotSchema = z
 	.strictObject({
@@ -288,32 +335,41 @@ const taskNotSchema = z
 			return taskExpectSchema;
 		},
 	})
-	.describe('Match when the child expectation does not');
+	.meta({
+		title: 'not',
+		description: 'Match when the child expectation does not',
+		examples: [{ not: { contains: 'forbidden' } }],
+	});
 
 const stepExpectSchema: z.ZodType<RuntimeExpectExpr, RuntimeExpectExpr> =
-	z.xor([
-		stepAllSchema,
-		stepAnyOfSchema,
-		stepNotSchema,
-		expectContainsSchema,
-		expectNotContainsSchema,
-		expectMatchesSchema,
-		expectNotMatchesSchema,
-		expectExitCodeSchema,
-	]);
+	z
+		.xor([
+			stepAllSchema,
+			stepAnyOfSchema,
+			stepNotSchema,
+			expectContainsSchema,
+			expectNotContainsSchema,
+			expectMatchesSchema,
+			expectNotMatchesSchema,
+			expectExitCodeSchema,
+		])
+		// Named definition so editor `$ref` paths read `#/definitions/expectStep`.
+		.meta({ id: 'expectStep' });
 
 const taskExpectSchema: z.ZodType<
 	RuntimeTaskExpectExpr,
 	RuntimeTaskExpectExpr
-> = z.xor([
-	taskAllSchema,
-	taskAnyOfSchema,
-	taskNotSchema,
-	expectContainsSchema,
-	expectNotContainsSchema,
-	expectMatchesSchema,
-	expectNotMatchesSchema,
-]);
+> = z
+	.xor([
+		taskAllSchema,
+		taskAnyOfSchema,
+		taskNotSchema,
+		expectContainsSchema,
+		expectNotContainsSchema,
+		expectMatchesSchema,
+		expectNotMatchesSchema,
+	])
+	.meta({ id: 'expectTask' });
 
 type ExpectAssertionKey =
 	| 'all'
@@ -438,20 +494,21 @@ const nodeListSchema = z.union([
 	z.array(nodeValueSchema).min(1),
 ]);
 
+// Relative paths: no leading slash, no empty segments and no `..` segment.
+// Expressed as a regex so the generated JSON Schema carries the same rule the
+// runtime check enforces.
+const RELATIVE_PATH_PATTERN =
+	/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^/]+(?:\/[^/]+)*$/;
+
 const relativePathSchema = z
 	.string()
 	.min(1)
-	.refine(
-		(value) =>
-			!value.startsWith('/') &&
-			value
-				.split('/')
-				.every((segment) => segment.length > 0 && segment !== '..'),
-		{ message: 'must be a relative path without ".." segments' },
-	)
+	.regex(RELATIVE_PATH_PATTERN, {
+		message: 'must be a relative path without ".." segments',
+	})
 	.describe('Relative path without ".." segments');
 const artifactPathSchema = relativePathSchema
-	.refine((value) => value !== '.', { message: 'must not be "."' })
+	.regex(/^(?!\.$)/, { message: 'must not be "."' })
 	.describe('Relative path to collect as an artifact');
 
 const scriptStepSchema = z.union([
@@ -460,7 +517,9 @@ const scriptStepSchema = z.union([
 		script: z.string().min(1).describe('Script name passed to npm run'),
 		expect: stepExpectSchema
 			.optional()
-			.describe('Output assertion evaluated after this step'),
+			.describe(
+				'Output assertion evaluated after this step: one assertion key per node (contains, notContains, matches, notMatches, all, anyOf, not, exitCode); stream applies to output leaves',
+			),
 	}),
 ]);
 const scriptStepListSchema = z.union([
@@ -473,7 +532,9 @@ const commandStepSchema = z.union([
 		command: z.string().min(1).describe('Command line run with bash -c'),
 		expect: stepExpectSchema
 			.optional()
-			.describe('Output assertion evaluated after this step'),
+			.describe(
+				'Output assertion evaluated after this step: one assertion key per node (contains, notContains, matches, notMatches, all, anyOf, not, exitCode); stream applies to output leaves',
+			),
 	}),
 ]);
 const commandStepListSchema = z.union([
@@ -501,7 +562,7 @@ const packageManagerLabelSchema = z
 	.regex(/^[A-Za-z0-9._-]+$/, {
 		message: 'must contain only letters, digits, ".", "_" and "-"',
 	})
-	.refine((value) => value !== '.' && value !== '..', {
+	.regex(/^(?!\.{1,2}$)/, {
 		message: 'must not be "." or ".."',
 	});
 const packageManagerVersionSchema = z
@@ -684,7 +745,7 @@ const backendNameSchema = z
 	.regex(/^[A-Za-z0-9._-]+$/, {
 		message: 'must contain only letters, digits, ".", "_" and "-"',
 	})
-	.refine((value) => value !== '.' && value !== '..', {
+	.regex(/^(?!\.{1,2}$)/, {
 		message: 'must not be "." or ".."',
 	});
 const backendConcurrencySchema = z.union([
@@ -738,22 +799,18 @@ const backendPolicySchema = z.strictObject({
 const backendsSchema = z.record(backendNameSchema, backendDefinitionSchema);
 
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const ENV_NAME_MESSAGE =
+	'must be a valid environment variable name ([A-Za-z_][A-Za-z0-9_]*)';
+// Glob patterns: optional single trailing `/`, no leading `/`, no empty
+// segments, no `..` segment.
+const COPY_EXCLUDE_PATTERN =
+	/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^/]+(?:\/[^/]+)*\/?$/;
 const copyExcludePatternSchema = z
 	.string()
 	.min(1)
-	.refine(
-		(value) => {
-			const body = value.endsWith('/') ? value.slice(0, -1) : value;
-			return (
-				body.length > 0 &&
-				!value.startsWith('/') &&
-				body
-					.split('/')
-					.every((segment) => segment.length > 0 && segment !== '..')
-			);
-		},
-		{ message: 'must be a relative glob without ".." segments' },
-	)
+	.regex(COPY_EXCLUDE_PATTERN, {
+		message: 'must be a relative glob without ".." segments',
+	})
 	.describe(
 		'Glob relative to the task dir (*, ?, **; patterns without / match at any depth)',
 	);
@@ -765,8 +822,11 @@ const copyConfigSchema = z.strictObject({
 			'Glob patterns excluded from task dir copies; replaces the defaults or global list',
 		),
 });
+const envNameSchema = z
+	.string()
+	.regex(ENV_NAME_PATTERN, { message: ENV_NAME_MESSAGE });
 const envEntriesSchema = z.record(
-	z.string(),
+	envNameSchema,
 	z
 		.union([z.string(), z.null()])
 		.describe('Literal value, a ${{ vars.NAME }} template, or null to unset'),
@@ -776,7 +836,7 @@ const envFileListSchema = z.union([
 	z.array(relativePathSchema),
 ]);
 
-const taskSchema = z
+export const taskSchema = z
 	.strictObject({
 		name: z
 			.string()
@@ -817,7 +877,9 @@ const taskSchema = z
 			),
 		expect: taskExpectSchema
 			.optional()
-			.describe('Task-level output assertion evaluated after all steps'),
+			.describe(
+				'Task-level output assertion evaluated after all steps: one assertion key per node (contains, notContains, matches, notMatches, all, anyOf, not); stream applies to output leaves',
+			),
 		scripts: scriptStepListSchema
 			.optional()
 			.describe('npm run <script> steps (string or { script, expect? })'),
@@ -994,6 +1056,9 @@ const normalizeEnvFiles = (
 ): string[] =>
 	value === undefined ? [] : Array.isArray(value) ? [...value] : [value];
 
+const envNameError = (scopePrefix: string, name: string): ConfigError =>
+	new ConfigError(`${scopePrefix}env: "${name}": ${ENV_NAME_MESSAGE}`);
+
 const normalizeEnvEntries = (
 	value: Record<string, string | null> | undefined,
 	scopePrefix: string,
@@ -1001,9 +1066,7 @@ const normalizeEnvEntries = (
 	const normalized: Record<string, string | null> = {};
 	for (const [name, raw] of Object.entries(value ?? {})) {
 		if (!ENV_NAME_PATTERN.test(name)) {
-			throw new ConfigError(
-				`${scopePrefix}env: "${name}": must be a valid environment variable name ([A-Za-z_][A-Za-z0-9_]*)`,
-			);
+			throw envNameError(scopePrefix, name);
 		}
 		if (raw === null) {
 			normalized[name] = null;
@@ -1034,7 +1097,14 @@ const normalizeRegexSpec = (
 	} else if (isPlainRecord(value)) {
 		for (const key of Object.keys(value)) {
 			if (key !== 'pattern' && key !== 'flags') {
-				throw expectError(taskName, path, `unknown regex option "${key}"`);
+				const suggestion = suggestName(key, ['pattern', 'flags']);
+				const hint =
+					suggestion === null ? '' : `. Did you mean "${suggestion}"?`;
+				throw expectError(
+					taskName,
+					path,
+					`unknown regex option "${key}" (allowed: pattern, flags)${hint}`,
+				);
 			}
 		}
 		if (typeof value.pattern !== 'string') {
@@ -1052,7 +1122,21 @@ const normalizeRegexSpec = (
 			'must be a regex string or { pattern, flags? }',
 		);
 	}
+	if (pattern.length === 0) {
+		throw expectError(
+			taskName,
+			stringForm ? path : `${path}.pattern`,
+			'must not be empty',
+		);
+	}
 	if (flags !== undefined) {
+		if (flags.includes('u') && flags.includes('v')) {
+			throw expectError(
+				taskName,
+				`${path}.flags`,
+				'regex flags "u" and "v" cannot be combined',
+			);
+		}
 		const seen = new Set<string>();
 		for (const flag of flags) {
 			if (!allowedRegexFlags.has(flag)) {
@@ -1145,7 +1229,7 @@ const normalizeExpectStream = (
 		throw expectError(
 			taskName,
 			path,
-			'must be "stdout", "stderr" or "combined"',
+			`must be "stdout", "stderr" or "combined" (got ${JSON.stringify(value)})`,
 		);
 	}
 	return value;
@@ -1187,6 +1271,12 @@ const mapExpectations = (
 	map: (item: unknown, index: number) => RuntimeExpectExpr,
 ): RuntimeExpectExpr[] => items.map(map);
 
+const unknownExpectKeyMessage = (key: string): string => {
+	const suggestion = suggestName(key, EXPECT_ALLOWED_KEYS);
+	const hint = suggestion === null ? '' : `. Did you mean "${suggestion}"?`;
+	return `unknown expectation key "${key}" (allowed: ${EXPECT_ALLOWED_KEYS.join(', ')})${hint}`;
+};
+
 function normalizeExpect(
 	value: unknown,
 	path: string,
@@ -1210,7 +1300,7 @@ function normalizeExpect(
 		throw expectError(
 			taskName,
 			path,
-			'must be an object with one assertion key and optional modifiers',
+			'must be an object with one assertion key and optional modifiers; e.g. { contains: "ok" }',
 		);
 	}
 	const keys = Object.keys(value);
@@ -1219,11 +1309,7 @@ function normalizeExpect(
 			!EXPECT_ASSERTION_KEYS.has(key) &&
 			!EXPECT_MODIFIER_KEYS.has(key)
 		) {
-			throw expectError(
-				taskName,
-				path,
-				`unknown expectation key "${key}" (allowed: ${EXPECT_ALLOWED_KEYS.join(', ')})`,
-			);
+			throw expectError(taskName, path, unknownExpectKeyMessage(key));
 		}
 	}
 	const assertionKeys = keys.filter((key) => EXPECT_ASSERTION_KEYS.has(key));
@@ -1235,7 +1321,7 @@ function normalizeExpect(
 				? keys.length === 0
 					? 'must not be empty; expected one assertion key'
 					: `must contain exactly one assertion key (got: ${keys.join(', ')})`
-				: `must contain exactly one assertion key (got: ${assertionKeys.join(', ')})`,
+				: `must contain exactly one assertion key (got: ${assertionKeys.join(', ')}). To require all of them, wrap them in an "all" group: all: [ { … }, { … } ]`,
 		);
 	}
 	const key = assertionKeys[0] as string;
@@ -1245,7 +1331,7 @@ function normalizeExpect(
 		throw expectError(
 			taskName,
 			`${path}.stream`,
-			`stream is not allowed on "${key}" (only on contains, notContains, matches, notMatches)`,
+			`stream is not allowed on "${key}" (only on contains, notContains, matches, notMatches). stream is a leaf modifier: put it on the output leaf, e.g. all: [ { contains: "x", stream: "stderr" } ]`,
 		);
 	}
 	const stream = hasStream
@@ -1280,6 +1366,13 @@ function normalizeExpect(
 			if (typeof node !== 'string') {
 				throw expectError(taskName, `${path}.${key}`, 'must be a string');
 			}
+			if (node.length === 0) {
+				throw expectError(
+					taskName,
+					`${path}.${key}`,
+					'must not be empty; use a non-empty substring (matches takes a regex)',
+				);
+			}
 			const templateCheck = templateError(node, { allowed: ['env', 'vars'] });
 			if (templateCheck !== null) {
 				throw expectError(taskName, `${path}.${key}`, templateCheck);
@@ -1300,7 +1393,7 @@ function normalizeExpect(
 				throw expectError(
 					taskName,
 					`${path}.exitCode`,
-					'exitCode is not allowed at task level; use a step expect',
+					'exitCode is not allowed at task level; use a step expect. Attach the expect to a step: run: [ { command: "…", expect: { exitCode: 0 } } ]',
 				);
 			}
 			return {
@@ -1312,11 +1405,7 @@ function normalizeExpect(
 			};
 		}
 		default:
-			throw expectError(
-				taskName,
-				path,
-				`unknown expectation key "${key}" (allowed: ${EXPECT_ALLOWED_KEYS.join(', ')})`,
-			);
+			throw expectError(taskName, path, unknownExpectKeyMessage(key));
 	}
 }
 
@@ -1391,6 +1480,50 @@ const preNormalizeExpectations = (value: unknown): unknown => {
 			return normalized;
 		}),
 	};
+};
+
+const assertEnvEntryNames = (entries: unknown, scopePrefix: string): void => {
+	if (!isPlainRecord(entries)) {
+		return;
+	}
+	for (const name of Object.keys(entries)) {
+		if (!ENV_NAME_PATTERN.test(name)) {
+			throw envNameError(scopePrefix, name);
+		}
+	}
+};
+
+/**
+ * Validate the manifest parts whose rules are also modeled as schema-visible
+ * checks but whose user-facing errors must stay the targeted messages from the
+ * normalizers: run before zod so those messages win over generic schema issues.
+ */
+const preNormalizeManifest = (value: unknown): unknown => {
+	if (isPlainRecord(value)) {
+		assertEnvEntryNames(value.env, '');
+		if (Array.isArray(value.tasks)) {
+			for (const task of value.tasks) {
+				if (isPlainRecord(task) && typeof task.name === 'string') {
+					assertEnvEntryNames(task.env, `task "${task.name}": `);
+				}
+			}
+		}
+	}
+	return preNormalizeExpectations(value);
+};
+
+/** Render a zod issue path as `tasks[0].run[1].expect`. */
+const formatIssuePath = (segments: ReadonlyArray<PropertyKey>): string => {
+	let text = '';
+	for (const segment of segments) {
+		if (typeof segment === 'number') {
+			text += `[${segment}]`;
+			continue;
+		}
+		const key = String(segment);
+		text = text.length === 0 ? key : `${text}.${key}`;
+	}
+	return text.length === 0 ? '<root>' : text;
 };
 
 const stepTemplateError = (
@@ -1691,13 +1824,19 @@ export function validateConfig(
 	value: unknown,
 	sourceLabel = 'smoke.config.yml',
 ): SmokeConfig {
-	const parsed = configSchema.safeParse(preNormalizeExpectations(value));
+	let prepared: unknown;
+	try {
+		prepared = preNormalizeManifest(value);
+	} catch (error) {
+		if (error instanceof ConfigError) {
+			throw new ConfigError(`${sourceLabel} is invalid:\n${error.message}`);
+		}
+		throw error;
+	}
+	const parsed = configSchema.safeParse(prepared);
 	if (!parsed.success) {
 		const issues = parsed.error.issues
-			.map(
-				(issue) =>
-					`${issue.path.join('.') || '<root>'}: ${issue.message}`,
-			)
+			.map((issue) => `${formatIssuePath(issue.path)}: ${issue.message}`)
 			.join('\n');
 		throw new ConfigError(`${sourceLabel} is invalid:\n${issues}`);
 	}

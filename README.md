@@ -107,8 +107,14 @@ self-tests for the runner in `examples/e2e/` (one feature per manifest, grouped 
   `stderr` or `combined`, the default) and trees without `exitCode` still require exit `0`.
   The expression tree is fully typed in `SmokeConfigInput`/`defineConfig` and described by the
   generated JSON Schema (exclusive `oneOf` branches, strict objects, exactly one assertion key,
-  non-empty lists and step-only `exitCode`), so editors/typecheck catch typos, duplicate keys
-  and invalid values before a run.
+  non-empty lists and matcher strings, step-only `exitCode`, unique regex flags without `u`+`v`,
+  and named `expectStep`/`expectTask` definitions with branch titles, descriptions and
+  examples), so editors/typecheck catch typos, duplicate keys and invalid values before a run.
+  The generated schema also carries the regex-expressible manifest rules (relative paths without
+  `..`, env variable names, copy globs) and the task requirement to define `scripts` or `run`.
+  Runtime `ConfigError`s name the config file and step path and suggest the fix
+  (`Did you mean "contains"?`, wrap multiple keys in an `all` group, move `stream` to an output
+  leaf, attach `exitCode` to a step).
   Matcher strings support `${{ env.SMOKE_NODE_VERSION }}`-style templates; failed runs
   preserve the complete normalized output in `$SMOKE_OUT/<run>/smokehouse.log`.
 - **Environment variables from files and literals.** `envFile:` (manifest, relative to the
@@ -457,9 +463,13 @@ Because the schema is strict (`additionalProperties: false`), keep it paired wit
 version you run: an older schema rejects new keys, and a newer schema accepts keys the old CLI
 rejects. (Versions published before the schema file was added to the package have no
 `smokehouse.schema.json` in their tarball.) The JSON Schema covers structure, enums, required
-fields and simple formats; semantic rules (semver ranges, `${{ … }}` templates, unique task
-names, backend policy, "a task needs `scripts` or `run`") remain runtime checks — `smokehouse`
-stays the authority.
+fields, simple formats, the recursive `expect` grammar (named `expectStep`/`expectTask`
+definitions whose branches carry titles, descriptions and examples, so editor hover and error
+paths point at the assertion being edited), relative paths, env variable names, copy globs,
+regex flag combinations and the task `scripts`/`run` requirement. Semantic rules that need
+resolved context (semver ranges, `${{ … }}` templates, unique task names, backend
+references/policy, container path idioms) remain runtime checks — `smokehouse` stays the
+authority.
 
 ## Config file
 

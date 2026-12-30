@@ -505,8 +505,18 @@ tasks:
   `z.xor` schema (separate step/task variants for `exitCode`) powering inferred runtime types,
   exclusified `SmokeConfigInput` types (exact one assertion key, non-empty tuples, step-only
   `exitCode`), and the generated draft-07 JSON Schema (`oneOf` branches, strict objects,
-  `definitions` + `$ref` for recursive groups). Regex flags are constrained by a pattern in
-  the schema; template/regex semantic checks stay runtime checks.
+  `definitions` + `$ref` for recursive groups). Regex flags are constrained by a pattern in the
+  schema; template/regex semantic checks stay runtime checks. The expect schemas are named
+  definitions (`expectStep`/`expectTask`) whose branches carry `title`, `description` and
+  `examples`; matcher values are non-empty (`minLength: 1`); the regex flag pattern rejects
+  duplicates and the `u`+`v` combination; the task `scripts`/`run` requirement is added to the
+  generated schema through `toJSONSchema`'s `override` hook. Regex-expressible manifest rules
+  (relative paths without `..`, env variable names, copy globs) are zod regex checks so editors
+  and runtime agree; rules needing resolved context (semver ranges, templates, unique task
+  names, backend references, container path idioms) stay runtime checks. `validateConfig`
+  pre-validates env names and normalizes `expect` trees before zod so targeted `ConfigError`s
+  survive (prefixed with `<config> is invalid:`), and zod issue paths render as
+  `tasks[0].run[1]`.
 - Matcher strings reuse the shared [mustache](https://github.com/janl/mustache.js) template
   engine with custom delimiters `${{` / `}}`, raw output and `$${{` escaping. `${{ env.<NAME> }}`
   and `${{ vars.<NAME> }}` tags are allowed; known `env` names are the per-run vars (`SMOKE_SRC`,
@@ -532,7 +542,9 @@ tasks:
   matches say `output …`, stream-scoped matches name the stream (`stderr does not contain …`,
   `stdout matches …`), and exit assertions report `exit code is <actual>, expected <expected>`
   / `expected a non-zero status`. Paths are rooted at `expect`, `scripts[i].expect` or
-  `run[i].expect`.
+  `run[i].expect`. Mistyped keys get a nearest-name suggestion (`Did you mean "contains"?`),
+  and structural mistakes include a rewrite hint: wrap multiple assertion keys in an `all`
+  group, move `stream` onto an output leaf, attach `exitCode` to a step.
 - **Transcript preservation:** on any failed run the complete normalized transcript of every
   command executed in the run (global install, dependency install, declared scripts/run) is
   written without truncation to `<runDir>/smokehouse.log` and
@@ -762,6 +774,7 @@ stay at the root.
 | `errors.ts`           | `ConfigError`                                                                                                                                             |
 | `paths.ts`            | Host directory guard: `ensureCreatableDir` wraps `mkdirp` failures into an actionable `ConfigError` naming the path and its `--flag`/`SMOKE_*` override |
 | `config.ts`           | Parse YAML, validate/normalize with zod (incl. `backends`/`policy`/task backend+overrides, `env`/`envFile`; structural template checks); `defineConfig`, `SmokeConfigInput`/factory types |
+| `suggest.ts`          | Nearest-name suggestions for mistyped manifest keys (edit distance, case-insensitive) |
 | `configloader.ts`     | Config discovery order for `smoke.config.*` (`mts→ts→cts→mjs→js→cjs→yml→json`), explicit `--config`, YAML/JSON parsing, jiti JS/TS module/factory loading, ignored-candidate reporting |
 | `containerdefaults.ts`| Default container image and cache paths shared by `config.ts` and the built-in container backend                          |
 | `envfile.ts`          | Dotenv content parsing (path/line errors) and env-file reading through `WorkspaceFs`                                                                      |

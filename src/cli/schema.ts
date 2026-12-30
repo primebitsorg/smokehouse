@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { configSchema } from '../config/config';
+import { configSchema, taskSchema } from '../config/config';
 
 const DRAFT_07 = 'http://json-schema.org/draft-07/schema#';
 
@@ -30,10 +30,13 @@ const normalizeDraft07Refs = (value: unknown): unknown => {
 
 /**
  * JSON Schema for smoke.config.yml, generated from the same zod schema that
- * `loadConfig` validates with. Covers structure, enums and simple formats;
- * semantic rules (semver ranges, templates, unique names, backend policy)
- * stay runtime checks in `loadConfig`. Recursive expectation trees are
- * represented with internal draft-07 `definitions` + `$ref`.
+ * `loadConfig` validates with. Covers structure, enums, simple formats and the
+ * regex-expressible rules (relative paths, env names, regex flags) so editors
+ * report the same mistakes the runtime rejects. Recursive expectation trees
+ * are named definitions (`expectStep`, `expectTask`) referenced by internal
+ * draft-07 `definitions` + `$ref`. Semantic rules that need resolved context
+ * (semver ranges, templates, unique names, backend references, container path
+ * idioms) stay runtime checks in `loadConfig`.
  */
 export const renderConfigSchema = (): string => {
 	const generated = z.toJSONSchema(configSchema, {
@@ -42,6 +45,17 @@ export const renderConfigSchema = (): string => {
 		unrepresentable: 'throw',
 		cycles: 'ref',
 		reused: 'inline',
+		// Cross-field rule zod checks cannot express: a task needs `scripts` or
+		// `run`. Mirrored here so editors reject step-less tasks before a run.
+		override: ({ zodSchema, jsonSchema }) => {
+			if ((zodSchema as unknown) !== (taskSchema as unknown)) {
+				return;
+			}
+			(jsonSchema as unknown as JsonObject).anyOf = [
+				{ required: ['scripts'] },
+				{ required: ['run'] },
+			];
+		},
 	}) as unknown as JsonObject;
 	const normalized = normalizeDraft07Refs(generated) as JsonObject;
 	const definitions = generated.$defs ?? generated.definitions;
