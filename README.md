@@ -4,7 +4,7 @@ Clean-room smoke tests for packages you are about to publish to npm.
 
 `smokehouse` installs your **packed tarball** — the exact artifact `npm publish` would upload —
 into a fresh consumer project (on the host or inside an ephemeral Linux container), then runs
-the tasks you declared in `smokehouse.yml`. Every task runs once per Node.js version you list (and
+the tasks you declared in `smoke.config.yml`. Every task runs once per Node.js version you list (and
 per package manager, peer range, custom matrix value or backend you configure). The exit code
 is `0` only when every task passed on every run.
 
@@ -51,7 +51,7 @@ question before publish: **does the package a real user installs actually work?*
 
 ## Smoke tests are examples
 
-A task in `smokehouse.yml` is not an abstract unit test of your package's internals. It is a small,
+A task in `smoke.config.yml` is not an abstract unit test of your package's internals. It is a small,
 runnable example of using your package the way a consumer will: a command line, a script that
 imports the package, a fixture project, an HTML page. You write the scenario a real user should
 succeed at, and `smokehouse` runs it against the exact tarball you are about to publish — in a
@@ -69,12 +69,12 @@ That makes one set of files do three jobs at once:
   `smokehouse` fails the run — the fix is a working example again. Examples are executed minutes
   before a release ships.
 
-So adopting `smokehouse` gives more than a release gate: you end up with a `smokehouse.yml` and a
+So adopting `smokehouse` gives more than a release gate: you end up with a `smoke.config.yml` and a
 `smoke/` directory that answer "how do I actually use this package?" with code that was run —
 and passed — on every version you support.
 
 `examples/` in this repository applies the same idea to `smokehouse` itself: the showcase
-manifest `examples/smokehouse.yml` with standalone projects under `examples/smoke/`, plus
+manifest `examples/smoke.config.yml` with standalone projects under `examples/smoke/`, plus
 self-tests for the runner in `examples/e2e/` (one feature per manifest, grouped by meaning).
 
 ## Features
@@ -154,11 +154,13 @@ Install the CLI and create a starter manifest in your project root:
 
 ```sh
 npm install -g smokehouse     # or: npx smokehouse
-smokehouse init               # writes smokehouse.yml
+smokehouse init               # writes smoke.config.yml with a pinned JSON Schema directive
 ```
 
 `smokehouse init` writes a commented starter manifest — Node.js `lts` across `npm` and `pnpm`,
-with one placeholder task (`node --version`). It never overwrites an existing file; pass
+with one placeholder task (`node --version`) and a `# yaml-language-server: $schema=…`
+directive pinned via unpkg to the installed smokehouse version, so editors validate and
+autocomplete the manifest out of the box. It never overwrites an existing file; pass
 `--config <path>` to write the manifest somewhere else.
 
 Build your package and produce the archive you will publish:
@@ -172,7 +174,7 @@ Put your tests next to the manifest:
 
 ```
 .
-├── smokehouse.yml
+├── smoke.config.yml
 ├── smoke/
 │   ├── tests/
 │   │   ├── esm.mjs          # `node smoke/tests/esm.mjs`
@@ -234,7 +236,7 @@ import { runSmokehouse } from 'smokehouse';
 
 const result = await runSmokehouse({
   srcDir: process.cwd(),
-  configPath: './smokehouse.yml',
+  configPath: './smoke.config.yml',
   outDir: './out',
   runsDir: '/tmp/smokehouse',
   task: 'cli', // optional: run a single task
@@ -244,7 +246,7 @@ process.exitCode = result.ok ? 0 : 1;
 ```
 
 `runSmokehouse(options)` loads a manifest from `configPath` (default
-`<srcDir>/smokehouse.yml`), accepts raw YAML via `manifest` or a validated `SmokeConfig` via
+`<srcDir>/smoke.config.yml`), accepts raw YAML via `manifest` or a validated `SmokeConfig` via
 `config`, resolves env files and templates, filters by `task` and runs the matrix. It returns
 `{ outcomes, summary, ok }`; `outcomes` are plain JSON-serializable `RunOutcome` objects (task,
 node, package manager, peers, matrix, `skipped`, `durationMs`, `error`, `provenance`). Options
@@ -276,7 +278,7 @@ environment), `envFiles`, `envAssignments`, `signal`, `log` (logger or callback;
 
 ## Docker Compose
 
-Put this `compose.yml` next to your `smokehouse.yml`:
+Put this `compose.yml` next to your `smoke.config.yml`:
 
 ```yaml
 services:
@@ -393,11 +395,11 @@ source <(smokehouse completion bash)
 
 The scripts complete the CLI flags, the path values of `--config`, `--src`, `--out` and
 `--runs`, and the `completion` command with its shell names. They are static: task names from
-`smokehouse.yml` are not completed.
+`smoke.config.yml` are not completed.
 
 ## Editor schema (autocomplete)
 
-`smokehouse schema` prints a JSON Schema (draft-07) for `smokehouse.yml`, generated from the same
+`smokehouse schema` prints a JSON Schema (draft-07) for `smoke.config.yml`, generated from the same
 schema `smokehouse` validates the manifest with. Every packed or published smokehouse version
 regenerates `smokehouse.schema.json` and ships it in its npm tarball, and the file is committed at
 this repository root for the `main` branch. The schema version is the smokehouse version — there
@@ -407,10 +409,10 @@ Reference it from the way you run smokehouse:
 
 | How you run smokehouse     | Reference                                                                                                                                                                        | Notes                                                                                                                                                                                                                                                                                                                                                        |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| npm `devDependency`        | VS Code `yaml.schemas`: `"./node_modules/smokehouse/smokehouse.schema.json": "smokehouse.yml"`                                                                                   | Offline, follows `npm install` / lockfile upgrades — no maintenance.                                                                                                                                                                                                                                                                                         |
+| npm `devDependency`        | VS Code `yaml.schemas`: `"./node_modules/smokehouse/smokehouse.schema.json": "smoke.config.yml"`                                                                                 | Offline, follows `npm install` / lockfile upgrades — no maintenance.                                                                                                                                                                                                                                                                                         |
 | Docker image or global CLI | `# yaml-language-server: $schema=https://unpkg.com/smokehouse@<version>/smokehouse.schema.json`                                                                                  | Version-pinned and immutable; exists exactly when the npm version exists. Alternatives: `https://cdn.jsdelivr.net/npm/smokehouse@<version>/smokehouse.schema.json` or the first-party `https://raw.githubusercontent.com/primebitsorg/smokehouse/v<version>/smokehouse.schema.json` (tag created by the release workflow). Bump the URL with your image tag. |
 | Vendored / offline         | `docker run --rm ghcr.io/primebitsorg/smokehouse:<version> schema > smokehouse.schema.json` (or `npx --yes smokehouse@<version> schema`) then `$schema=./smokehouse.schema.json` | Generated by the exact tool version you run; commit the file with your repo.                                                                                                                                                                                                                                                                                 |
-| Tracking latest            | `https://raw.githubusercontent.com/primebitsorg/smokehouse/main/smokehouse.schema.json`                                                                                          | Moving target, used by this repo's own `examples/smokehouse.yml`. Do not pin third-party manifests to it.                                                                                                                                                                                                                                                    |
+| Tracking latest            | `https://raw.githubusercontent.com/primebitsorg/smokehouse/main/smokehouse.schema.json`                                                                                          | Moving target, used by this repo's own `examples/smoke.config.yml`. Do not pin third-party manifests to it.                                                                                                                                                                                                                                                  |
 
 Wire it with the directive at the top of the manifest:
 
@@ -418,18 +420,25 @@ Wire it with the directive at the top of the manifest:
 # yaml-language-server: $schema=https://unpkg.com/smokehouse@<version>/smokehouse.schema.json
 ```
 
-or in VS Code's `yaml.schemas` setting (`.vscode/settings.json`), which also covers globs:
+Alternatively, use VS Code's `yaml.schemas` setting (`.vscode/settings.json`), which also
+covers globs:
 
 ```json
 {
   "yaml.schemas": {
     "https://unpkg.com/smokehouse@<version>/smokehouse.schema.json": [
-      "smokehouse.yml",
-      "packages/*/smokehouse.yml"
+      "smoke.config.yml",
+      "packages/*/smoke.config.yml"
     ]
   }
 }
 ```
+
+`smokehouse init` writes the directive into the starter manifest. `smokehouse update-schema`
+adds it to an existing YAML config or refreshes its link to the installed version — an optional
+`<file>` argument or `--config <path>` selects the file, otherwise the config is discovered in
+`--src`/cwd. `smokehouse validate [file]` loads and validates a config — including env files and
+templates — without running tasks.
 
 Because the schema is strict (`additionalProperties: false`), keep it paired with the smokehouse
 version you run: an older schema rejects new keys, and a newer schema accepts keys the old CLI
@@ -444,15 +453,17 @@ stays the authority.
 Without `--config`, smokehouse discovers a config file in `--src` by probing these extensions
 in exact order (first existing file wins):
 
-1. TypeScript: `smokehouse.mts` → `smokehouse.ts` → `smokehouse.cts`
-2. JavaScript: `smokehouse.mjs` → `smokehouse.js` → `smokehouse.cjs`
-3. YAML: `smokehouse.yml`
-4. JSON: `smokehouse.json`
+1. TypeScript: `smoke.config.mts` → `smoke.config.ts` → `smoke.config.cts`
+2. JavaScript: `smoke.config.mjs` → `smoke.config.js` → `smoke.config.cjs`
+3. YAML: `smoke.config.yml`
+4. JSON: `smoke.config.json`
 
-Any other matching candidates are reported as ignored; if none exists the error lists the
-searched filenames in order. `--config <path>` selects an explicit file instead and skips
-discovery (the extension chooses the loader; `.yaml` is not a supported extension). Every format
-produces the same manifest object and goes through the same strict validation/normalization.
+The compound basename never collides with the `smokehouse` package specifier under a `tsconfig`
+`baseUrl`, unlike a file named `smokehouse.*` would. Any other matching candidates are reported
+as ignored; if none exists the error lists the searched filenames in order. `--config <path>`
+selects an explicit file instead and skips discovery (the extension chooses the loader; `.yaml`
+is not a supported extension). Every format produces the same manifest object and goes through
+the same strict validation/normalization.
 
 - **YAML / JSON**: the manifest shape documented below; JSON is parsed strictly.
 - **JavaScript / TypeScript**: the module's default export is either a config object or a
@@ -464,7 +475,7 @@ produces the same manifest object and goes through the same strict validation/no
   completion/type checking; it performs no validation.
 
 ```ts
-// smokehouse.ts
+// smoke.config.ts
 import { defineConfig } from 'smokehouse';
 
 export default defineConfig({
@@ -474,7 +485,7 @@ export default defineConfig({
 ```
 
 ```ts
-// dynamic config: smokehouse.mjs
+// dynamic config: smoke.config.mjs
 export default async (env) => ({
   node: env.CI ? 'lts' : 22,
   tasks: [{ name: 'cli', run: ['my-cli --version'] }],
@@ -483,8 +494,8 @@ export default async (env) => ({
 
 `import { defineConfig } from 'smokehouse'` resolves to the running smokehouse package, so
 configs work from Docker images, global installs and `npx` without a local `node_modules`;
-relative imports from the config file resolve normally. `smokehouse init` still writes
-`smokehouse.yml`.
+relative imports from the config file resolve normally. `smokehouse init` writes
+`smoke.config.yml`.
 
 > [!NOTE]
 > JS/TS configs execute arbitrary project code inside the smokehouse CLI process — the same trust
@@ -754,7 +765,7 @@ cached volume — so `playwright install` costs a download only once.
 
 `examples/` has two parts:
 
-- **Showcase** (user-facing, host backend): `examples/smokehouse.yml` runs standalone projects
+- **Showcase** (user-facing, host backend): `examples/smoke.config.yml` runs standalone projects
   from `examples/smoke/` (`cli` with the globally installed Prettier stub, `modules` with the
   `anylang` stub through ESM and CommonJS — live translation API calls, `typescript` with
   `tsc`/`tsx`, `express` server + fetch client with the `nanoid` stub, and `react` with
@@ -775,7 +786,7 @@ showcase, `make e2e-features` runs every quick feature manifest (`make e2e-confi
 CONFIG=e2e/features/<name>.yml` runs one), and `make e2e-container-backend` runs every
 container-backend manifest (`make e2e-container-config
 CONFIG=e2e/container-backend/<name>.yml` runs one). (`anylang` is a temporary stand-in for
-`transly`, whose 2.0.0 ESM entry is broken; see `examples/smokehouse.yml`.)
+`transly`, whose 2.0.0 ESM entry is broken; see `examples/smoke.config.yml`.)
 
 ## Releasing
 

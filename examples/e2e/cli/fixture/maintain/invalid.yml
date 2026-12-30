@@ -1,0 +1,4 @@
+tasks:
+  - name: bad
+    run: echo bad
+    unexpected: true

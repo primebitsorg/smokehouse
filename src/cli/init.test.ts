@@ -5,8 +5,10 @@ import { loadConfig } from '../config/config';
 import {
 	INIT_MANIFEST,
 	MANIFEST_FILE_NAME,
+	renderStarterManifest,
 	writeStarterManifest,
 } from './init';
+import { schemaDirectiveForVersion } from './schemafile';
 
 describe('INIT_MANIFEST', () => {
 	it('is a valid manifest: lts across npm and pnpm, one runnable task', () => {
@@ -17,6 +19,16 @@ describe('INIT_MANIFEST', () => {
 			'pnpm',
 		]);
 		expect(config.tasks.map((task) => task.name)).toEqual(['smoke']);
+	});
+
+	it('starts with the version-pinned unpkg JSON Schema directive', () => {
+		const manifest = renderStarterManifest('1.2.3');
+		expect(manifest.split('\n')[0]).toBe(
+			schemaDirectiveForVersion('1.2.3'),
+		);
+		expect(manifest.split('\n')[0]).toBe(
+			'# yaml-language-server: $schema=https://unpkg.com/smokehouse@1.2.3/smokehouse.schema.json',
+		);
 	});
 });
 
@@ -42,9 +54,18 @@ describe('writeStarterManifest', () => {
 		const { fs, exists } = createMemfsFs({});
 		const created = await writeStarterManifest(
 			fs,
-			'nested/dir/smokehouse.yml',
+			'nested/dir/smoke.config.yml',
 		);
 		expect(created).toBe(true);
-		expect(exists('nested/dir/smokehouse.yml')).toBe(true);
+		expect(exists('nested/dir/smoke.config.yml')).toBe(true);
+	});
+
+	it('writes the schema directive for the provided version', async () => {
+		const { fs, readText } = createMemfsFs({});
+		const created = await writeStarterManifest(fs, 'custom.yml', '1.2.3');
+		expect(created).toBe(true);
+		expect(readText('custom.yml').split('\n')[0]).toBe(
+			'# yaml-language-server: $schema=https://unpkg.com/smokehouse@1.2.3/smokehouse.schema.json',
+		);
 	});
 });

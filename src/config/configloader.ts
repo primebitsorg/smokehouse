@@ -11,7 +11,7 @@ import {
 import { ConfigError } from '../system/errors';
 import type { WorkspaceFs } from '../system/fs';
 
-export const CONFIG_BASENAME = 'smokehouse';
+export const CONFIG_BASENAME = 'smoke.config';
 
 export const CONFIG_EXTENSIONS = [
 	'.mts',
@@ -83,6 +83,41 @@ export async function discoverConfigFile(
 				: path.posix.join(srcDir, selected),
 		ignored: found.slice(1),
 	};
+}
+
+export type ConfigFileResolution = {
+	path: string;
+	ignored: string[];
+};
+
+export type ResolveConfigFileOptions = {
+	fs: WorkspaceFs;
+	srcDir: string;
+	configPath?: string | null;
+};
+
+/**
+ * Resolve an explicit config path or discover the first `smoke.config.*`
+ * candidate in `srcDir`. Shared by config loading and the config-maintenance
+ * commands (`validate`, `update-schema`) so discovery and errors stay aligned.
+ */
+export async function resolveConfigFile(
+	options: ResolveConfigFileOptions,
+): Promise<ConfigFileResolution> {
+	if (
+		options.configPath !== undefined &&
+		options.configPath !== null &&
+		options.configPath.length > 0
+	) {
+		return { path: options.configPath, ignored: [] };
+	}
+	const discovered = await discoverConfigFile(options.fs, options.srcDir);
+	if (discovered.path === null) {
+		throw new ConfigError(
+			`no config file found in ${options.srcDir} (searched: ${CONFIG_CANDIDATE_NAMES.join(', ')}); run \`smokehouse init\` to create one or pass --config <path>`,
+		);
+	}
+	return { path: discovered.path, ignored: discovered.ignored };
 }
 
 export type ConfigModuleLoader = (filePath: string) => Promise<unknown>;
@@ -180,24 +215,13 @@ const loadJsOrTsConfig = async (
 export async function loadSmokehouseConfig(
 	options: LoadSmokehouseConfigOptions,
 ): Promise<LoadedSmokehouseConfig> {
-	let selectedPath: string;
-	let ignored: string[] = [];
-	if (
-		options.configPath !== undefined &&
-		options.configPath !== null &&
-		options.configPath.length > 0
-	) {
-		selectedPath = options.configPath;
-	} else {
-		const discovered = await discoverConfigFile(options.fs, options.srcDir);
-		if (discovered.path === null) {
-			throw new ConfigError(
-				`no config file found in ${options.srcDir} (searched: ${CONFIG_CANDIDATE_NAMES.join(', ')}); run \`smokehouse init\` to create one or pass --config <path>`,
-			);
-		}
-		selectedPath = discovered.path;
-		ignored = discovered.ignored;
-	}
+	const resolvedFile = await resolveConfigFile({
+		fs: options.fs,
+		srcDir: options.srcDir,
+		configPath: options.configPath,
+	});
+	const selectedPath = resolvedFile.path;
+	const ignored = resolvedFile.ignored;
 
 	const format = formatForPath(selectedPath);
 	if (!(await options.fs.exists(selectedPath))) {

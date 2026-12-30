@@ -8,6 +8,6 @@ tasks:
       - command: smokehouse --src "$SMOKE_SRC/e2e/features/fixtures/config-discovery" --out "$SMOKE_WORK/config-out" --runs "$SMOKE_WORK/config-runs"
         expect:
           all:
-            - contains: "config: using smokehouse.cjs (ignored: smokehouse.yml, smokehouse.json)"
+            - contains: "config: using smoke.config.cjs (ignored: smoke.config.yml, smoke.config.json)"
             - contains: "discovery-cjs-ok"
             - contains: "PASS discovery-cjs @ node"

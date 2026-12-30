@@ -136,7 +136,7 @@ tasks:
   - name: app
     run: echo hi
 `,
-				'smokehouse.yml is invalid',
+				'smoke.config.yml is invalid',
 			],
 			[
 				`envFile: ../outside.env

@@ -115,8 +115,9 @@ RUN smokehouse --help | grep -q 'Usage:' \
 	&& smokehouse completion bash | grep -q 'complete -F _smokehouse smokehouse' \
 	&& smokehouse schema | grep -q '"tasks"' \
 	&& smokehouse init \
-	&& test -f smokehouse.yml \
-	&& rm smokehouse.yml
+	&& test -f smoke.config.yml \
+	&& grep -q 'yaml-language-server: $schema=https://unpkg.com/smokehouse@' smoke.config.yml \
+	&& rm smoke.config.yml
 
 ENTRYPOINT ["smokehouse"]
 

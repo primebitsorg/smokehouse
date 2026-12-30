@@ -153,7 +153,7 @@ jobs:
           work="$(mktemp -d)"
           cd "$work"
           smokehouse init
-          test -f smokehouse.yml
+          test -f smoke.config.yml
           smokehouse
           test -d .smokehouse/out
           test -n "$(find .smokehouse/out -mindepth 1 -maxdepth 1 -type d -print -quit)"

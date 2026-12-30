@@ -1,0 +1,9 @@
+{
+	"node": 22,
+	"tasks": [
+		{
+			"name": "json",
+			"run": "echo json"
+		}
+	]
+}

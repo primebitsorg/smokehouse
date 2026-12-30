@@ -119,7 +119,8 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   takes `baseEnv` for `ensure`, while `exec` uses the caller env as authoritative (no ambient
   re-merge, so `env: { NAME: null }` stays unset); `resolvePackages` / `readPackageIdentity`
   take `env`.
-- Config file: discovery in `--src` (default cwd or `SMOKE_SRC`) probes `smokehouse.mts → .ts → .cts → .mjs → .js → .cjs → .yml → .json`
+- Config file: discovery in `--src` (default cwd or `SMOKE_SRC`) probes `smoke.config.mts → .ts → .cts → .mjs → .js → .cjs → .yml → .json`
+  (the basename is never the package name: `smokehouse.ts` would shadow the `smokehouse` specifier under `tsconfig` `baseUrl`)
   (first existing wins; ignored candidates reported; none found lists searched names); explicit
   `--config <path>` skips discovery (`.yaml` unsupported); YAML/JSON/JS/TS all go through the same
   zod validation/normalization (`src/config.ts`, `src/configloader.ts`). JS/TS default export is
@@ -277,9 +278,12 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `--env <name[=value]>` (repeatable;
   no value reads the ambient env), `-v, --version` (package version from the manifest beside the
   module, printed alone), `-h, --help`, and commands `completion <bash|zsh|fish>` (shell completion
-  script), `schema` (draft-07 JSON Schema for `smokehouse.yml` generated via `z.toJSONSchema`)
-  and `init` (writes a starter `smokehouse.yml` — `lts` across npm and pnpm — in cwd,
-  `--config` selects the path, never overwrites; `src/init.ts`);
+  script), `schema` (draft-07 JSON Schema for `smoke.config.yml` generated via `z.toJSONSchema`),
+  `init` (writes a starter `smoke.config.yml` — `lts` across npm and pnpm, with the
+  version-pinned unpkg `yaml-language-server` schema directive — in cwd, `--config` selects the
+  path, never overwrites; `src/cli/init.ts`), `update-schema [file]` (adds or refreshes the
+  schema directive in a YAML config; optional path argument/`--config` or discovery) and
+  `validate [file]` (loads config + env sources/templates without running tasks);
   option/command spec in `src/clioptions.ts` feeds the `yargs` parser and help (`src/cli.ts`) and
   the static completion scripts (`src/completions.ts`; yargs' built-in completion is
   shell-env-bound and dynamic, so `completion <shell>` stays a spec-driven renderer);
@@ -350,7 +354,7 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   - **Never spawn real commands** — fake `CommandRunner` / `NodeVersionManager` / backends /
     `ContainerRuntime` recording calls and returning scripted results; no real Podman/
     Docker, reaper process or network in unit tests;
-  - e2e is the compose stack (`make e2e` runs the showcase `examples/smokehouse.yml` in the
+  - e2e is the compose stack (`make e2e` runs the showcase `examples/smoke.config.yml` in the
     `smoke` service). Self-tests live under `examples/e2e/` grouped by meaning:
     `cli/cli.yml` (`make cli-test`), `features/*.yml` (`make e2e-features`; one config with
     `make e2e-config CONFIG=e2e/features/<name>.yml`), and `container-backend/*.yml`
