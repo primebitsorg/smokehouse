@@ -12,6 +12,7 @@ import {
 	type RecordedOutputChunk,
 	type RecordedRun,
 } from './__tests__/fakes.js';
+import { createPackageTarball } from './__tests__/tarball.js';
 import type { BackendFactory } from './backend.js';
 import { createBackendFactory } from './backendfactory.js';
 import type { CommandResult } from './command.js';
@@ -79,6 +80,30 @@ const DEFAULT_RELEASES: NodeRelease[] = [
 	},
 ];
 
+// Stub tarballs are declared as empty fixtures (`{ [DEMO_TARBALL]: '' }`);
+// materialize real (ascii-safe) tar archives from the file names so the
+// identity reader can parse them from memfs bytes.
+const materializeTarballs = (
+	files: Record<string, string>,
+): Record<string, string> =>
+	Object.fromEntries(
+		Object.entries(files).map(([file, content]) => {
+			if (content.length > 0 || !file.endsWith('.tgz')) {
+				return [file, content];
+			}
+			const match = /\/([^/]+)-(\d+\.\d+\.\d+)\.tgz$/.exec(file);
+			if (match === null) {
+				return [file, content];
+			}
+			return [
+				file,
+				createPackageTarball(
+					JSON.stringify({ name: match[1], version: match[2] }),
+				),
+			];
+		}),
+	);
+
 const createHarness = (
 	files: Record<string, string>,
 	options: {
@@ -97,23 +122,11 @@ const createHarness = (
 		variables?: ConfigVariables;
 	} = {},
 ) => {
-	const memfs = createMemfsFs(files);
-	const commandRunner = createFakeCommandRunner((call) => {
-		if (call.command === 'tar') {
-			const tgz = call.args[1] ?? '';
-			const match = /demo-(\d+\.\d+\.\d+)\.tgz$/.exec(tgz);
-			if (match !== null) {
-				return {
-					exitCode: 0,
-					stdout: JSON.stringify({ name: 'demo', version: match[1] }),
-					stderr: '',
-				};
-			}
-		}
-		return (
-			options.respondRun?.(call) ?? { exitCode: 0, stdout: '', stderr: '' }
-		);
-	});
+	const memfs = createMemfsFs(materializeTarballs(files));
+	const commandRunner = createFakeCommandRunner(
+		(call) =>
+			options.respondRun?.(call) ?? { exitCode: 0, stdout: '', stderr: '' },
+	);
 	const nodevm = createFakeNodeVersionManager(options.respond, options.output);
 	const lines: string[] = [];
 	let tick = 0;
@@ -223,7 +236,11 @@ tasks:
 		});
 		expect(
 			memfs.readText('/runs/esm@node22.20.0-npm/stubs/demo/1.0.0.tgz'),
-		).toBe('');
+		).toBe(
+			createPackageTarball(
+				JSON.stringify({ name: 'demo', version: '1.0.0' }),
+			),
+		);
 	});
 
 	it('copies the example and injects stubs into its package.json', async () => {
@@ -556,7 +573,7 @@ tasks:
 	});
 
 	it('overrides global stubs per task by package name', async () => {
-		const { deps, memfs, commandRunner } = createHarness({
+		const { deps, memfs } = createHarness({
 			[DEMO_TARBALL]: '',
 			[OTHER_TARBALL]: '',
 			'/src/smoke/a/package.json': JSON.stringify({ name: 'a' }),
@@ -590,11 +607,6 @@ tasks:
 				memfs.readText('/runs/inherited@node22.20.0-npm/workdir/package.json'),
 			).dependencies.demo,
 		).toBe('file:/runs/inherited@node22.20.0-npm/stubs/demo/1.0.0.tgz');
-		expect(
-			commandRunner.calls.filter(
-				(call) => call.command === 'tar' && call.args[0] === '-xOzf',
-			),
-		).toHaveLength(2);
 	});
 });
 
@@ -2820,7 +2832,7 @@ describe('runSmoke — automatic default backend selection', () => {
 							reason:
 								'fnm was not found on PATH (required to install Node.js versions)',
 							install:
-								'https://github.com/Schniz/fnm#installation — also needs Node.js 22+, bash and tar.',
+								'https://github.com/Schniz/fnm#installation — also needs Node.js 22.12+ and bash.',
 						}
 					: { available: true },
 		});

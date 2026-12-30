@@ -448,19 +448,15 @@ export async function runSmoke(
 	const taskPackages = new Map<Task, ResolvedPackage[]>();
 	try {
 		globalPackages = await resolvePackages(
-			deps.runner,
 			deps.fs,
 			deps.paths.srcDir,
 			config.packages,
-			deps.baseEnv,
 		);
 		for (const task of config.tasks) {
 			const taskOverrides = await resolvePackages(
-				deps.runner,
 				deps.fs,
 				deps.paths.srcDir,
 				task.packages,
-				deps.baseEnv,
 			);
 			taskPackages.set(task, mergeStubs(globalPackages, taskOverrides));
 		}

@@ -4,10 +4,10 @@ import {
 	CLI_COMMANDS,
 	CLI_OPTIONS,
 	COMPLETION_SHELLS,
+	commandLabel,
 	optionFlag,
-	optionLabel,
 	optionShortFlag,
-	renderHelp,
+	renderCommandsHelp,
 } from './clioptions.js';
 
 describe('CLI_OPTIONS', () => {
@@ -20,11 +20,12 @@ describe('CLI_OPTIONS', () => {
 		expect(new Set(shorts).size).toBe(shorts.length);
 	});
 
-	it('labels flags and valued options', () => {
-		const config = CLI_OPTIONS.find((option) => option.name === 'config');
-		const help = CLI_OPTIONS.find((option) => option.name === 'help');
-		expect(config && optionLabel(config)).toBe('--config <path>');
-		expect(help && optionLabel(help)).toBe('-h, --help');
+	it('gives repeated options an array hint and a placeholder', () => {
+		const repeated = CLI_OPTIONS.filter((option) => option.array === true);
+		expect(repeated.map(optionFlag)).toEqual(['--env-files', '--env']);
+		for (const option of repeated) {
+			expect(option.placeholder).toBeDefined();
+		}
 	});
 
 	it('only gives completion hints to options with a placeholder', () => {
@@ -36,31 +37,16 @@ describe('CLI_OPTIONS', () => {
 	});
 });
 
-describe('renderHelp', () => {
+describe('renderCommandsHelp', () => {
 	it('documents every CLI command', () => {
-		const help = renderHelp();
+		const help = renderCommandsHelp();
 		expect(help).toContain('Commands:');
 		for (const command of CLI_COMMANDS) {
-			expect(help).toContain(`smokehouse ${command.name}`);
+			expect(help).toContain(commandLabel(command));
 			expect(help).toContain(command.description);
 		}
 		expect(help).toContain(
-			`smokehouse completion <${COMPLETION_SHELLS.join('|')}>`,
+			`completion <${COMPLETION_SHELLS.join('|')}>`,
 		);
-	});
-
-	it('documents the completion command and every option', () => {
-		const help = renderHelp();
-		expect(help).toContain('Usage: smokehouse [options]');
-		expect(help).toContain(
-			`smokehouse completion <${COMPLETION_SHELLS.join('|')}>`,
-		);
-		for (const option of CLI_OPTIONS) {
-			expect(help).toContain(optionLabel(option));
-			expect(help).toContain(optionFlag(option));
-			if (option.defaultText !== undefined) {
-				expect(help).toContain(`(default: ${option.defaultText})`);
-			}
-		}
 	});
 });

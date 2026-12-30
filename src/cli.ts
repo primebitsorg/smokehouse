@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 
-import type { CliCommandName } from './clioptions.js';
+import yargs from 'yargs';
+
+import type { CliCommandName, CliOption } from './clioptions.js';
 import {
 	CLI_COMMANDS,
+	CLI_OPTIONS,
 	COMPLETION_COMMAND,
 	INIT_COMMAND,
 	SCHEMA_COMMAND,
-	renderHelp,
+	commandLabel,
+	renderCommandsHelp,
 } from './clioptions.js';
 import { renderCompletion } from './completions.js';
 import { isEntrypointPath } from './entrypoint.js';
@@ -15,7 +19,7 @@ import { createNodeFs } from './fs.js';
 import { MANIFEST_FILE_NAME, writeStarterManifest } from './init.js';
 import { renderConfigSchema } from './schema.js';
 import type { CliEnvAssignment } from './variables.js';
-import { readPackageVersion } from './version.js';
+import { PACKAGE_VERSION } from './version.js';
 
 export type CliOptions = {
 	command: 'run' | CliCommandName;
@@ -40,110 +44,185 @@ export type CliOptions = {
 	help: boolean;
 };
 
-export function parseCliArgs(argv: string[]): CliOptions {
+const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+const optionDescribe = (option: CliOption): string =>
+	option.defaultText === undefined
+		? option.description
+		: `${option.description} (default: ${option.defaultText})`;
+
+const REPEATED_OPTION_NAMES = new Set(
+	CLI_OPTIONS.filter((option) => option.array === true).map(
+		(option) => option.name,
+	),
+);
+
+/**
+ * Repeated options are parsed as arrays by yargs, which turns a bare `--env`
+ * into an empty array instead of reporting the missing value.
+ */
+const missingValueOption = (argv: string[]): string | null => {
+	for (let index = 0; index < argv.length; index += 1) {
+		const arg = argv[index];
+		if (arg === '--') {
+			break;
+		}
+		if (!arg.startsWith('--') || arg.includes('=')) {
+			continue;
+		}
+		const name = arg.slice(2);
+		if (!REPEATED_OPTION_NAMES.has(name)) {
+			continue;
+		}
+		const next = argv[index + 1];
+		if (next === undefined || next.startsWith('-')) {
+			return name;
+		}
+	}
+	return null;
+};
+
+const configureCli = (argv: string[]) => {
+	const missing = missingValueOption(argv);
+	if (missing !== null) {
+		throw new Error(`Missing value for --${missing}`);
+	}
+	const cli = yargs(argv)
+		.scriptName('smokehouse')
+		.usage(
+			[
+				'smokehouse — clean-room smoke tests for npm packages',
+				'',
+				'Usage: smokehouse [options]',
+				...CLI_COMMANDS.map(
+					(command) => `       smokehouse ${commandLabel(command)}`,
+				),
+			].join('\n'),
+		)
+		.epilog(renderCommandsHelp())
+		// `--help`/`--version` are plain options from the spec below, so parsing
+		// and output stay under our control (`exitProcess(false)`).
+		.help(false)
+		.version(false)
+		.exitProcess(false)
+		.parserConfiguration({
+			// `--no-output`/`--no-cache` are option names, not negated flags.
+			'boolean-negation': false,
+			'camel-case-expansion': false,
+			'parse-positional-numbers': false,
+		})
+		.fail((message: string, error: unknown): never => {
+			throw error instanceof Error ? error : new Error(message);
+		});
+	for (const option of CLI_OPTIONS) {
+		cli.option(option.name, {
+			describe: optionDescribe(option),
+			type: option.placeholder === undefined ? 'boolean' : 'string',
+			...(option.short === undefined ? {} : { alias: option.short }),
+		});
+		if (option.array === true) {
+			cli.array(option.name);
+		}
+	}
+	return cli;
+};
+
+type ConfiguredCli = ReturnType<typeof configureCli>;
+
+const KNOWN_OPTION_KEYS = new Set<string>(
+	CLI_OPTIONS.flatMap((option) =>
+		option.short === undefined
+			? [option.name]
+			: [option.name, option.short],
+	),
+);
+
+const unknownFlagToken = (key: string): string =>
+	key.length === 1 ? `-${key}` : `--${key}`;
+
+const rawText = (raw: Record<string, unknown>, key: string): string | null => {
+	const value = raw[key];
+	return typeof value === 'string' ? value : null;
+};
+
+const rawFlag = (raw: Record<string, unknown>, key: string): boolean =>
+	raw[key] === true;
+
+const rawValues = (raw: Record<string, unknown>, key: string): unknown[] => {
+	const value = raw[key];
+	if (value === undefined) {
+		return [];
+	}
+	return Array.isArray(value) ? value : [value];
+};
+
+const readEnvFiles = (raw: Record<string, unknown>): string[] => {
+	const files: string[] = [];
+	for (const value of rawValues(raw, 'env-files')) {
+		if (typeof value !== 'string' || value.length === 0) {
+			throw new Error('Missing value for --env-files');
+		}
+		files.push(value);
+	}
+	return files;
+};
+
+const readEnvAssignments = (
+	raw: Record<string, unknown>,
+): CliEnvAssignment[] => {
+	const assignments: CliEnvAssignment[] = [];
+	for (const value of rawValues(raw, 'env')) {
+		if (typeof value !== 'string' || value.length === 0) {
+			throw new Error('Missing value for --env');
+		}
+		const separator = value.indexOf('=');
+		const name = separator === -1 ? value : value.slice(0, separator);
+		if (!ENV_NAME_PATTERN.test(name)) {
+			throw new Error(`Invalid --env variable name: ${name}`);
+		}
+		assignments.push({
+			name,
+			value: separator === -1 ? null : value.slice(separator + 1),
+		});
+	}
+	return assignments;
+};
+
+const readCliOptions = (cli: ConfiguredCli): CliOptions => {
 	// The CLI embeds no filesystem locations: path defaults (`SMOKE_SRC`,
 	// `SMOKE_OUT`, `SMOKE_RUNS`, cwd, `<src>/.smokehouse/out`, tmpdir) are
 	// resolved by the facade so host and container-image behavior stay aligned.
+	const raw = cli.parseSync() as unknown as Record<string, unknown>;
+	for (const key of Object.keys(raw)) {
+		if (key !== '_' && key !== '$0' && !KNOWN_OPTION_KEYS.has(key)) {
+			throw new Error(`Unknown argument: ${unknownFlagToken(key)}`);
+		}
+	}
 	const options: CliOptions = {
 		command: 'run',
 		completionShell: null,
-		configPath: null,
-		configSpecified: false,
-		srcDir: null,
-		outDir: null,
-		runsDir: null,
-		keepRuns: false,
-		taskFilter: null,
-		noCache: false,
-		noOutput: false,
-		flushCache: false,
-		debug: false,
-		envFiles: [],
-		env: [],
-		version: false,
-		help: false,
+		configPath: rawText(raw, 'config'),
+		configSpecified: Object.hasOwn(raw, 'config'),
+		srcDir: rawText(raw, 'src'),
+		outDir: rawText(raw, 'out'),
+		runsDir: rawText(raw, 'runs'),
+		keepRuns: rawFlag(raw, 'keep'),
+		taskFilter: rawText(raw, 'task'),
+		noCache: rawFlag(raw, 'no-cache'),
+		noOutput: rawFlag(raw, 'no-output'),
+		flushCache: rawFlag(raw, 'flush-cache'),
+		debug: rawFlag(raw, 'debug'),
+		envFiles: readEnvFiles(raw),
+		env: readEnvAssignments(raw),
+		version: rawFlag(raw, 'version'),
+		help: rawFlag(raw, 'help'),
 	};
-	const positionals: string[] = [];
-	for (let index = 0; index < argv.length; index += 1) {
-		const arg = argv[index];
-		switch (arg) {
-			case '-h':
-			case '--help':
-				options.help = true;
-				break;
-			case '-v':
-			case '--version':
-				options.version = true;
-				break;
-			case '--config': {
-				const value = argv[++index];
-				if (value !== undefined) {
-					options.configPath = value;
-				}
-				options.configSpecified = true;
-				break;
-			}
-			case '--src':
-				options.srcDir = argv[++index] ?? options.srcDir;
-				break;
-			case '--out':
-				options.outDir = argv[++index] ?? options.outDir;
-				break;
-			case '--no-output':
-				options.noOutput = true;
-				break;
-			case '--runs':
-				options.runsDir = argv[++index] ?? options.runsDir;
-				break;
-			case '--keep':
-				options.keepRuns = true;
-				break;
-			case '--task':
-				options.taskFilter = argv[++index] ?? null;
-				break;
-			case '--no-cache':
-				options.noCache = true;
-				break;
-			case '--flush-cache':
-				options.flushCache = true;
-				break;
-			case '--debug':
-				options.debug = true;
-				break;
-			case '--env-files': {
-				const value = argv[++index];
-				if (value === undefined) {
-					throw new Error('Missing value for --env-files');
-				}
-				options.envFiles.push(value);
-				break;
-			}
-			case '--env': {
-				const raw = argv[++index];
-				if (raw === undefined) {
-					throw new Error('Missing value for --env');
-				}
-				const separator = raw.indexOf('=');
-				const name = separator === -1 ? raw : raw.slice(0, separator);
-				if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-					throw new Error(`Invalid --env variable name: ${name}`);
-				}
-				options.env.push({
-					name,
-					value: separator === -1 ? null : raw.slice(separator + 1),
-				});
-				break;
-			}
-			default:
-				if (arg.startsWith('-')) {
-					throw new Error(`Unknown argument: ${String(arg)}`);
-				}
-				positionals.push(arg);
-		}
-	}
 	if (options.noOutput && options.outDir !== null) {
 		throw new Error('--no-output cannot be combined with --out');
 	}
+	const positionals = Array.isArray(raw._)
+		? raw._.map((value) => String(value))
+		: [];
 	if (positionals.length > 0) {
 		const [commandName, commandArg, ...rest] = positionals;
 		const command = CLI_COMMANDS.find(
@@ -163,20 +242,27 @@ export function parseCliArgs(argv: string[]): CliOptions {
 			command.name === COMPLETION_COMMAND ? (commandArg ?? null) : null;
 	}
 	return options;
+};
+
+export function parseCliArgs(argv: string[]): CliOptions {
+	return readCliOptions(configureCli(argv));
 }
 
 export async function main(
 	argv: string[],
 	env: Record<string, string | undefined> = process.env,
-	readVersion: () => string = () => readPackageVersion(),
+	readVersion: () => string = () => PACKAGE_VERSION,
 ): Promise<number> {
-	const options = parseCliArgs(argv);
+	const cli = configureCli(argv);
+	const options = readCliOptions(cli);
 	if (options.version) {
 		console.log(readVersion());
 		return 0;
 	}
 	if (options.help) {
-		console.log(renderHelp());
+		cli.showHelp((text: string) => {
+			console.log(text);
+		});
 		return 0;
 	}
 	if (options.command === 'completion') {

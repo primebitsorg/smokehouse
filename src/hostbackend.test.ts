@@ -46,7 +46,7 @@ const missing = (command: string): CommandResult => ({
 });
 
 describe('HostBackend — checkAvailability', () => {
-	it('reports available when fnm, bash and tar are on PATH', async () => {
+	it('reports available when fnm and bash are on PATH', async () => {
 		const { backend, runner } = createHarness(() => ok());
 
 		await expect(backend.checkAvailability()).resolves.toEqual({
@@ -55,7 +55,6 @@ describe('HostBackend — checkAvailability', () => {
 		expect(runner.calls.map((call) => call.command)).toEqual([
 			'fnm',
 			'bash',
-			'tar',
 		]);
 		for (const call of runner.calls) {
 			expect(call.args).toEqual(['--version']);
@@ -76,12 +75,12 @@ describe('HostBackend — checkAvailability', () => {
 			available: false,
 			reason: 'fnm was not found on PATH (required to install Node.js versions)',
 			install:
-				'https://github.com/Schniz/fnm#installation — also needs Node.js 22+, bash and tar.',
+				'https://github.com/Schniz/fnm#installation — also needs Node.js 22.12+ and bash.',
 		});
 		expect(runner.calls.map((call) => call.command)).toEqual(['fnm']);
 	});
 
-	it('reports missing bash and tar with their requirement', async () => {
+	it('reports a missing bash with its requirement', async () => {
 		const missingBash = createHarness((command) =>
 			command === 'bash' ? missing('bash') : ok(),
 		);
@@ -89,18 +88,7 @@ describe('HostBackend — checkAvailability', () => {
 			available: false,
 			reason: 'bash was not found on PATH (required to run shell steps)',
 			install:
-				'https://github.com/Schniz/fnm#installation — also needs Node.js 22+, bash and tar.',
-		});
-
-		const missingTar = createHarness((command) =>
-			command === 'tar' ? missing('tar') : ok(),
-		);
-		await expect(missingTar.backend.checkAvailability()).resolves.toEqual({
-			available: false,
-			reason:
-				'tar was not found on PATH (required to read stub package tarballs)',
-			install:
-				'https://github.com/Schniz/fnm#installation — also needs Node.js 22+, bash and tar.',
+				'https://github.com/Schniz/fnm#installation — also needs Node.js 22.12+ and bash.',
 		});
 	});
 
@@ -127,7 +115,6 @@ describe('HostBackend — checkAvailability', () => {
 		expect(runner.calls.map((call) => call.command)).toEqual([
 			'fnm',
 			'bash',
-			'tar',
 		]);
 	});
 

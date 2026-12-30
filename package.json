@@ -1,6 +1,6 @@
 {
 	"name": "smokehouse",
-	"version": "0.6.0",
+	"version": "0.7.0",
 	"description": "Clean-room smoke tests for npm packages before publish: install your packed tarball into a fresh consumer project and run real scenarios across Node.js versions, package managers, peer dependency ranges and isolated containers.",
 	"keywords": [
 		"npm",
@@ -63,7 +63,7 @@
 		"README.md"
 	],
 	"engines": {
-		"node": ">=22"
+		"node": ">=22.12"
 	},
 	"publishConfig": {
 		"access": "public"
@@ -78,16 +78,23 @@
 	},
 	"dependencies": {
 		"dotenv": "^18.0.10",
+		"execa": "^10.2.1",
 		"jiti": "^2.7.0",
 		"mustache": "^4.2.0",
+		"picomatch": "^4.0.7",
 		"semver": "^7.8.6",
+		"strip-ansi": "^8.0.0",
+		"tar": "^8.2.3",
 		"yaml": "^2.9.1",
+		"yargs": "^18.2.1",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
 		"@types/mustache": "^4.2.6",
 		"@types/node": "^24.19.5",
+		"@types/picomatch": "^4.0.3",
 		"@types/semver": "^7.8.0",
+		"@types/yargs": "^17.0.35",
 		"memfs": "^4.80.1",
 		"tsdown": "^0.23.13",
 		"tsx": "^4.23.18",

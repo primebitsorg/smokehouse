@@ -5,9 +5,9 @@ import {
 	HttpNodeReleaseIndex,
 	RELEASE_SCHEDULE_URL,
 	resolveNodeVersions,
-	type JsonFetcher,
 	type NodeRelease,
 } from './nodeversions.js';
+import type { JsonFetcher } from './registry.js';
 
 const RELEASES: NodeRelease[] = [
 	{

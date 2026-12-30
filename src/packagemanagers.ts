@@ -3,6 +3,7 @@ import semver from 'semver';
 
 import type { PackageManagerName, PackageManagerSpec } from './config.js';
 import type { NodeRelease } from './nodeversions.js';
+import { fetchPackumentVersions, type JsonFetcher } from './registry.js';
 
 export type PackageManagerRegistryName = Exclude<PackageManagerName, 'npm'>;
 
@@ -25,42 +26,15 @@ export interface PackageManagerVersionIndex {
 	list(name: PackageManagerRegistryName): Promise<PackageManagerRelease[]>;
 }
 
-export type JsonFetcher = (
-	url: string,
-	headers?: Record<string, string>,
-) => Promise<unknown>;
-
 export const REGISTRY_PACKAGES: Record<PackageManagerRegistryName, string> = {
 	pnpm: 'pnpm',
 	yarn: '@yarnpkg/cli-dist',
 };
 
-export const fetchJson: JsonFetcher = async (url, headers) => {
-	const response = await fetch(
-		url,
-		headers === undefined ? undefined : { headers },
-	);
-	if (!response.ok) {
-		throw new Error(`GET ${url} failed with status ${response.status}`);
-	}
-	return response.json();
-};
-
 const parsePackument = (
-	payload: unknown,
+	versions: Record<string, unknown>,
 	name: PackageManagerRegistryName,
 ): PackageManagerRelease[] => {
-	if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
-		throw new Error(`Unexpected ${name} registry metadata format`);
-	}
-	const versions = (payload as { versions?: unknown }).versions;
-	if (
-		typeof versions !== 'object' ||
-		versions === null ||
-		Array.isArray(versions)
-	) {
-		throw new Error(`Unexpected ${name} registry metadata format`);
-	}
 	const releases: PackageManagerRelease[] = [];
 	for (const [version, value] of Object.entries(versions)) {
 		if (semver.valid(version) === null || typeof value !== 'object' || value === null) {
@@ -90,12 +64,11 @@ export class HttpPackageManagerVersionIndex
 	public async list(
 		name: PackageManagerRegistryName,
 	): Promise<PackageManagerRelease[]> {
-		const packageName = REGISTRY_PACKAGES[name];
-		const url = `https://registry.npmjs.org/${packageName.replace('/', '%2F')}`;
-		const payload = await this.fetchJson(url, {
-			accept: 'application/vnd.npm.install-v1+json',
-		});
-		return parsePackument(payload, name);
+		const versions = await fetchPackumentVersions(
+			this.fetchJson,
+			REGISTRY_PACKAGES[name],
+		);
+		return parsePackument(versions, name);
 	}
 }
 

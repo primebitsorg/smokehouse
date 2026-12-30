@@ -572,8 +572,8 @@ Duplicate names inside one list are an error.
 4. Backend preparation per effective backend config (host backend): ensure every resolved
    Node version once, deduplicated across that group's runs (`fnm install <version>`), then
    provision each required pnpm/Yarn version once into the PM prefix directory.
-5. Resolve the global stub packages: read identity (`tar -xOzf <tgz> package/package.json` →
-   `name`, `version`), fail on missing/invalid tarballs.
+5. Resolve the global stub packages: read identity (`package/package.json` from the tarball
+   bytes via the `tar` package → `name`, `version`), fail on missing/invalid tarballs.
 6. For each run, in matrix order:
    1. **Fresh run temp directory** — `<runsDir>/<slug(task)>@node<resolved version>-<pm label>[-<peer slug>][-<matrix slug>]` is `rm -rf`'d and created with its `workdir/`; `stubs/`, `global/` and `logs/` are created as needed. `workdir/` is the copy of the target; `packages[].file` is an abstract source materialized into `stubs/`; the whole directory is removed after the run unless `--keep`.
    2. **Copy example** — if `task.dir` is set, its contents are copied into `workdir/`,
@@ -707,9 +707,11 @@ The npm package exposes a curated, side-effect-free root entry built by `tsdown`
 a devDependency; build-time Node `^22.18 || ^24.11 || >=26`). `dist/` contains only bundled entries,
 not per-source modules: `index.js` (ESM) + `index.d.ts`, `index.cjs` (CJS) + `index.d.cts`,
 `cli.js` (ESM bin with shebang) and `reaper.js` (ESM worker spawned by `launchReaper`). Runtime
-`dependencies` stay external (all are CJS/ESM-loadable: `zod`, `yaml`, `dotenv`, `mustache`,
-`semver`). `exports["."]` maps `import` to `index.js`/`index.d.ts` and `require` to
-`index.cjs`/`index.d.cts`, with `main`/`module`/`types` fallbacks; runtime Node.js >= 22.
+`dependencies` stay external (`zod`, `yaml`, `dotenv`, `mustache`, `semver`, `picomatch`);
+the ESM-only ones (`execa`, `strip-ansi`, `tar`) are inlined via `deps.alwaysBundle` because
+Node's `require(esm)` namespace differs from bundler ESM-to-CJS interop.
+`exports["."]` maps `import` to `index.js`/`index.d.ts` and `require` to
+`index.cjs`/`index.d.cts`, with `main`/`module`/`types` fallbacks; runtime Node.js >= 22.12.
 
 - `src/facade.ts` owns `runSmokehouse(options)`: it resolves the config input (`config` |
   `manifest` | `configPath`/`srcDir`), loads env sources/variables, applies `task` filtering and
@@ -758,24 +760,25 @@ not per-source modules: `index.js` (ESM) + `index.d.ts`, `index.cjs` (CJS) + `in
 | `nodeversions.ts`     | Fetch Node release index/schedule; resolve `lts`/`latest`/numeric specs to concrete versions with dedupe                                                  |
 | `packagemanagers.ts`  | Fetch pnpm/Yarn registry metadata; resolve PM versions per Node against `engines.node`; binary paths                                                      |
 | `peers.ts`            | Fetch peer package versions; resolve ranges into peer combinations; labels/slugs                                                                          |
+| `registry.ts`         | npm registry client: shared JSON fetch and validated packument `versions` lookup                                                                          |
 | `template.ts`         | Shared mustache template engine: token validation, multi-namespace `${{ env.* }}`/`${{ vars.* }}`/`${{ matrix.* }}` checks + strict rendering, hints, `$${{` escaping |
 | `matrix.ts`           | Resolve custom matrix combinations; matrix template wrappers; matrix labels/slugs/env                                                                     |
 | `assertions.ts`       | Evaluate `expect` expression trees (`exitCode` leaf, `stream` modifier); normalize per-stream output (ANSI/CRLF); full transcript accumulation           |
-| `artifacts.ts`        | Read stub identity from tarballs; resolve/merge stub sets                                                                                                 |
+| `artifacts.ts`        | Read stub identity from tarball bytes (`tar` package); resolve/merge stub sets                                                                                                 |
 | `nodevm.ts`           | fnm wrapper: `ensure(version)` (deduped installs), `exec(version, cmd, args, opts)`                                                                       |
-| `command.ts`          | `SpawnCommandRunner`: process-group spawn, timeout kill, output streaming                                                                                 |
+| `command.ts`          | `SpawnCommandRunner` over `execa`: timeout, cancel, force-kill grace, descendant kill, output streaming                                                  |
 | `fs.ts`               | `WorkspaceFs` adapter over `node:fs` (+ `copyDir` with include filter; ancestor-walking `mkdirp` avoids Node's recursive-mkdir hang on pseudo filesystems) |
-| `globs.ts`            | `dir` copy exclude matcher: minimal glob compiler (`*`, `?`, `**`, name-at-any-depth, dir-only) and built-in `DEFAULT_COPY_EXCLUDE`                      |
+| `globs.ts`            | `dir` copy exclude matcher over `picomatch` (`*`, `?`, `**`, name-at-any-depth, dir-only) and built-in `DEFAULT_COPY_EXCLUDE`                             |
 | `workspace.ts`        | Run env construction, stub materialization/injection into `package.json`, `npm install`/script/command runners, failure log, artifact collection, cleanup |
 | `runner.ts`           | Orchestration: resolve stubs, resolve effective backends, group/prepare/schedule runs with concurrency, collect outcomes, provenance, summary             |
 | `facade.ts`           | `runSmokehouse(options)`: config discovery/loading (YAML/JSON/JS/TS), env/variable loading, task filter, real `RunnerDeps` wiring, `{ outcomes, summary, ok }` result |
 | `index.ts`            | Curated public API exports for the npm package root entry                                                                                                 |
-| `clioptions.ts`       | CLI option spec (flags, placeholders, descriptions, completion hints), CLI commands, and `--help` rendering                                               |
+| `clioptions.ts`       | CLI option spec (flags, placeholders, descriptions, array/boolean hints, completion hints), CLI commands and the `Commands:` help block                     |
 | `completions.ts`      | Render bash/zsh/fish completion scripts from the CLI option/command spec                                                                                  |
 | `schema.ts`           | Render the JSON Schema for `smokehouse.yml` from `configSchema` via `z.toJSONSchema`                                                                      |
 | `init.ts`             | Starter `smokehouse.yml` template and exclusive write (never overwrites)                                                                                  |
-| `version.ts`          | Package version read from the `package.json` beside the module (`src/` and bundled `dist/` are both one level under the package root)                    |
-| `cli.ts`              | Argument parsing, command dispatch, signal handling; delegates runs to `runSmokehouse`                                                                   |
+| `version.ts`          | Package version imported from `package.json` (inlined at build time; no runtime filesystem access)                                                       |
+| `cli.ts`              | `yargs` setup (option definitions, help, errors), command dispatch, signal handling; delegates runs to `runSmokehouse`                                   |
 | `log.ts`              | `Logger`                                                                                                                                                  |
 
 All external effects are injected through `RunnerDeps`: `WorkspaceFs`, `CommandRunner`,
