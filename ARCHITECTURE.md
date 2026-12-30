@@ -690,8 +690,9 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
   passing step (`    ✓ <matchers>`, templates expanded, `all` flattened, `anyOf`/`not` nested,
   max 3 + `+N more`; task-level `expect` prints `    ✓ task expect: …` after the last step), and
   the `PASS`/`FAIL <label> (Ns)` result. Three levels: `compact` (default, above), `verbose`
-  (streams every chunk guttered `    │ <line>`, line-buffered across chunks, and keeps the
-  checks instead of the preview) and `quiet` (no per-run output at all — only `Summary:` and its
+  (streams every chunk guttered `    │ <line>`, line-buffered across chunks and closing its
+  pending last line at every step boundary, and keeps the checks instead of the preview) and
+  `quiet` (no per-run output at all — only `Summary:` and its
   `Failed:` index; warnings and `--debug` lines print). The level resolves per scope:
   CLI/`SMOKE_LOG` (`--log`/`--quiet`/`--verbose`) → step `log:` → task `log:` → global `log:` →
   `compact`; the invocation level overrides every manifest layer in both directions (facade

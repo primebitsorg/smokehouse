@@ -749,7 +749,9 @@ The default log is **compact**, one block per run:
 ### Log levels
 
 Three levels control the run log: **`compact`** (the default above), **`verbose`** (stream every
-step's output in full, keep the `✓` checks) and **`quiet`** (no per-run output at all: only the
+step's output in full, keep the `✓` checks — a step's pending last line is closed before the next
+`  $ ` echo, so output without a trailing newline never bleeds into the next step) and
+**`quiet`** (no per-run output at all: only the
 `Summary:` line and its `Failed:` index — warnings and `--debug` lines still print). Failure
 blocks are printed at `compact`/`verbose`; a quiet run reports failures through the summary
 index (location, reason, transcript path).

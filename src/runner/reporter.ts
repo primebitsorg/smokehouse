@@ -248,6 +248,18 @@ export const createRunReporter = (options: RunReporterOptions): RunReporter => {
 		}
 	};
 
+	// A step boundary closes the pending last line: output that never ended with
+	// a newline would otherwise merge with the next step's first line or print
+	// after the run's later lines (`artifacts:`, `PASS`/`FAIL`).
+	const flushTagCarries = (tag: string | null): void => {
+		const prefix = carryPrefix(tag);
+		for (const key of [...carries.keys()]) {
+			if (key.startsWith(prefix)) {
+				flushCarry(key, tag);
+			}
+		}
+	};
+
 	return {
 		runStart: (label, level) => {
 			if (levelOf(level) === 'quiet') {
@@ -257,10 +269,11 @@ export const createRunReporter = (options: RunReporterOptions): RunReporter => {
 			log.line(colors.dim(`==> ${label}`));
 		},
 		step: (command, lineOptions = {}) => {
+			const tag = lineOptions.tag ?? null;
+			flushTagCarries(tag);
 			if (levelOf(lineOptions.level) === 'quiet') {
 				return;
 			}
-			const tag = lineOptions.tag ?? null;
 			log.line(
 				colors.dim(tag === null ? `  $ ${command}` : `${tag} $ ${command}`),
 			);
@@ -286,11 +299,12 @@ export const createRunReporter = (options: RunReporterOptions): RunReporter => {
 			}
 		},
 		stepResult: (event) => {
+			const tag = event.tag ?? null;
+			flushTagCarries(tag);
 			const level = levelOf(event.level);
 			if (level === 'quiet') {
 				return;
 			}
-			const tag = event.tag ?? null;
 			if (level === 'compact') {
 				const preview = previewText(event.output);
 				if (preview !== null) {
@@ -303,10 +317,11 @@ export const createRunReporter = (options: RunReporterOptions): RunReporter => {
 			}
 		},
 		taskResult: (checks, lineOptions = {}) => {
+			const tag = lineOptions.tag ?? null;
+			flushTagCarries(tag);
 			if (levelOf(lineOptions.level) === 'quiet') {
 				return;
 			}
-			const tag = lineOptions.tag ?? null;
 			const text = checksText(checks);
 			if (text !== null) {
 				log.line(detailLine('✓', `task expect: ${text}`, tag, colors));
@@ -314,12 +329,7 @@ export const createRunReporter = (options: RunReporterOptions): RunReporter => {
 		},
 		runEnd: (event) => {
 			const tag = event.tag ?? null;
-			const prefix = carryPrefix(tag);
-			for (const key of [...carries.keys()]) {
-				if (key.startsWith(prefix)) {
-					flushCarry(key, tag);
-				}
-			}
+			flushTagCarries(tag);
 			if (levelOf(event.level) === 'quiet') {
 				return;
 			}
