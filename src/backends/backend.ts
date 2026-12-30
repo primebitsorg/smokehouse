@@ -9,6 +9,8 @@ import type { ResolvedPackageManager } from '../toolchain/packagemanagers';
 import type { ResolvedPeer } from '../toolchain/peers';
 import type { EffectiveBackend } from './policy';
 import type { ResolvedVariables } from '../config/variables';
+import type { RunFailureInfo } from '../runner/failure';
+import type { RunReporter } from '../runner/reporter';
 
 export type BackendKind = 'host' | 'container';
 export type BackendRuntime = 'host' | 'podman' | 'docker';
@@ -55,6 +57,8 @@ export type BackendProvenance = {
 export type RunResult = {
 	ok: boolean;
 	error: string | null;
+	/** Structured failure details for the reporter; null when the run passed or was not structured. */
+	failure: RunFailureInfo | null;
 	provenance: BackendProvenance;
 };
 
@@ -66,6 +70,10 @@ export type BackendPrepareOptions = {
 export type BackendExecuteOptions = {
 	signal?: AbortSignal;
 	log: Logger;
+	/** Output reporter shared by the invocation; backends build a compact one over `log` when omitted. */
+	reporter?: RunReporter;
+	/** Short run tag used for verbose output when runs execute concurrently. */
+	runTag?: string | null;
 };
 
 export interface RunnerBackend {

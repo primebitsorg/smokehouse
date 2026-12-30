@@ -55,6 +55,16 @@ export type { ConfigModuleLoader, ConfigFormat } from './config/configloader';
 export { ConfigError } from './system/errors';
 
 export { formatSummary, runSmoke, type RunOutcome } from './runner/runner';
+export type {
+	RunFailureInfo,
+	RunFailureStep,
+	RunStepKind,
+} from './runner/failure';
+export type {
+	RunEndEvent,
+	RunReporter,
+	RunReporterOptions,
+} from './runner/reporter';
 
 export {
 	createBackendFactory,

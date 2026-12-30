@@ -66,6 +66,7 @@ import {
 	defaultIsProcessAlive,
 } from '../session/session';
 import { saveFailureLog, slugify } from '../runner/workspace';
+import { describeRunFailure } from '../runner/failure';
 
 export type BackendFactoryOptions = {
 	createContainerRuntime?: ContainerRuntimeFactory;
@@ -972,16 +973,22 @@ export class ContainerBackend implements RunnerBackend {
 			keepRuns: this.context.keepRuns,
 			signal: options.signal,
 			debug: this.context.debug,
+			configPath: this.context.configPath ?? null,
 		};
 		const ctx = createRunContext(
 			runDeps,
-			options.log,
+			{
+				log: options.log,
+				reporter: options.reporter,
+				runTag: options.runTag ?? null,
+			},
 			containerRequest,
 			runPaths,
 		);
 		const operationOptions = this.operationOptions(options.signal);
 		const runDebug = `run ${request.runSlug}`;
 		let failure: unknown = null;
+		let transcriptPath: string | null = null;
 		try {
 			await prepareRunWorkspace(ctx);
 			await this.debug.step(`${runDebug}: prepare run dirs`, async () => {
@@ -1038,7 +1045,7 @@ export class ContainerBackend implements RunnerBackend {
 			}
 			if (lifecycleFailure !== null) {
 				failure = lifecycleFailure;
-				await saveFailureLog(ctx);
+				transcriptPath = await saveFailureLog(ctx);
 			}
 			await this.collectArtifacts(ctx, id);
 			if (this.context.keepRuns) {
@@ -1073,7 +1080,19 @@ export class ContainerBackend implements RunnerBackend {
 				: failure instanceof Error
 					? failure.message
 					: String(failure);
-		return { ok: error === null, error, provenance: this.provenance };
+		return {
+			ok: error === null,
+			error,
+			failure:
+				failure === null
+					? null
+					: describeRunFailure(failure, {
+							configPath: ctx.deps.configPath ?? null,
+							taskName: ctx.task.name,
+							transcriptPath,
+						}),
+			provenance: this.provenance,
+		};
 	}
 
 	private containerName(runSlug: string): string {

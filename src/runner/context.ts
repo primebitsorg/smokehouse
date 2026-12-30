@@ -15,6 +15,7 @@ import type { PeerVersionIndex, ResolvedPeer } from '../toolchain/peers';
 import type { NodeReleaseIndex } from '../toolchain/nodeversions';
 import type { NodeVersionManager } from '../toolchain/nodevm';
 import type { ConfigVariables, ResolvedVariables } from '../config/variables';
+import type { RunReporter } from './reporter';
 
 export type RunnerPaths = {
 	srcDir: string;
@@ -34,6 +35,8 @@ export type RunDeps = {
 	signal?: AbortSignal;
 	/** Verbose timing logger (`--debug`); no-op when omitted. */
 	debug?: Debug;
+	/** Manifest file the runs came from; null/omitted when unknown (inline config). */
+	configPath?: string | null;
 };
 
 export type RunnerDeps = RunDeps & {
@@ -46,6 +49,8 @@ export type RunnerDeps = RunDeps & {
 	now: () => number;
 	/** Resolved per-task `vars` / forwarded `env` maps (defaults to empty maps). */
 	variables?: ConfigVariables;
+	/** Output reporter; a compact plain reporter over `log` is built when omitted. */
+	reporter?: RunReporter;
 };
 
 export type RunExecPaths = {
@@ -81,5 +86,8 @@ export type RunContext = {
 	env: Record<string, string | undefined>;
 	variables: ResolvedVariables;
 	log: Logger;
+	reporter: RunReporter;
+	/** Short run tag used for verbose output when runs execute concurrently. */
+	runTag: string | null;
 	packages: ResolvedPackage[];
 };

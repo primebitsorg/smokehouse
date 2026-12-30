@@ -76,6 +76,10 @@ the example's own scripts must work in its directory without smokehouse.
   status and stream in `expect:` (`exitCode: 1` plus `contains: …` with `stream: stderr`) instead
   of `sh -c '… 2>&1; echo exit:$?'` glue, and bare checks use `expect: { exitCode: 0 }` instead
   of `&& echo <marker>`. Manifests must read like specifications.
+- **Nested smokehouse output is compact by default.** A self-test that asserts the *printed step
+  output* of a nested `smokehouse` invocation passes `--verbose` to that invocation (the guttered
+  `    │ <line>` form); assertions on the compact shape (step echoes, `PASS`/`FAIL` lines, failure
+  block fields, `Failed:` index) run without the flag.
 
 ## Runner constraints that shape examples
 

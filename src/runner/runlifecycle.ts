@@ -21,6 +21,8 @@ import type {
 import type { Logger } from '../system/log';
 import { matrixPathSuffix, type MatrixValue } from '../config/matrix';
 import { peerPathSuffix, type ResolvedPeer } from '../toolchain/peers';
+import { RunStepFailure, type RunFailureStep } from './failure';
+import { createRunReporter, type RunReporter } from './reporter';
 import {
 	cleanupWorkspace,
 	copyExample,
@@ -32,6 +34,7 @@ import {
 	runStep,
 	slugify,
 	type StepExecution,
+	type StepLocation,
 } from './workspace';
 
 export const formatRunSlug = (
@@ -77,9 +80,17 @@ export function createHostRunPaths(
 	};
 }
 
+export type RunContextOptions = {
+	log: Logger;
+	/** Output reporter shared by every run of an invocation. */
+	reporter?: RunReporter;
+	/** Short run tag for verbose output when runs execute concurrently. */
+	runTag?: string | null;
+};
+
 export function createRunContext(
 	deps: RunDeps,
-	log: Logger,
+	options: RunContextOptions,
 	request: RunRequest,
 	paths: RunPaths,
 ): RunContext {
@@ -104,7 +115,11 @@ export function createRunContext(
 		paths,
 		env,
 		variables: request.variables,
-		log,
+		log: options.log,
+		reporter:
+			options.reporter ??
+			createRunReporter({ log: options.log, verbose: false, color: false }),
+		runTag: options.runTag ?? null,
 		packages: request.packages,
 	};
 }
@@ -138,11 +153,22 @@ const evaluateStepExpect = (
 	step: StepSpec,
 	execution: StepExecution,
 	view: ExpectTemplateView,
-	pathLabel: string,
+	location: StepLocation,
 ): void => {
+	const stepInfo: RunFailureStep = {
+		kind: location.kind,
+		index: location.index,
+		command: execution.command,
+	};
 	if (step.expect === null) {
 		if (execution.exitCode !== 0) {
-			throw new Error(execution.failureMessage);
+			throw new RunStepFailure(execution.failureMessage, {
+				step: stepInfo,
+				expectPath: null,
+				stream: null,
+				exitCode: execution.exitCode,
+				output: execution.output,
+			});
 		}
 		return;
 	}
@@ -150,9 +176,21 @@ const evaluateStepExpect = (
 		exitCode: execution.exitCode,
 		...normalizeBuffers(execution.output),
 	};
-	const assertion = evaluateExpect(step.expect, target, view, pathLabel);
+	const assertion = evaluateExpect(
+		step.expect,
+		target,
+		view,
+		`${location.kind}[${location.index}].expect`,
+	);
 	if (assertion !== null) {
-		throw new Error(formatAssertionFailure(assertion));
+		throw new RunStepFailure(formatAssertionFailure(assertion), {
+			step: stepInfo,
+			expectPath: assertion.path,
+			stream: assertion.stream,
+			exitCode: execution.exitCode,
+			output: execution.output,
+			reason: assertion.message,
+		});
 	}
 };
 
@@ -179,24 +217,16 @@ export async function runSteps(
 		taskOutput.combined += output.combined;
 	};
 	for (const [index, step] of request.scripts.entries()) {
-		const execution = await runStep(ctx, step);
+		const location: StepLocation = { kind: 'scripts', index };
+		const execution = await runStep(ctx, step, location);
 		appendOutput(execution.output);
-		evaluateStepExpect(
-			step,
-			execution,
-			expectView(ctx),
-			`scripts[${index}].expect`,
-		);
+		evaluateStepExpect(step, execution, expectView(ctx), location);
 	}
 	for (const [index, step] of request.run.entries()) {
-		const execution = await runStep(ctx, step);
+		const location: StepLocation = { kind: 'run', index };
+		const execution = await runStep(ctx, step, location);
 		appendOutput(execution.output);
-		evaluateStepExpect(
-			step,
-			execution,
-			expectView(ctx),
-			`run[${index}].expect`,
-		);
+		evaluateStepExpect(step, execution, expectView(ctx), location);
 	}
 	if (ctx.task.expect !== null) {
 		const assertion = evaluateExpect(
@@ -206,7 +236,14 @@ export async function runSteps(
 			'expect',
 		);
 		if (assertion !== null) {
-			throw new Error(formatAssertionFailure(assertion));
+			throw new RunStepFailure(formatAssertionFailure(assertion), {
+				step: null,
+				expectPath: assertion.path,
+				stream: assertion.stream,
+				exitCode: null,
+				output: taskOutput,
+				reason: assertion.message,
+			});
 		}
 	}
 }

@@ -29,6 +29,7 @@ describe('parseCliArgs', () => {
 			noOutput: false,
 			flushCache: false,
 			debug: false,
+			verbose: false,
 			schema: 'remote',
 			version: false,
 			help: false,
@@ -60,6 +61,7 @@ describe('parseCliArgs', () => {
 			'--no-cache',
 			'--flush-cache',
 			'--debug',
+			'--verbose',
 		]);
 		expect(options).toMatchObject({
 			command: 'run',
@@ -73,6 +75,7 @@ describe('parseCliArgs', () => {
 			noCache: true,
 			flushCache: true,
 			debug: true,
+			verbose: true,
 		});
 	});
 
@@ -359,6 +362,7 @@ describe('parseCliArgs', () => {
 		expect(help).toContain('Usage: smokehouse [options]');
 		expect(help).toContain('Commands:');
 		expect(help).toContain('--schema');
+		expect(help).toContain('--verbose');
 		// Wrapping may split the description across lines; collapse whitespace.
 		expect(help.replace(/\s+/g, ' ')).toContain('(default: remote)');
 		expect(help).not.toContain('/mnt/smokehouse');

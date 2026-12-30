@@ -32,6 +32,7 @@ tasks:
 				skipReason: null,
 				durationMs: 1000,
 				error: null,
+				failure: null,
 				provenance: {
 					backend: 'host',
 					kind: 'host',

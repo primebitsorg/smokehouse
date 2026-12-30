@@ -1,0 +1,11 @@
+# Output-contract fixture: the step prints `output-marker` while its command
+# echo stays `output- marker`, so a compact run can assert that the printed
+# output is hidden (and a `--verbose` run that it streams guttered).
+node: 22
+
+tasks:
+  - name: output
+    run:
+      - command: printf '%s%s\n' output- marker
+        expect:
+          contains: output-marker

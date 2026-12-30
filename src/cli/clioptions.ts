@@ -85,6 +85,10 @@ export const CLI_OPTIONS: readonly CliOption[] = [
 		name: 'debug',
 		description: 'Log each intermediate step and its duration',
 	},
+	{
+		name: 'verbose',
+		description: 'Stream every step output instead of showing it only on failure',
+	},
 	// Never name a CLI option like Node's pre-scanned argv flags
 	// (`--env-file`, `--env-file-if-exists`): Node 22/24 scan the whole argv,
 	// including the script path and its arguments, and act on them before the

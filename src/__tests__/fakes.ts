@@ -333,7 +333,7 @@ export function createFakeBackendFactory(
 							options.execute === undefined
 								? { ok: true, error: null }
 								: await options.execute(request, effective);
-						return { ...result, provenance };
+						return { ...result, failure: null, provenance };
 					} finally {
 						records.active -= 1;
 					}

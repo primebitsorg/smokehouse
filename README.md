@@ -211,8 +211,9 @@ output entirely: no output directory is created or written, `$SMOKE_OUT` becomes
 directory inside the run workspace (retained only with `--keep`), and failed-run transcripts are
 saved only in that workspace's `logs/` directory. Pass `--debug` to log every intermediate step
 with its duration (config load, index fetches, backend probes, image pull/provisioning, container
-create/copy/start/kill/remove, per-run workspace/steps/artifacts) — the `debug: <label> (<n>ms)`
-lines show where time is spent.
+create/copy/start/remove, per-run workspace/steps/artifacts) — the `debug: <label> (<n>ms)`
+lines show where time is spent. Passing runs stay quiet by default; add `--verbose` to stream
+every step's output guttered instead of showing it only in failure blocks.
 
 The host backend needs Node.js 22.12+ and `fnm` on `PATH`. The `container` backend additionally
 needs a host/CI-side rootless Podman (or explicit `runtime: docker`) — see
@@ -259,12 +260,14 @@ process.exitCode = result.ok ? 0 : 1;
 `<srcDir>/smoke.config.yml`), accepts raw YAML via `manifest` or a validated `SmokeConfig` via
 `config`, resolves env files and templates, filters by `task` and runs the matrix. It returns
 `{ outcomes, summary, ok }`; `outcomes` are plain JSON-serializable `RunOutcome` objects (task,
-node, package manager, peers, matrix, `skipped`, `durationMs`, `error`, `provenance`). Options
-also include `outDir`, `runsDir`, `keep`, `noCache`, `flushCache`, `env` (ambient/base
-environment), `envFiles`, `envAssignments`, `signal`, `log` (logger or callback; default
-`console.log`), `backends`, `backendOptions` and injectable `RunnerDeps` pieces (`fs`, `runner`,
-`nodevm`, `nodeReleases`, `packageManagerVersions`, `peerVersions`, `availableParallelism`,
-`now`).
+node, package manager, peers, matrix, `skipped`, `durationMs`, `error`, `failure`, `provenance`)
+where `failure` carries the structured failure details the failure block is rendered from.
+Options also include `outDir`, `runsDir`, `keep`, `noCache`, `flushCache`, `verbose` (stream
+step output instead of showing it only on failure), `env` (ambient/base
+environment), `envFiles`, `envAssignments`, `signal`, `log` (logger or callback; default one
+line per call on `console.log`), `backends`, `backendOptions` and injectable `RunnerDeps`
+pieces (`fs`, `runner`, `nodevm`, `nodeReleases`, `packageManagerVersions`, `peerVersions`,
+`availableParallelism`, `now`).
 
 - **Config and helpers:** `defineConfig` (typing-only identity helper for JS/TS configs),
   `loadConfig(source)` (YAML source), `ConfigError`, `formatSummary(outcomes)`,
@@ -700,16 +703,50 @@ into nested Podman (`docker save ... | podman load`).
 ## Output
 
 ```
+backend: host (auto-selected)
+
 ==> cli @ node v22.20.0 (Jod) · npm@10.9.2
-$ prettier --check input.md
+  $ prettier --check input.md
 PASS cli @ node v22.20.0 (Jod) · npm@10.9.2 (0.4s)
-==> react @ node v22.20.0 (Jod) · pnpm@12.31.0
-$ npm run test:e2e
-FAIL react @ node v22.20.0 (Jod) · pnpm@12.31.0 (30.0s): npm run test:e2e failed (exit code 1)
-Summary: 1 passed, 1 failed (of 2)
 ```
 
-Exit code is `1` when any run failed, `0` otherwise. A failed run never stops the remaining runs.
+The default log is **compact**: one `==> <label>` header per run, a `  $ <command>` echo per
+step and one `PASS`/`FAIL` result line. Command output is still captured for `expect`
+assertions and the failure transcript — it is just not printed. Pass `--verbose` to stream
+every step's output guttered (`    │ <line>`); with `concurrency > 1` those lines carry a run
+tag (`[<task>@node<version>] │ …`) so interleaved runs stay attributable.
+
+A failed run prints a failure block under its `FAIL` line: the manifest location, the step
+command, the failing assertion (or the exit code), an excerpt of the relevant stream (head 7,
+`… N lines omitted`, tail 7) and the transcript path:
+
+```
+FAIL react @ node v22.20.0 (Jod) · pnpm@12.31.0 (30.0s)
+  config:     smoke.config.yml — tasks[react].scripts[1]
+  step:       npm run test:e2e
+  exit code:  1 (expected 0)
+  stderr:
+    │ Error: Timed out 30000ms waiting for expect(locator).toBeVisible()
+    │ … 138 lines omitted
+  transcript: /out/react@node22.20.0-pnpm/smokehouse.log
+```
+
+The excerpt is truncated; the full normalized transcript stays in `smokehouse.log` (run
+workspace `logs/` dir and `$SMOKE_OUT/<slug>/`). The final summary keeps its counts line and
+lists failures once after it:
+
+```
+Summary: 11 passed, 1 failed (of 12)
+
+Failed:
+  update-schema-local @ node v22.24.0 (Jod) · npm@10.9.5
+    tasks[update-schema-local].run[1] — run[1].expect.matches: output does not match /^# yaml-language-server: …/
+    transcript: /mnt/smokehouse/out/update-schema-local@node22.24.0-npm/smokehouse.log
+```
+
+`PASS` is printed green, `FAIL` red, and the header/step echo/gutter dim — only when stdout is
+a TTY and `NO_COLOR` is unset; non-TTY output and custom `log` sinks stay plain text. Exit code
+is `1` when any run failed, `0` otherwise. A failed run never stops the remaining runs.
 
 ## Caching
 

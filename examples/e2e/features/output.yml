@@ -1,0 +1,41 @@
+# Output contract: the compact default keeps passing step output out of the
+# log, `--verbose` streams it guttered, and a failing run prints a structured
+# failure block with the config location, step, exit code, excerpt and the
+# transcript path after the failure.
+node: 22
+
+tasks:
+  - name: compact-output
+    run:
+      - command: smokehouse --config "$SMOKE_SRC/e2e/features/fixtures/output/smoke.config.yml" --src "$SMOKE_SRC/e2e/features/fixtures/output" --out "$SMOKE_WORK/output-out" --runs "$SMOKE_WORK/output-runs"
+        expect:
+          all:
+            - contains: "==> output @ node v22"
+            - contains: "  $ printf '%s%s\\n' output- marker"
+            - contains: "PASS output @ node v22"
+            - notContains: "output-marker"
+      - command: smokehouse --verbose --config "$SMOKE_SRC/e2e/features/fixtures/output/smoke.config.yml" --src "$SMOKE_SRC/e2e/features/fixtures/output" --out "$SMOKE_WORK/output-out" --runs "$SMOKE_WORK/output-runs"
+        expect:
+          all:
+            - contains: "  $ printf '%s%s\\n' output- marker"
+            - contains: "    │ output-marker"
+            - contains: "PASS output @ node v22"
+
+  - name: failure-block
+    run:
+      - command: smokehouse --config "$SMOKE_SRC/e2e/features/fixtures/output/failing.config.yml" --src "$SMOKE_SRC/e2e/features/fixtures/output" --out "$SMOKE_WORK/output-out" --runs "$SMOKE_WORK/output-runs"
+        expect:
+          all:
+            - exitCode: 1
+            - contains: "FAIL failing @ node v22"
+            - contains: "config:     failing.config.yml — tasks[failing].run[1]"
+            - contains: "step:       sh -c 'echo block-boom >&2; exit 3'"
+            - contains: "exit code:  3 (expected 0)"
+            - contains: "  stderr:"
+            - contains: "    │ block-boom"
+            - contains: "  transcript: "
+            - contains: "failing@node"
+            - contains: "smokehouse.log"
+            - contains: "Summary: 0 passed, 1 failed (of 1)"
+            - contains: "Failed:"
+            - contains: "    tasks[failing].run[1] — Command failed (exit code 3): sh -c 'echo block-boom >&2; exit 3'"

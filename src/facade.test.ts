@@ -249,8 +249,14 @@ tasks:
 		expect(result.outcomes[0]?.error).toBe(
 			'Command failed (exit code 1): echo fail',
 		);
-		expect(result.summary).toContain('FAIL fails @ node v22.20.0');
 		expect(result.summary).toContain('Summary: 0 passed, 1 failed (of 1)');
+		expect(result.summary).toContain('Failed:');
+		expect(result.summary).toContain(
+			'  fails @ node v22.20.0 (Jod) · npm@10.9.2',
+		);
+		expect(result.summary).toContain(
+			'    tasks[fails].run[0] — Command failed (exit code 1): echo fail',
+		);
 	});
 
 	it('reports ok=false with no outcomes when the signal is already aborted', async () => {
@@ -528,7 +534,7 @@ tasks:
 
 		expect(result.ok).toBe(false);
 		expect(lines).toContain(
-			'transcript: saved to /runs/app@node22.20.0-npm/logs/smokehouse.log',
+			'  transcript: /runs/app@node22.20.0-npm/logs/smokehouse.log',
 		);
 		expect(
 			await memfs.fs.exists(
@@ -574,6 +580,31 @@ tasks:
 				),
 			),
 		).toBe(true);
+	});
+
+	it('hides step output by default and streams it when verbose is enabled', async () => {
+		const output = (call: RecordedExec): RecordedOutputChunk[] =>
+			call.command === 'bash'
+				? [{ stream: 'stdout', text: 'hi from step\n' }]
+				: [];
+		const compact = createOptions({}, { output });
+		const compactResult = await runSmokehouse({
+			...compact.options,
+			manifest: PLAIN_MANIFEST,
+		});
+		expect(compactResult.ok).toBe(true);
+		expect(compact.lines).toContain('  $ echo hi');
+		expect(compact.lines).not.toContain('    │ hi from step');
+		expect(compact.lines).not.toContain('hi from step');
+
+		const verbose = createOptions({}, { output });
+		const verboseResult = await runSmokehouse({
+			...verbose.options,
+			manifest: PLAIN_MANIFEST,
+			verbose: true,
+		});
+		expect(verboseResult.ok).toBe(true);
+		expect(verbose.lines).toContain('    │ hi from step');
 	});
 
 	it('fails with an actionable ConfigError when the output directory cannot be created', async () => {

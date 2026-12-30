@@ -6,7 +6,7 @@ node: 22
 tasks:
   - name: ts-config
     run:
-      - command: smokehouse --src "$SMOKE_SRC/e2e/features/fixtures/config-ts" --out "$SMOKE_WORK/config-out" --runs "$SMOKE_WORK/config-runs"
+      - command: smokehouse --verbose --src "$SMOKE_SRC/e2e/features/fixtures/config-ts" --out "$SMOKE_WORK/config-out" --runs "$SMOKE_WORK/config-runs"
         expect:
           all:
             - contains: "config-ts-ok"

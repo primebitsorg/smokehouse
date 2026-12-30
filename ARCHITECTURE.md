@@ -549,10 +549,12 @@ tasks:
   command executed in the run (global install, dependency install, declared scripts/run) is
   written without truncation to `<runDir>/smokehouse.log` and
   `<outDir>/<slug>@node<version>-<pm label>[-<peer slug>][-<matrix slug>]/smokehouse.log`
-  before cleanup, independent of `--keep`; a `transcript: saved to <path>` line is logged.
-  With `--no-output` only `<runDir>/logs/smokehouse.log` is written (no `<outDir>` copy) and the
-  logged path is that run-local file. Successful runs and `SKIP` outcomes do not write the file;
-  write errors warn and never mask the run error.
+  before cleanup, independent of `--keep`. `saveFailureLog` returns that path; it is printed in
+  the failure block (`transcript: <path>`, after the failure it explains) and in the `Failed:`
+  index of the summary — never before the `FAIL` line. With `--no-output` only
+  `<runDir>/logs/smokehouse.log` is written (no `<outDir>` copy) and the printed path is that
+  run-local file. Successful runs and `SKIP` outcomes do not write the file; write errors warn
+  and never mask the run error.
 
 ### Node version resolution
 
@@ -671,9 +673,14 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
     cache volume.
 - Every command runs through `fnm exec --using=<resolved version> -- <cmd> ...` with `FNM_DIR`
   and `FNM_LOGLEVEL=error`.
-- Commands run in their own process group; stdout/stderr stream into the run log unadorned
-  between the `==> <task> @ node v<version> (<codename>)` header and the matching
-  `PASS`/`FAIL` line.
+- Commands run in their own process group; stdout/stderr are captured per stream for `expect`
+  and the transcript. The run log is **compact** by default (`==> <label>` header, `  $ <command>`
+  echo per step, `PASS`/`FAIL <label> (Ns)` result); `--verbose` streams every chunk guttered
+  (`    │ <line>`, line-buffered across chunks, run tag `[<task>@node<version>]` when a group's
+  concurrency > 1); a failed run prints a failure block after its `FAIL` line (config location
+  `config: <file> — tasks[<name>].run[i]`, `step:`, `assertion:` or `exit code:`, guttered excerpt
+  head 7 + `… N lines omitted` + tail 7, `transcript:` last). Colours (`PASS` green, `FAIL` red,
+  header/step/gutter dim) only for the built-in console logger on a TTY without `NO_COLOR`.
 - No globals are injected into examples: no `smoke.done()`, no page objects, no browser
   contract. Browser tests are the example's own tooling (e.g. Playwright in its
   `devDependencies`, using the browsers baked into the image at `PLAYWRIGHT_BROWSERS_PATH`).
@@ -687,6 +694,7 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `--out <dir>` / `SMOKE_OUT`   | `<src>/.smokehouse/out`     | Writable output directory (artifacts, failure logs)   |
 | `--no-output`                 | off                         | Skip artifact collection and persistent output; `$SMOKE_OUT` is a run-local throwaway dir (wins over `SMOKE_OUT`; conflicts with `--out`) |
 | `--debug`                     | off                         | Log every intermediate step with its duration (`debug: <label> (<n>ms)`) for diagnosing slow runs |
+| `--verbose`                   | off                         | Stream every step's output guttered (`    │ <line>`) instead of showing it only in failure blocks |
 | `--runs <dir>` / `SMOKE_RUNS` | `<tmpdir>/smokehouse`       | Workspace root                                        |
 | `--keep`                      | off                         | Keep workspaces after runs                            |
 | `--task <name>`               | all                         | Run only this task                                    |
@@ -713,8 +721,10 @@ override instead of a raw `EACCES`; default backend auto-selection logs each ski
 (`backend: host unavailable: …`) before the chosen `backend: <name> (auto-selected)` line.
 
 Exit code: `0` if every run passed, `1` otherwise (config/usage errors currently also exit `1`;
-a distinct `2` is planned, see #24). Logging: per-run prefixed lines plus `PASS`/`FAIL` lines and
-a summary (`N passed, M failed (of T)`).
+a distinct `2` is planned, see #24). Logging: compact per-run output rendered by the run reporter
+(header, step echoes, `PASS`/`FAIL` line, failure block), then a summary
+(`Summary: N passed, M failed (of T)`) followed, when anything failed, by a `Failed:` index with
+each run's location, reason and transcript path.
 
 The manifest JSON Schema is generated from the validator's Zod schema and versioned by the
 package version: `prepack` runs `npm run build && npm run schema` on every pack and publish.
@@ -743,14 +753,17 @@ Node's `require(esm)` namespace differs from bundler ESM-to-CJS interop.
   wires the real `RunnerDeps` (fs, spawn, fnm, release/registry indexes, backend factory, paths,
   env, clock, parallelism, logger, signal). Every seam is injectable (`log`, `env`, `signal`,
   `backends`, `backendOptions`, `fs`, `runner`, `nodevm`, indexes, `availableParallelism`,
-  `now`). It returns `{ outcomes, summary, ok }` with JSON-serializable `RunOutcome[]`;
+  `now`, `reporter`). `verbose` builds a streaming reporter; colours default to a TTY without
+  `NO_COLOR` for the built-in console logger. It returns `{ outcomes, summary, ok }` with
+  JSON-serializable `RunOutcome[]` (`failure` carries the failure block data);
   `ok` is false when the signal is aborted. `cli.ts` only parses argv, dispatches CLI commands
   and maps the facade result/signal to the exit code.
 - `src/index.ts` is the only public surface: facade, `loadConfig`, `ConfigError`,
   `formatSummary`, defaults, schema rendering, assertion/stub helpers, extension contracts
   (`RunnerBackend`, `BackendFactory`, `BackendFactoryContext`, `RunRequest`, `RunResult`,
-  `BackendProvenance`, `ContainerRuntime`, `NodeVersionManager`, `RunDeps`/`RunnerDeps` seams)
-  and the concrete implementations needed to compose them.
+  `BackendProvenance`, `RunFailureInfo`, `RunReporter`, `ContainerRuntime`,
+  `NodeVersionManager`, `RunDeps`/`RunnerDeps` seams) and the concrete implementations needed
+  to compose them.
 - Extension contracts are experimental until 1.0; internal modules (workspace, session, reaper,
   run lifecycle, CLI wiring) are never re-exported, and deep imports are blocked by the
   `exports` map. `runSmoke(config, deps)` remains the advanced/test seam.
@@ -814,6 +827,9 @@ stay at the root.
 | `version.ts`          | Package version imported from `package.json` (inlined at build time; no runtime filesystem access)                                                       |
 | `cli.ts`              | `yargs` setup (option definitions, help, errors), command dispatch, signal handling; delegates runs to `runSmokehouse`                                   |
 | `log.ts`              | `Logger`                                                                                                                                                  |
+| `color.ts`            | `createColors(enabled)`: `PASS` green / `FAIL` red-bold / dim styles, no colour when disabled                                                           |
+| `reporter.ts`         | `createRunReporter({ log, verbose, color })`: run header, step echo, verbose gutter streaming (line buffering, run tags), result line, failure block, excerpt truncation |
+| `failure.ts`          | `RunFailureInfo` / `RunStepFailure` (step kind+index+command, assertion path, stream, exit code, output buffers, transcript path) and location/reason formatting |
 
 All external effects are injected through `RunnerDeps`: `WorkspaceFs`, `CommandRunner`,
 `NodeVersionManager`, `NodeReleaseIndex`, `PackageManagerVersionIndex`, `PeerVersionIndex`,

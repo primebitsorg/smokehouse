@@ -49,6 +49,7 @@ export type CliOptions = {
 	noOutput: boolean;
 	flushCache: boolean;
 	debug: boolean;
+	verbose: boolean;
 	envFiles: string[];
 	env: CliEnvAssignment[];
 	/** `--schema <remote|local>` directive target for `update-schema`. */
@@ -259,6 +260,7 @@ const readCliOptions = (cli: ConfiguredCli): CliOptions => {
 		noOutput: rawFlag(raw, 'no-output'),
 		flushCache: rawFlag(raw, 'flush-cache'),
 		debug: rawFlag(raw, 'debug'),
+		verbose: rawFlag(raw, 'verbose'),
 		envFiles: readEnvFiles(raw),
 		env: readEnvAssignments(raw),
 		schema,
@@ -418,6 +420,7 @@ export async function main(
 			noOutput: options.noOutput,
 			flushCache: options.flushCache,
 			debug: options.debug,
+			verbose: options.verbose,
 			env,
 			envFiles: options.envFiles,
 			envAssignments: options.env,

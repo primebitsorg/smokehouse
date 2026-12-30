@@ -4,7 +4,7 @@ node: 22
 tasks:
   - name: json-config
     run:
-      - command: smokehouse --config "$SMOKE_SRC/e2e/features/fixtures/config-json/smoke.config.json" --src "$SMOKE_SRC/e2e/features/fixtures/config-json" --out "$SMOKE_WORK/config-out" --runs "$SMOKE_WORK/config-runs"
+      - command: smokehouse --verbose --config "$SMOKE_SRC/e2e/features/fixtures/config-json/smoke.config.json" --src "$SMOKE_SRC/e2e/features/fixtures/config-json" --out "$SMOKE_WORK/config-out" --runs "$SMOKE_WORK/config-runs"
         expect:
           all:
             - contains: "json-config-ok"

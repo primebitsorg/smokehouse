@@ -26,6 +26,8 @@ import {
 	type ResolvedPeer,
 } from '../toolchain/peers';
 import { renderStrictTemplate } from '../config/template';
+import { RunStepFailure, type RunFailureStep } from './failure';
+import type { RunReporter } from './reporter';
 
 export const slugify = (value: string): string =>
 	value.replace(/[^a-zA-Z0-9._-]+/g, '-');
@@ -120,7 +122,10 @@ type OutputCapture = {
 	output(result: CommandResult): OutputBuffers;
 };
 
-const createOutputCapture = (log: Logger): OutputCapture => {
+const createStepCapture = (
+	reporter: RunReporter,
+	runTag: string | null,
+): OutputCapture => {
 	const stdout: string[] = [];
 	const stderr: string[] = [];
 	const combined: string[] = [];
@@ -132,7 +137,7 @@ const createOutputCapture = (log: Logger): OutputCapture => {
 				stderr.push(chunk);
 			}
 			combined.push(chunk);
-			log.line(chunk);
+			reporter.output(chunk, stream, runTag);
 		},
 		output: (result) => {
 			const capturedStdout = stdout.join('');
@@ -156,8 +161,9 @@ export async function runNpm(
 	cwd: string,
 	env: Record<string, string | undefined>,
 	failureLabel: string,
+	step: RunFailureStep,
 ): Promise<string> {
-	const capture = createOutputCapture(ctx.log);
+	const capture = createStepCapture(ctx.reporter, ctx.runTag);
 	const result = await ctx.deps.nodevm.exec(ctx.nodeVersion, 'npm', args, {
 		cwd,
 		env,
@@ -171,7 +177,13 @@ export async function runNpm(
 		throw new Error('cancelled');
 	}
 	if (result.exitCode !== 0) {
-		throw new Error(`${failureLabel} (exit code ${result.exitCode})`);
+		throw new RunStepFailure(`${failureLabel} (exit code ${result.exitCode})`, {
+			step,
+			expectPath: null,
+			stream: null,
+			exitCode: result.exitCode,
+			output,
+		});
 	}
 	return output.combined;
 }
@@ -181,8 +193,9 @@ export async function runTool(
 	command: string,
 	args: string[],
 	failureLabel: string,
+	step: RunFailureStep,
 ): Promise<string> {
-	const capture = createOutputCapture(ctx.log);
+	const capture = createStepCapture(ctx.reporter, ctx.runTag);
 	const result = await ctx.deps.nodevm.exec(ctx.nodeVersion, command, args, {
 		cwd: ctx.paths.exec.workDir,
 		env: ctx.env,
@@ -196,7 +209,13 @@ export async function runTool(
 		throw new Error('cancelled');
 	}
 	if (result.exitCode !== 0) {
-		throw new Error(`${failureLabel} (exit code ${result.exitCode})`);
+		throw new RunStepFailure(`${failureLabel} (exit code ${result.exitCode})`, {
+			step,
+			expectPath: null,
+			stream: null,
+			exitCode: result.exitCode,
+			output,
+		});
 	}
 	return output.combined;
 }
@@ -405,7 +424,9 @@ export async function installGlobalPackages(
 	await debugOf(ctx.deps.debug).step(
 		`${runDebugLabel(ctx)}: install global packages`,
 		async () => {
-			for (const pkg of globalPackages) {
+			for (const [index, pkg] of globalPackages.entries()) {
+				const command = `npm install -g ${pkg.name}`;
+				ctx.reporter.step(command);
 				const args = ['install', '-g', '--no-audit', '--no-fund'];
 				if (ctx.packageManager.ignoreScripts) {
 					args.push('--ignore-scripts');
@@ -420,6 +441,7 @@ export async function installGlobalPackages(
 						npm_config_prefix: ctx.paths.exec.globalDir,
 					},
 					`Global install of ${pkg.name} failed`,
+					{ kind: 'global-install', index, command },
 				);
 			}
 		},
@@ -435,7 +457,8 @@ export async function installDependencies(ctx: RunContext): Promise<void> {
 		`${runDebugLabel(ctx)}: install dependencies`,
 		async () => {
 			const pm = ctx.packageManager;
-			ctx.log.line(`$ ${pm.name} install`);
+			const command = `${pm.name} install`;
+			ctx.reporter.step(command);
 			const args = ['install'];
 			if (pm.name === 'npm') {
 				args.push('--no-audit', '--no-fund');
@@ -447,34 +470,45 @@ export async function installDependencies(ctx: RunContext): Promise<void> {
 				args.push('--ignore-scripts');
 			}
 			args.push(...pm.args);
-			await runTool(ctx, pm.bin, args, 'Dependency install failed');
+			await runTool(ctx, pm.bin, args, 'Dependency install failed', {
+				kind: 'install',
+				index: 0,
+				command,
+			});
 		},
 	);
 }
 
 export type StepExecution = {
+	/** Rendered command echoed for the step (e.g. `npm run build` or the run line). */
+	command: string;
 	output: OutputBuffers;
 	exitCode: number;
 	failureMessage: string;
 };
 
+export type StepLocation = { kind: 'scripts' | 'run'; index: number };
+
 export async function runStep(
 	ctx: RunContext,
 	step: StepSpec,
+	location: StepLocation,
 ): Promise<StepExecution> {
 	const value = renderStrictTemplate(step.value, {
 		matrix: matrixView(ctx.matrix),
 		vars: ctx.variables.vars,
 		env: ctx.env,
 	});
-	const capture = createOutputCapture(ctx.log);
+	const capture = createStepCapture(ctx.reporter, ctx.runTag);
 	const debug = debugOf(ctx.deps.debug);
 	let result: CommandResult;
 	let failureMessage: string;
+	let command: string;
 	if (step.kind === 'script') {
-		ctx.log.line(`$ ${ctx.packageManager.name} run ${value}`);
+		command = `${ctx.packageManager.name} run ${value}`;
+		ctx.reporter.step(command);
 		result = await debug.step(
-			`${runDebugLabel(ctx)}: step ${ctx.packageManager.name} run ${value}`,
+			`${runDebugLabel(ctx)}: step ${command}`,
 			() =>
 				ctx.deps.nodevm.exec(
 					ctx.nodeVersion,
@@ -489,9 +523,10 @@ export async function runStep(
 					},
 				),
 		);
-		failureMessage = `${ctx.packageManager.name} run ${value} failed (exit code ${result.exitCode})`;
+		failureMessage = `${command} failed (exit code ${result.exitCode})`;
 	} else {
-		ctx.log.line(`$ ${value}`);
+		command = value;
+		ctx.reporter.step(command);
 		result = await debug.step(`${runDebugLabel(ctx)}: step ${value}`, () =>
 			ctx.deps.nodevm.exec(ctx.nodeVersion, 'bash', ['-c', value], {
 				cwd: ctx.paths.exec.workDir,
@@ -509,9 +544,15 @@ export async function runStep(
 		throw new Error('cancelled');
 	}
 	if (result.timedOut === true) {
-		throw new Error(failureMessage);
+		throw new RunStepFailure(failureMessage, {
+			step: { kind: location.kind, index: location.index, command },
+			expectPath: null,
+			stream: null,
+			exitCode: result.exitCode,
+			output,
+		});
 	}
-	return { output, exitCode: result.exitCode, failureMessage };
+	return { command, output, exitCode: result.exitCode, failureMessage };
 }
 
 const copyEntry = async (
@@ -531,8 +572,13 @@ const copyEntry = async (
 export const runArtifactRoot = (ctx: RunContext): string =>
 	ctx.paths.artifactRoot;
 
-export async function saveFailureLog(ctx: RunContext): Promise<void> {
-	await debugOf(ctx.deps.debug).step(
+/**
+ * Save the failed run's full normalized transcript and return the path the
+ * failure block points at (the run-local log with `--no-output`, otherwise the
+ * copy under `$SMOKE_OUT`). Write errors warn and return null.
+ */
+export async function saveFailureLog(ctx: RunContext): Promise<string | null> {
+	return debugOf(ctx.deps.debug).step(
 		`${runDebugLabel(ctx)}: save failure log`,
 		async () => {
 			const text = normalizeOutput(ctx.transcript.text());
@@ -545,16 +591,16 @@ export async function saveFailureLog(ctx: RunContext): Promise<void> {
 				await ctx.deps.fs.mkdirp(ctx.paths.logsDir);
 				await ctx.deps.fs.writeText(runLogPath, text);
 				if (ctx.paths.outputDisabled) {
-					ctx.log.line(`transcript: saved to ${runLogPath}`);
-					return;
+					return runLogPath;
 				}
 				await ctx.deps.fs.mkdirp(path.posix.dirname(outLogPath));
 				await ctx.deps.fs.writeText(outLogPath, text);
-				ctx.log.line(`transcript: saved to ${outLogPath}`);
+				return outLogPath;
 			} catch (error) {
 				ctx.log.line(
 					`transcript: failed to save: ${error instanceof Error ? error.message : String(error)}`,
 				);
+				return null;
 			}
 		},
 	);

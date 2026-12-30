@@ -30,6 +30,7 @@ import {
 	runLifecycle,
 } from '../runner/runlifecycle';
 import { collectArtifacts, saveFailureLog } from '../runner/workspace';
+import { describeRunFailure } from '../runner/failure';
 
 const HOST_CAPABILITIES: BackendCapabilities = {
 	kind: 'host',
@@ -219,7 +220,11 @@ export class HostBackend implements RunnerBackend {
 		const paths = createHostRunPaths(this.context.paths, request.runSlug);
 		const ctx = createRunContext(
 			{ ...this.context, signal: options.signal },
-			options.log,
+			{
+				log: options.log,
+				reporter: options.reporter,
+				runTag: options.runTag ?? null,
+			},
 			request,
 			paths,
 		);
@@ -233,8 +238,9 @@ export class HostBackend implements RunnerBackend {
 		} catch (caught) {
 			failure = caught;
 		}
+		let transcriptPath: string | null = null;
 		if (failure !== null) {
-			await saveFailureLog(ctx);
+			transcriptPath = await saveFailureLog(ctx);
 		}
 		await collectArtifacts(ctx);
 		try {
@@ -250,7 +256,19 @@ export class HostBackend implements RunnerBackend {
 				: failure instanceof Error
 					? failure.message
 					: String(failure);
-		return { ok: error === null, error, provenance: this.provenance };
+		return {
+			ok: error === null,
+			error,
+			failure:
+				failure === null
+					? null
+					: describeRunFailure(failure, {
+							configPath: ctx.deps.configPath ?? null,
+							taskName: ctx.task.name,
+							transcriptPath,
+						}),
+			provenance: this.provenance,
+		};
 	}
 
 	public async abort(): Promise<void> {
