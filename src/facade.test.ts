@@ -118,7 +118,7 @@ describe('runSmokehouse', () => {
 		});
 
 		expect(result.ok).toBe(true);
-		expect(result.summary).toBe('Summary: 1 passed, 0 failed (of 1)');
+		expect(result.summary).toBe('Summary: 1 passed, 0 failed (of 1) in 3.0s');
 		expect(result.outcomes).toHaveLength(1);
 		expect(result.outcomes[0]).toMatchObject({
 			taskName: 'app',
@@ -249,8 +249,14 @@ tasks:
 		expect(result.outcomes[0]?.error).toBe(
 			'Command failed (exit code 1): echo fail',
 		);
-		expect(result.summary).toContain('FAIL fails @ node v22.20.0');
 		expect(result.summary).toContain('Summary: 0 passed, 1 failed (of 1)');
+		expect(result.summary).toContain('Failed:');
+		expect(result.summary).toContain(
+			'  fails @ node v22.20.0 (Jod) · npm@10.9.2',
+		);
+		expect(result.summary).toContain(
+			'    tasks[fails].run[0] — Command failed (exit code 1): echo fail',
+		);
 	});
 
 	it('reports ok=false with no outcomes when the signal is already aborted', async () => {
@@ -266,7 +272,7 @@ tasks:
 
 		expect(result.outcomes).toEqual([]);
 		expect(result.ok).toBe(false);
-		expect(result.summary).toBe('Summary: 0 passed, 0 failed (of 0)');
+		expect(result.summary).toBe('Summary: 0 passed, 0 failed (of 0) in 1.0s');
 	});
 
 	it('uses an injected backend factory and accepts a log callback', async () => {
@@ -528,7 +534,7 @@ tasks:
 
 		expect(result.ok).toBe(false);
 		expect(lines).toContain(
-			'transcript: saved to /runs/app@node22.20.0-npm/logs/smokehouse.log',
+			'  transcript: /runs/app@node22.20.0-npm/logs/smokehouse.log',
 		);
 		expect(
 			await memfs.fs.exists(
@@ -574,6 +580,32 @@ tasks:
 				),
 			),
 		).toBe(true);
+	});
+
+	it('previews step output by default and streams all of it when verbose is enabled', async () => {
+		const output = (call: RecordedExec): RecordedOutputChunk[] =>
+			call.command === 'bash'
+				? [{ stream: 'stdout', text: 'line one\nline two\nline three\nline four\n' }]
+				: [];
+		const compact = createOptions({}, { output });
+		const compactResult = await runSmokehouse({
+			...compact.options,
+			manifest: PLAIN_MANIFEST,
+		});
+		expect(compactResult.ok).toBe(true);
+		expect(compact.lines).toContain('  $ echo hi');
+		expect(compact.lines).toContain('    │ line one (+3 lines)');
+		expect(compact.lines).not.toContain('    │ line four');
+
+		const verbose = createOptions({}, { output });
+		const verboseResult = await runSmokehouse({
+			...verbose.options,
+			manifest: PLAIN_MANIFEST,
+			verbose: true,
+		});
+		expect(verboseResult.ok).toBe(true);
+		expect(verbose.lines).toContain('    │ line one');
+		expect(verbose.lines).toContain('    │ line four');
 	});
 
 	it('fails with an actionable ConfigError when the output directory cannot be created', async () => {

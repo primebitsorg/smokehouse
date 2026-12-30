@@ -47,6 +47,14 @@ import { ensureCreatableDir } from '../system/paths';
 import { resolveEffectiveBackend, type EffectiveBackend } from '../backends/policy';
 import { formatRunSlug } from './runlifecycle';
 import type { ResolvedVariables } from '../config/variables';
+import { formatFailureLocation, formatFailureReason, type RunFailureInfo } from './failure';
+import {
+	resolveFrameLogLevel,
+	resolveRunLogLevel,
+	resolveStepLogLevel,
+	type LogLevelLayers,
+} from './loglevel';
+import { createRunReporter, formatTotalDuration, type RunReporter } from './reporter';
 
 export type RunOutcome = {
 	taskName: string;
@@ -62,11 +70,10 @@ export type RunOutcome = {
 	skipReason: string | null;
 	durationMs: number;
 	error: string | null;
+	/** Structured failure details (step, assertion path, excerpt, transcript) for failed runs. */
+	failure?: RunFailureInfo | null;
 	provenance: BackendProvenance | null;
 };
-
-const formatDuration = (durationMs: number): string =>
-	`${(durationMs / 1000).toFixed(1)}s`;
 
 export const formatNodeLabel = (
 	version: string,
@@ -129,27 +136,64 @@ const formatRunLabel = (
 	return peers.length === 0 ? base : `${base} · ${formatPeersLabel(peers)}`;
 };
 
-export function formatSummary(outcomes: RunOutcome[]): string {
+export type FormatSummaryOptions = {
+	/** Wall time of the run phase; adds ` in <duration>` to the counts line. */
+	durationMs?: number;
+};
+
+export function formatSummary(
+	outcomes: RunOutcome[],
+	options: FormatSummaryOptions = {},
+): string {
 	const passed = outcomes.filter(
 		(outcome) => outcome.ok && !outcome.skipped,
 	).length;
 	const failed = outcomes.filter((outcome) => !outcome.ok);
 	const skipped = outcomes.filter((outcome) => outcome.skipped);
-	const lines = failed.map(
-		(outcome) => `  FAIL ${formatRunLabel(
-			outcome.taskName,
-			outcome.matrix,
-			outcome.nodeVersion,
-			outcome.nodeCodename,
-			outcome,
-			outcome.peers,
-		)}: ${outcome.error ?? 'unknown error'}`,
-	);
 	const counts =
 		skipped.length === 0
 			? `${passed} passed, ${failed.length} failed`
 			: `${passed} passed, ${failed.length} failed, ${skipped.length} skipped`;
-	lines.push(`Summary: ${counts} (of ${outcomes.length})`);
+	let header = `Summary: ${counts} (of ${outcomes.length})`;
+	const durationMs = options.durationMs;
+	if (durationMs !== undefined) {
+		header += ` in ${formatTotalDuration(durationMs)}`;
+		// Overlapping runs make the summed run time exceed the wall clock.
+		const totalRunMs = outcomes.reduce(
+			(total, outcome) => total + outcome.durationMs,
+			0,
+		);
+		if (totalRunMs - durationMs >= 100 && totalRunMs > durationMs * 1.25) {
+			header += ` (${formatTotalDuration(totalRunMs)} across runs)`;
+		}
+	}
+	const lines = [header];
+	if (failed.length > 0) {
+		lines.push('', 'Failed:');
+		for (const outcome of failed) {
+			lines.push(
+				`  ${formatRunLabel(
+					outcome.taskName,
+					outcome.matrix,
+					outcome.nodeVersion,
+					outcome.nodeCodename,
+					outcome,
+					outcome.peers,
+				)}`,
+			);
+			const failure = outcome.failure ?? null;
+			if (failure !== null) {
+				lines.push(
+					`    ${formatFailureLocation(failure)} — ${formatFailureReason(failure)}`,
+				);
+				if (failure.transcriptPath !== null) {
+					lines.push(`    transcript: ${failure.transcriptPath}`);
+				}
+			} else {
+				lines.push(`    ${outcome.error ?? 'unknown error'}`);
+			}
+		}
+	}
 	return lines.join('\n');
 }
 
@@ -161,6 +205,17 @@ export async function runSmoke(
 		return [];
 	}
 	const debug = debugOf(deps.debug);
+	const layers: LogLevelLayers = {
+		cliLevel: deps.logLevel ?? null,
+		configLevel: config.log,
+	};
+	const reporter: RunReporter =
+		deps.reporter ??
+		createRunReporter({
+			log: deps.log,
+			color: false,
+			infoLevel: layers.cliLevel ?? layers.configLevel,
+		});
 	if (deps.paths.outDir !== null) {
 		await ensureCreatableDir(deps.fs, deps.paths.outDir, {
 			label: 'output directory',
@@ -288,6 +343,9 @@ export async function runSmoke(
 		now: deps.now,
 		availableParallelism: deps.availableParallelism,
 		defaultTimeoutMs: config.timeoutMs,
+		configPath: deps.configPath ?? null,
+		logLevel: layers.cliLevel,
+		configLogLevel: layers.configLevel,
 	};
 	// Tasks without an explicit backend selection use automatic default-backend
 	// selection: candidates are asked once in preference order and the first
@@ -305,6 +363,7 @@ export async function runSmoke(
 				context: backendContext,
 				backends: config.backends,
 				signal: deps.signal,
+				info: (line) => reporter.info(line),
 			});
 		} catch (caught) {
 			if (deps.signal?.aborted) {
@@ -546,6 +605,37 @@ export async function runSmoke(
 		groups.push({ ...group, backend });
 	}
 	await releasePreselected();
+	const groupLimits = new Map<ScheduledGroup, number>();
+	for (const group of groups) {
+		groupLimits.set(
+			group,
+			resolveConcurrency(
+				group.effective,
+				group.items.length,
+				deps.availableParallelism,
+			),
+		);
+	}
+	// Runs can overlap when a group parallelises or when several backend groups
+	// run side by side; only then do run-scoped lines need a tag column.
+	const concurrent =
+		groups.length > 1 ||
+		[...groupLimits.values()].some((limit) => limit > 1);
+	const runTags = new Map<ScheduledItem, string | null>();
+	if (concurrent) {
+		const entries = groups.flatMap((group) =>
+			group.items.map((item) => ({
+				item,
+				tag: `${item.entry.task.name}@node${item.entry.node.version}`,
+			})),
+		);
+		const width = Math.max(0, ...entries.map((entry) => entry.tag.length + 2));
+		for (const entry of entries) {
+			runTags.set(entry.item, `[${entry.tag}]`.padEnd(width));
+		}
+	}
+	const runTagFor = (item: ScheduledItem): string | null =>
+		runTags.get(item) ?? null;
 	const outcomes: Array<RunOutcome | undefined> = new Array(planned.length);
 	const onAbort = (): void => {
 		for (const group of groups) {
@@ -592,6 +682,7 @@ export async function runSmoke(
 				skipReason: entry.reason,
 				durationMs: 0,
 				error: null,
+				failure: null,
 				provenance: null,
 			};
 			const skipLabel = formatRunLabel(
@@ -602,16 +693,26 @@ export async function runSmoke(
 				skippedOutcome,
 				[],
 			);
-			deps.log.line(`SKIP ${skipLabel}: ${entry.reason}`);
+				reporter.info(`SKIP ${skipLabel}: ${entry.reason}`);
 			outcomes[index] = skippedOutcome;
 		}
 		const executeItem = async (
 			group: ScheduledGroup,
 			item: ScheduledItem,
+			runTag: string | null,
 		): Promise<void> => {
 			const started = deps.now();
-			deps.log.line(`\n==> ${item.label}`);
+			const entryTask = item.entry.task;
+			const runLogLevel = resolveRunLogLevel(layers, entryTask.log);
+			const frameLogLevel = resolveFrameLogLevel(
+				runLogLevel,
+				[...item.entry.scripts, ...item.entry.run].map((step) =>
+					resolveStepLogLevel(layers, step.log, entryTask.log),
+				),
+			);
+			reporter.runStart(item.label, frameLogLevel);
 			let error: string | null = null;
+			let failure: RunFailureInfo | null = null;
 			let provenance: BackendProvenance | null = null;
 			try {
 				const result = await debug.step(
@@ -620,9 +721,12 @@ export async function runSmoke(
 						group.backend.execute(item.request, {
 							signal: deps.signal,
 							log: deps.log,
+							reporter,
+							runTag,
 						}),
 				);
 				error = result.error;
+				failure = result.failure;
 				provenance = result.provenance;
 			} catch (caught) {
 				error =
@@ -630,7 +734,7 @@ export async function runSmoke(
 			}
 			const durationMs = deps.now() - started;
 			if (explicitBackend && provenance !== null) {
-				deps.log.line(`backend: ${formatProvenance(provenance)}`);
+				reporter.info(`backend: ${formatProvenance(provenance)}`);
 			}
 			const entry = item.entry;
 			outcomes[item.index] = {
@@ -647,20 +751,20 @@ export async function runSmoke(
 				skipReason: null,
 				durationMs,
 				error,
+				failure,
 				provenance,
 			};
-			deps.log.line(
-				error === null
-					? `PASS ${item.label} (${formatDuration(durationMs)})`
-					: `FAIL ${item.label} (${formatDuration(durationMs)}): ${error}`,
-			);
+			reporter.runEnd({
+				label: item.label,
+				ok: error === null,
+				durationMs,
+				failure,
+				tag: runTag,
+				level: frameLogLevel,
+			});
 		};
 		const runGroup = async (group: ScheduledGroup): Promise<void> => {
-			const limit = resolveConcurrency(
-				group.effective,
-				group.items.length,
-				deps.availableParallelism,
-			);
+			const limit = groupLimits.get(group) ?? 1;
 			let cursor = 0;
 			const worker = async (): Promise<void> => {
 				while (!deps.signal?.aborted) {
@@ -669,7 +773,7 @@ export async function runSmoke(
 					if (item === undefined) {
 						return;
 					}
-					await executeItem(group, item);
+					await executeItem(group, item, runTagFor(item));
 				}
 			};
 			await Promise.all(

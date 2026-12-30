@@ -6,11 +6,12 @@ import {
 	evaluateExpect,
 	formatAssertionFailure,
 	normalizeOutput,
+	summarizeExpect,
 	type ExpectTarget,
 	type ExpectTemplateView,
 	type OutputBuffers,
 } from '../config/assertions';
-import type { StepSpec } from '../config/config';
+import type { LogLevel, StepSpec } from '../config/config';
 import { debugOf } from '../system/debug';
 import type {
 	RunContext,
@@ -21,6 +22,14 @@ import type {
 import type { Logger } from '../system/log';
 import { matrixPathSuffix, type MatrixValue } from '../config/matrix';
 import { peerPathSuffix, type ResolvedPeer } from '../toolchain/peers';
+import { RunStepFailure, type RunFailureStep } from './failure';
+import {
+	resolveFrameLogLevel,
+	resolveRunLogLevel,
+	resolveStepLogLevel,
+	type LogLevelLayers,
+} from './loglevel';
+import { createRunReporter, type RunReporter } from './reporter';
 import {
 	cleanupWorkspace,
 	copyExample,
@@ -32,6 +41,7 @@ import {
 	runStep,
 	slugify,
 	type StepExecution,
+	type StepLocation,
 } from './workspace';
 
 export const formatRunSlug = (
@@ -77,9 +87,17 @@ export function createHostRunPaths(
 	};
 }
 
+export type RunContextOptions = {
+	log: Logger;
+	/** Output reporter shared by every run of an invocation. */
+	reporter?: RunReporter;
+	/** Pre-formatted run tag prefix when runs can overlap; null for serial runs. */
+	runTag?: string | null;
+};
+
 export function createRunContext(
 	deps: RunDeps,
-	log: Logger,
+	options: RunContextOptions,
 	request: RunRequest,
 	paths: RunPaths,
 ): RunContext {
@@ -92,6 +110,17 @@ export function createRunContext(
 		forwardedEnv: request.variables.env,
 		unsetEnv: request.variables.unset ?? [],
 	});
+	const layers: LogLevelLayers = {
+		cliLevel: deps.logLevel ?? null,
+		configLevel: deps.configLogLevel ?? 'compact',
+	};
+	const runLogLevel = resolveRunLogLevel(layers, request.task.log);
+	const frameLogLevel = resolveFrameLogLevel(
+		runLogLevel,
+		[...request.scripts, ...request.run].map((step) =>
+			resolveStepLogLevel(layers, step.log, request.task.log),
+		),
+	);
 	return {
 		deps,
 		task: request.task,
@@ -104,7 +133,17 @@ export function createRunContext(
 		paths,
 		env,
 		variables: request.variables,
-		log,
+		log: options.log,
+		reporter:
+			options.reporter ??
+			createRunReporter({
+				log: options.log,
+				color: false,
+				infoLevel: layers.cliLevel ?? layers.configLevel,
+			}),
+		runTag: options.runTag ?? null,
+		logLevel: runLogLevel,
+		frameLogLevel,
 		packages: request.packages,
 	};
 }
@@ -138,11 +177,22 @@ const evaluateStepExpect = (
 	step: StepSpec,
 	execution: StepExecution,
 	view: ExpectTemplateView,
-	pathLabel: string,
+	location: StepLocation,
 ): void => {
+	const stepInfo: RunFailureStep = {
+		kind: location.kind,
+		index: location.index,
+		command: execution.command,
+	};
 	if (step.expect === null) {
 		if (execution.exitCode !== 0) {
-			throw new Error(execution.failureMessage);
+			throw new RunStepFailure(execution.failureMessage, {
+				step: stepInfo,
+				expectPath: null,
+				stream: null,
+				exitCode: execution.exitCode,
+				output: execution.output,
+			});
 		}
 		return;
 	}
@@ -150,9 +200,21 @@ const evaluateStepExpect = (
 		exitCode: execution.exitCode,
 		...normalizeBuffers(execution.output),
 	};
-	const assertion = evaluateExpect(step.expect, target, view, pathLabel);
+	const assertion = evaluateExpect(
+		step.expect,
+		target,
+		view,
+		`${location.kind}[${location.index}].expect`,
+	);
 	if (assertion !== null) {
-		throw new Error(formatAssertionFailure(assertion));
+		throw new RunStepFailure(formatAssertionFailure(assertion), {
+			step: stepInfo,
+			expectPath: assertion.path,
+			stream: assertion.stream,
+			exitCode: execution.exitCode,
+			output: execution.output,
+			reason: assertion.message,
+		});
 	}
 };
 
@@ -168,6 +230,12 @@ export async function runSteps(
 ): Promise<void> {
 	await installGlobalPackages(ctx, ctx.packages);
 	await installDependencies(ctx);
+	const layers: LogLevelLayers = {
+		cliLevel: ctx.deps.logLevel ?? null,
+		configLevel: ctx.deps.configLogLevel ?? 'compact',
+	};
+	const stepLevelFor = (step: StepSpec): LogLevel =>
+		resolveStepLogLevel(layers, step.log, ctx.task.log);
 	const taskOutput: OutputBuffers = {
 		stdout: '',
 		stderr: '',
@@ -179,24 +247,34 @@ export async function runSteps(
 		taskOutput.combined += output.combined;
 	};
 	for (const [index, step] of request.scripts.entries()) {
-		const execution = await runStep(ctx, step);
+		const location: StepLocation = { kind: 'scripts', index };
+		const execution = await runStep(ctx, step, location);
 		appendOutput(execution.output);
-		evaluateStepExpect(
-			step,
-			execution,
-			expectView(ctx),
-			`scripts[${index}].expect`,
-		);
+		evaluateStepExpect(step, execution, expectView(ctx), location);
+		ctx.reporter.stepResult({
+			output: execution.output,
+			checks:
+				step.expect === null
+					? []
+					: summarizeExpect(step.expect, expectView(ctx)),
+			tag: ctx.runTag,
+			level: stepLevelFor(step),
+		});
 	}
 	for (const [index, step] of request.run.entries()) {
-		const execution = await runStep(ctx, step);
+		const location: StepLocation = { kind: 'run', index };
+		const execution = await runStep(ctx, step, location);
 		appendOutput(execution.output);
-		evaluateStepExpect(
-			step,
-			execution,
-			expectView(ctx),
-			`run[${index}].expect`,
-		);
+		evaluateStepExpect(step, execution, expectView(ctx), location);
+		ctx.reporter.stepResult({
+			output: execution.output,
+			checks:
+				step.expect === null
+					? []
+					: summarizeExpect(step.expect, expectView(ctx)),
+			tag: ctx.runTag,
+			level: stepLevelFor(step),
+		});
 	}
 	if (ctx.task.expect !== null) {
 		const assertion = evaluateExpect(
@@ -206,8 +284,19 @@ export async function runSteps(
 			'expect',
 		);
 		if (assertion !== null) {
-			throw new Error(formatAssertionFailure(assertion));
+			throw new RunStepFailure(formatAssertionFailure(assertion), {
+				step: null,
+				expectPath: assertion.path,
+				stream: assertion.stream,
+				exitCode: null,
+				output: taskOutput,
+				reason: assertion.message,
+			});
 		}
+		ctx.reporter.taskResult(
+			summarizeExpect(ctx.task.expect, expectView(ctx)),
+			{ tag: ctx.runTag, level: ctx.frameLogLevel },
+		);
 	}
 }
 

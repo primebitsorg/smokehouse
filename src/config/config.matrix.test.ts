@@ -109,11 +109,26 @@ tasks:
       - 'echo \$\${{ literal }}'
 `);
 		expect(config.tasks[0]?.scripts).toEqual([
-			{ kind: 'script', value: 'check-${{ matrix.flavor }}', expect: null },
+			{
+				kind: 'script',
+				value: 'check-${{ matrix.flavor }}',
+				expect: null,
+				log: null,
+			},
 		]);
 		expect(config.tasks[0]?.run).toEqual([
-			{ kind: 'command', value: 'echo ${{ matrix.flavor }}', expect: null },
-			{ kind: 'command', value: 'echo $${{ literal }}', expect: null },
+			{
+				kind: 'command',
+				value: 'echo ${{ matrix.flavor }}',
+				expect: null,
+				log: null,
+			},
+			{
+				kind: 'command',
+				value: 'echo $${{ literal }}',
+				expect: null,
+				log: null,
+			},
 		]);
 
 		const invalidSources: Array<[string, string]> = [

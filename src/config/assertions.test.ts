@@ -61,6 +61,7 @@ describe('evaluateExpect', () => {
 		).toEqual({
 			path: 'expect.notContains',
 			message: 'output contains "hello"',
+			stream: 'combined',
 		});
 		expect(
 			evaluateExpect(
@@ -72,6 +73,7 @@ describe('evaluateExpect', () => {
 		).toEqual({
 			path: 'run[0].expect.contains',
 			message: 'output does not contain "missing"',
+			stream: 'combined',
 		});
 	});
 
@@ -111,12 +113,14 @@ describe('evaluateExpect', () => {
 		).toEqual({
 			path: 'expect.notMatches',
 			message: 'output matches /error/',
+			stream: 'combined',
 		});
 		expect(
 			evaluateExpect({ matches: '^nope$' }, out('hello'), ENV, 'expect'),
 		).toEqual({
 			path: 'expect.matches',
 			message: 'output does not match /^nope$/',
+			stream: 'combined',
 		});
 	});
 
@@ -155,6 +159,7 @@ describe('evaluateExpect', () => {
 		).toEqual({
 			path: 'expect.all[1].contains',
 			message: 'output does not contain "missing"',
+			stream: 'combined',
 		});
 		expect(
 			evaluateExpect(
@@ -172,6 +177,7 @@ describe('evaluateExpect', () => {
 			path: 'expect.anyOf',
 			message:
 				'no alternative matched (anyOf[0]: output does not contain "missing"; anyOf[1]: output does not match /nope/)',
+			stream: null,
 		});
 		expect(
 			evaluateExpect(
@@ -183,6 +189,7 @@ describe('evaluateExpect', () => {
 		).toEqual({
 			path: 'expect.not',
 			message: 'negated expectation matched',
+			stream: null,
 		});
 	});
 
@@ -198,6 +205,7 @@ describe('evaluateExpect', () => {
 		).toEqual({
 			path: 'expect.exitCode',
 			message: 'exit code is 2, expected 1',
+			stream: null,
 		});
 		expect(
 			evaluateExpect(
@@ -217,6 +225,7 @@ describe('evaluateExpect', () => {
 		).toEqual({
 			path: 'run[0].expect.exitCode',
 			message: 'exit code is 0, expected a non-zero status',
+			stream: null,
 		});
 	});
 
@@ -253,6 +262,7 @@ describe('evaluateExpect', () => {
 			path: 'expect.anyOf',
 			message:
 				'no alternative matched (anyOf[0]: exit code is 3, expected 1; anyOf[1]: exit code is 3, expected 2)',
+			stream: null,
 		});
 		expect(
 			evaluateExpect(
@@ -269,7 +279,11 @@ describe('evaluateExpect', () => {
 				ENV,
 				'expect',
 			),
-		).toEqual({ path: 'expect.not', message: 'negated expectation matched' });
+		).toEqual({
+			path: 'expect.not',
+			message: 'negated expectation matched',
+			stream: null,
+		});
 	});
 
 	it('requires exit 0 implicitly when the tree has no exitCode leaf', () => {
@@ -283,6 +297,7 @@ describe('evaluateExpect', () => {
 		).toEqual({
 			path: 'run[0].expect.exitCode',
 			message: 'exit code is 1, expected 0',
+			stream: null,
 		});
 		expect(
 			evaluateExpect({ contains: 'ok' }, out('ok'), ENV, 'expect'),
@@ -321,6 +336,7 @@ describe('evaluateExpect', () => {
 		).toEqual({
 			path: 'expect.contains',
 			message: 'stdout does not contain "err"',
+			stream: 'stdout',
 		});
 		expect(
 			evaluateExpect(
@@ -340,6 +356,7 @@ describe('evaluateExpect', () => {
 		).toEqual({
 			path: 'expect.notContains',
 			message: 'stdout contains "out"',
+			stream: 'stdout',
 		});
 		expect(
 			evaluateExpect(
@@ -351,6 +368,7 @@ describe('evaluateExpect', () => {
 		).toEqual({
 			path: 'run[0].expect.matches',
 			message: 'stderr does not match /^err$/',
+			stream: 'stderr',
 		});
 		expect(
 			evaluateExpect(
@@ -378,6 +396,7 @@ describe('evaluateExpect', () => {
 		).toEqual({
 			path: 'expect.notMatches',
 			message: 'stderr matches /err/',
+			stream: 'stderr',
 		});
 		expect(
 			evaluateExpect({ contains: 'err' }, target, ENV, 'expect'),
@@ -441,6 +460,7 @@ describe('evaluateExpect', () => {
 		).toEqual({
 			path: 'run[0].expect.contains',
 			message: 'unknown env variable "NOPE"',
+			stream: 'combined',
 		});
 	});
 
@@ -463,6 +483,7 @@ describe('evaluateExpect', () => {
 		).toEqual({
 			path: 'run[0].expect.contains',
 			message: 'unknown vars variable "NOPE"',
+			stream: 'combined',
 		});
 	});
 
@@ -484,6 +505,7 @@ describe('formatAssertionFailure', () => {
 			formatAssertionFailure({
 				path: 'scripts[0].expect.contains',
 				message: 'output does not contain "ok"',
+				stream: 'combined',
 			}),
 		).toBe(
 			'Assertion failed at scripts[0].expect.contains: output does not contain "ok"',

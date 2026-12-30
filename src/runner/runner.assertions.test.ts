@@ -81,7 +81,13 @@ tasks:
 				'/runs/failing-step@node22.20.0-npm/logs/smokehouse.log',
 			),
 		).toBe('output of echo first\n');
-		expect(lines).toContain(`transcript: saved to ${logPath}`);
+		expect(lines).toContain('  $ echo first');
+		expect(lines).toContain(
+			'FAIL failing-step @ node v22.20.0 (Jod) · npm@10.9.2 (1.0s)',
+		);
+		expect(lines).toContain('  config:     tasks[failing-step].run[0]');
+		expect(lines).toContain('  assertion:  run[0].expect.contains — output does not contain "missing"');
+		expect(lines).toContain(`  transcript: ${logPath}`);
 	});
 
 	it('fails a non-zero step at the implicit exit check and saves the failure log', async () => {

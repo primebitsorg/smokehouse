@@ -215,7 +215,14 @@ tasks:
 			memfs.readText('/out/app@node22.20.0-npm-flavor-beta/report.txt'),
 		).toBe('ok');
 		expect(formatSummary(outcomes)).toBe(
-			'  FAIL app[flavor=beta] @ node v22.20.0 (Jod) · npm@10.9.2: Command failed (exit code 1): test beta = beta && fail\nSummary: 1 passed, 1 failed (of 2)',
+			[
+				'Summary: 1 passed, 1 failed (of 2)',
+				'',
+				'Failed:',
+				'  app[flavor=beta] @ node v22.20.0 (Jod) · npm@10.9.2',
+				'    tasks[app].run[1] — Command failed (exit code 1): test beta = beta && fail',
+				'    transcript: /out/app@node22.20.0-npm-flavor-beta/smokehouse.log',
+			].join('\n'),
 		);
 	});
 

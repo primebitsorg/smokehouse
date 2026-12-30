@@ -343,7 +343,7 @@ tasks:
             - exitCode: 1
             - contains: "No task named missing"
               stream: stderr
-      - command: 'CLI_AMBIENT=from-ambient smokehouse --config env.yml --src . --out out --runs runs --env-files extra.env --env CLI_ENV=from-flag --env CLI_AMBIENT'
+      - command: 'CLI_AMBIENT=from-ambient smokehouse --verbose --config env.yml --src . --out out --runs runs --env-files extra.env --env CLI_ENV=from-flag --env CLI_AMBIENT'
         expect:
           all:
             - contains: "backend: host (auto-selected)"
@@ -387,7 +387,11 @@ tasks:
         expect:
           all:
             - exitCode: 1
-            - contains: "transcript: saved to"
+            - contains: "FAIL fails @ node"
+            - contains: "config:     failing.yml — tasks[fails].run[1]"
+            - contains: "exit code:  3 (expected 0)"
+            - contains: "    │ boom"
+            - contains: "transcript: "
             - contains: ".smokehouse/out/"
             - notContains: "/mnt/smokehouse"
       - command: find .smokehouse/out -name smokehouse.log -print -quit
@@ -411,14 +415,14 @@ tasks:
     dir: e2e/cli/fixture
     timeoutMs: 240000
     run:
-      - command: smokehouse --config no-output.yml --no-output
+      - command: smokehouse --verbose --config no-output.yml --no-output
         expect:
           all:
             - exitCode: 1
             - contains: "out=/tmp/smokehouse/writes-out@node"
             - contains: "out-ready"
             - contains: "artifacts: output disabled, skipped"
-            - contains: "transcript: saved to /tmp/smokehouse/fails@"
+            - contains: "transcript: /tmp/smokehouse/fails@"
             - notContains: ".smokehouse/out"
       - command: test ! -e .smokehouse
         expect:
@@ -461,7 +465,19 @@ tasks:
             - exitCode: 1
             - contains: "Summary: 0 passed, 1 failed (of 1)"
               stream: stdout
-            - contains: "transcript: saved to"
+            - contains: "FAIL fails @ node"
+              stream: stdout
+            - contains: "config:     failing.yml — tasks[fails].run[1]"
+              stream: stdout
+            - contains: "step:       sh -c 'echo boom >&2; exit 3'"
+              stream: stdout
+            - contains: "exit code:  3 (expected 0)"
+              stream: stdout
+            - contains: "  stderr:"
+              stream: stdout
+            - contains: "    │ boom"
+              stream: stdout
+            - contains: "  transcript: out/fails@node"
               stream: stdout
       - command: find out -name smokehouse.log -print
         expect:

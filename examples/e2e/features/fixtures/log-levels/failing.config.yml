@@ -1,0 +1,10 @@
+# Log-level fixture: a quiet failing task — only the summary and its Failed:
+# index are printed.
+node: 22
+log: quiet
+
+tasks:
+  - name: failing
+    run:
+      - command: printf '%s\n' before
+      - command: "sh -c 'echo quiet-boom >&2; exit 3'"

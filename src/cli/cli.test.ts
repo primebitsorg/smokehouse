@@ -29,6 +29,9 @@ describe('parseCliArgs', () => {
 			noOutput: false,
 			flushCache: false,
 			debug: false,
+			verbose: false,
+			quiet: false,
+			logLevel: null,
 			schema: 'remote',
 			version: false,
 			help: false,
@@ -60,6 +63,7 @@ describe('parseCliArgs', () => {
 			'--no-cache',
 			'--flush-cache',
 			'--debug',
+			'--verbose',
 		]);
 		expect(options).toMatchObject({
 			command: 'run',
@@ -73,6 +77,7 @@ describe('parseCliArgs', () => {
 			noCache: true,
 			flushCache: true,
 			debug: true,
+			verbose: true,
 		});
 	});
 
@@ -84,6 +89,35 @@ describe('parseCliArgs', () => {
 		expect(() =>
 			parseCliArgs(['--no-output', '--out', '/out']),
 		).toThrowError('--no-output cannot be combined with --out');
+	});
+
+	it('parses --quiet and --log <level> and rejects conflicting log flags', () => {
+		expect(parseCliArgs(['--quiet'])).toMatchObject({
+			quiet: true,
+			verbose: false,
+			logLevel: null,
+		});
+		expect(parseCliArgs(['--log', 'verbose'])).toMatchObject({
+			quiet: false,
+			verbose: false,
+			logLevel: 'verbose',
+		});
+		expect(parseCliArgs(['--log', 'compact']).logLevel).toBe('compact');
+		expect(() =>
+			parseCliArgs(['--quiet', '--verbose']),
+		).toThrowError('--quiet cannot be combined with --verbose');
+		expect(() =>
+			parseCliArgs(['--log', 'quiet', '--verbose']),
+		).toThrowError('--log cannot be combined with --quiet or --verbose');
+		expect(() =>
+			parseCliArgs(['--log', 'quiet', '--quiet']),
+		).toThrowError('--log cannot be combined with --quiet or --verbose');
+		expect(() => parseCliArgs(['--log', 'loud'])).toThrowError(
+			'Invalid --log value: loud (expected: quiet, compact, verbose)',
+		);
+		expect(() => parseCliArgs(['--log'])).toThrowError(
+			'Missing value for --log',
+		);
 	});
 
 	it('parses repeated --env-files and --env flags', () => {
@@ -359,6 +393,9 @@ describe('parseCliArgs', () => {
 		expect(help).toContain('Usage: smokehouse [options]');
 		expect(help).toContain('Commands:');
 		expect(help).toContain('--schema');
+		expect(help).toContain('--verbose');
+		expect(help).toContain('--quiet');
+		expect(help).toContain('--log');
 		// Wrapping may split the description across lines; collapse whitespace.
 		expect(help.replace(/\s+/g, ' ')).toContain('(default: remote)');
 		expect(help).not.toContain('/mnt/smokehouse');

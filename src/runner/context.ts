@@ -15,6 +15,8 @@ import type { PeerVersionIndex, ResolvedPeer } from '../toolchain/peers';
 import type { NodeReleaseIndex } from '../toolchain/nodeversions';
 import type { NodeVersionManager } from '../toolchain/nodevm';
 import type { ConfigVariables, ResolvedVariables } from '../config/variables';
+import type { LogLevel } from '../config/config';
+import type { RunReporter } from './reporter';
 
 export type RunnerPaths = {
 	srcDir: string;
@@ -34,6 +36,12 @@ export type RunDeps = {
 	signal?: AbortSignal;
 	/** Verbose timing logger (`--debug`); no-op when omitted. */
 	debug?: Debug;
+	/** Manifest file the runs came from; null/omitted when unknown (inline config). */
+	configPath?: string | null;
+	/** CLI flag / `SMOKE_LOG` run-log override; null/omitted falls back to the manifest. */
+	logLevel?: LogLevel | null;
+	/** Manifest global `log:` level (default `compact`). */
+	configLogLevel?: LogLevel;
 };
 
 export type RunnerDeps = RunDeps & {
@@ -46,6 +54,8 @@ export type RunnerDeps = RunDeps & {
 	now: () => number;
 	/** Resolved per-task `vars` / forwarded `env` maps (defaults to empty maps). */
 	variables?: ConfigVariables;
+	/** Output reporter; a compact plain reporter over `log` is built when omitted. */
+	reporter?: RunReporter;
 };
 
 export type RunExecPaths = {
@@ -81,5 +91,12 @@ export type RunContext = {
 	env: Record<string, string | undefined>;
 	variables: ResolvedVariables;
 	log: Logger;
+	reporter: RunReporter;
+	/** Pre-formatted run tag prefix (`[task@node22.20.0]`, padded) when runs can overlap; null for serial runs. */
+	runTag: string | null;
+	/** Effective run-log level for this run (header, result line, install steps). */
+	logLevel: LogLevel;
+	/** Level for the run frame and task-level checks: `compact` when a quiet run escalates a step. */
+	frameLogLevel: LogLevel;
 	packages: ResolvedPackage[];
 };

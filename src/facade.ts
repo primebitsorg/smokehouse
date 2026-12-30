@@ -4,7 +4,13 @@ import path from 'node:path';
 import type { BackendFactory } from './backends/backend';
 import { createBackendFactory } from './backends/backendfactory';
 import { SpawnCommandRunner, type CommandRunner } from './system/command';
-import { loadConfig, type SmokeConfig } from './config/config';
+import {
+	isLogLevel,
+	loadConfig,
+	LOG_LEVELS,
+	type LogLevel,
+	type SmokeConfig,
+} from './config/config';
 import {
 	loadSmokehouseConfig,
 	type ConfigModuleLoader,
@@ -26,6 +32,7 @@ import {
 import { HttpPeerVersionIndex, type PeerVersionIndex } from './toolchain/peers';
 import { fetchJson } from './toolchain/registry';
 import { formatSummary, runSmoke, type RunOutcome } from './runner/runner';
+import { createRunReporter } from './runner/reporter';
 import {
 	loadEnvSources,
 	resolveConfigVariables,
@@ -79,6 +86,12 @@ export type RunSmokehouseCommonOptions = {
 	log?: RunSmokehouseLog;
 	/** Log each intermediate step with its duration (`--debug`). */
 	debug?: boolean;
+	/** Stream every step's output instead of showing it only on failure (`--verbose`). */
+	verbose?: boolean;
+	/** Suppress per-run output; print only the summary and failed index (`--quiet`). */
+	quiet?: boolean;
+	/** Run-log level (`--log`); overrides the manifest's `log:` levels. */
+	logLevel?: LogLevel;
 	/** Full backend factory override (extension seam). */
 	backends?: BackendFactory;
 	/** Options for the built-in backend factory (container runtime, reaper, cache flags). */
@@ -112,6 +125,64 @@ const defaultPmDir = (env: Record<string, string | undefined>): string => {
 			? path.join(home, '.cache')
 			: null);
 	return path.join(cacheBase ?? tmpdir(), 'smokehouse', 'pm');
+};
+
+/**
+ * Shorten a config path for failure locations: absolute config paths inside
+ * `srcDir` print relative to it (`smoke.config.yml`), everything else is kept
+ * as given (explicit relative paths and configs outside the source tree).
+ */
+const displayConfigPath = (srcDir: string, configPath: string): string => {
+	if (!path.posix.isAbsolute(configPath) || !path.posix.isAbsolute(srcDir)) {
+		return configPath;
+	}
+	const relative = path.posix.relative(srcDir, configPath);
+	return relative.length > 0 && !relative.startsWith('..')
+		? relative
+		: configPath;
+};
+
+const parseLogLevel = (value: string, source: string): LogLevel => {
+	if (!isLogLevel(value)) {
+		throw new ConfigError(
+			`invalid ${source} value: ${value} (expected: ${LOG_LEVELS.join(', ')})`,
+		);
+	}
+	return value;
+};
+
+/**
+ * Invocation-level log override: the CLI flag (`--log`/`--quiet`/`--verbose`)
+ * wins over `SMOKE_LOG`, and both win over the manifest's own `log:` levels.
+ */
+const resolveCliLogLevel = (
+	options: RunSmokehouseCommonOptions,
+	env: Record<string, string | undefined>,
+): LogLevel | null => {
+	const provided = [
+		options.logLevel !== undefined,
+		options.quiet === true,
+		options.verbose === true,
+	].filter((flag) => flag).length;
+	if (provided > 1) {
+		throw new ConfigError(
+			'runSmokehouse: provide only one of logLevel, quiet or verbose',
+		);
+	}
+	if (options.logLevel !== undefined) {
+		return parseLogLevel(options.logLevel, 'logLevel');
+	}
+	if (options.quiet === true) {
+		return 'quiet';
+	}
+	if (options.verbose === true) {
+		return 'verbose';
+	}
+	const envValue = env.SMOKE_LOG;
+	if (envValue === undefined || envValue === '') {
+		return null;
+	}
+	return parseLogLevel(envValue, 'SMOKE_LOG');
 };
 
 const resolveLogger = (log: RunSmokehouseLog | undefined): Logger => {
@@ -149,7 +220,15 @@ export async function runSmokehouse(
 	}
 
 	const env = options.env ?? process.env;
+	const cliLogLevel = resolveCliLogLevel(options, env);
+	const defaultLogger = options.log === undefined;
 	const log = resolveLogger(options.log);
+	// Colours only for the built-in console logger on a TTY without `NO_COLOR`;
+	// custom loggers and non-TTY output stay plain text.
+	const color =
+		defaultLogger &&
+		process.stdout.isTTY === true &&
+		(env.NO_COLOR ?? '') === '';
 	const now = options.now ?? (() => Date.now());
 	const debug = createDebug(log, now, options.debug === true);
 	const fs = options.fs ?? createNodeFs();
@@ -167,17 +246,28 @@ export async function runSmokehouse(
 
 	const loadedConfig = await debug.step(
 		'config load',
-		async (): Promise<{ config: SmokeConfig; manifestDir: string }> => {
+		async (): Promise<{
+			config: SmokeConfig;
+			manifestDir: string;
+			/** Config file path for failure locations; null for inline config/manifest input. */
+			configPath: string | null;
+			/** Candidate config files that were ignored during discovery. */
+			ignored: string[];
+		}> => {
 			if (configInput !== undefined) {
 				return {
 					config: configInput,
 					manifestDir: options.manifestDir ?? srcDir,
+					configPath: null,
+					ignored: [],
 				};
 			}
 			if (manifestInput !== undefined) {
 				return {
 					config: loadConfig(manifestInput),
 					manifestDir: options.manifestDir ?? srcDir,
+					configPath: null,
+					ignored: [],
 				};
 			}
 			const loaded = await loadSmokehouseConfig({
@@ -187,18 +277,21 @@ export async function runSmokehouse(
 				env,
 				loadModule: options.configModuleLoader,
 			});
-			if (loaded.ignored.length > 0) {
-				log.line(
-					`config: using ${path.posix.basename(loaded.path)} (ignored: ${loaded.ignored.join(', ')})`,
-				);
-			}
 			return {
 				config: loaded.config,
 				manifestDir: options.manifestDir ?? path.dirname(loaded.path),
+				configPath: loaded.path,
+				ignored: loaded.ignored,
 			};
 		},
 	);
 	const { config, manifestDir } = loadedConfig;
+	const infoLevel: LogLevel = cliLogLevel ?? config.log;
+	if (loadedConfig.ignored.length > 0 && infoLevel !== 'quiet') {
+		log.line(
+			`config: using ${path.posix.basename(loadedConfig.configPath ?? '')} (ignored: ${loadedConfig.ignored.join(', ')})`,
+		);
+	}
 
 	const sources = await debug.step('load env sources', () =>
 		loadEnvSources(config, {
@@ -244,6 +337,7 @@ export async function runSmokehouse(
 				options.flushCache ?? options.backendOptions?.flushCache ?? false,
 		});
 
+	const started = now();
 	const outcomes = await runSmoke(runConfig, {
 		fs,
 		runner,
@@ -262,6 +356,12 @@ export async function runSmokehouse(
 		},
 		baseEnv: env,
 		log,
+		reporter: createRunReporter({ log, color, infoLevel }),
+		logLevel: cliLogLevel,
+		configPath:
+			loadedConfig.configPath === null
+				? null
+				: displayConfigPath(srcDir, loadedConfig.configPath),
 		now,
 		debug,
 		keepRuns: options.keep ?? false,
@@ -271,7 +371,7 @@ export async function runSmokehouse(
 
 	return {
 		outcomes,
-		summary: formatSummary(outcomes),
+		summary: formatSummary(outcomes, { durationMs: now() - started }),
 		ok:
 			options.signal?.aborted !== true &&
 			outcomes.every((outcome) => outcome.ok),

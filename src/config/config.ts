@@ -428,10 +428,18 @@ export type TaskExpectExpr =
 	  } & NoExpectKeys<Exclude<ExpectAssertionKey, 'not'> | 'stream'>)
 	| ExpectLeaf;
 
+export const LOG_LEVELS = ['quiet', 'compact', 'verbose'] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+
+export const isLogLevel = (value: string): value is LogLevel =>
+	(LOG_LEVELS as readonly string[]).includes(value);
+
 export type StepSpec = {
 	kind: 'script' | 'command';
 	value: string;
 	expect: RuntimeExpectExpr | null;
+	/** Step-level run-log level; `null` inherits the task/global level. */
+	log: LogLevel | null;
 };
 
 export type Task = {
@@ -455,6 +463,8 @@ export type Task = {
 	env: Record<string, string | null>;
 	/** Effective exclude globs for this task's dir copy. */
 	copyExclude: string[];
+	/** Task-level run-log level; `null` inherits the global level. */
+	log: LogLevel | null;
 };
 
 export type SmokeConfig = {
@@ -471,6 +481,8 @@ export type SmokeConfig = {
 	copyExclude: string[];
 	backends: Record<string, BackendConfig>;
 	policy: BackendPolicySpec;
+	/** Default run-log level for tasks that don't override it. */
+	log: LogLevel;
 	tasks: Task[];
 };
 
@@ -511,6 +523,12 @@ const artifactPathSchema = relativePathSchema
 	.regex(/^(?!\.$)/, { message: 'must not be "."' })
 	.describe('Relative path to collect as an artifact');
 
+const logLevelSchema = z
+	.enum(LOG_LEVELS)
+	.describe(
+		'Run-log verbosity: quiet (summary only), compact (step echoes, bounded output preview and checks) or verbose (stream every step output)',
+	);
+
 const scriptStepSchema = z.union([
 	z.string().min(1).describe('Script name passed to npm run'),
 	z.strictObject({
@@ -519,6 +537,11 @@ const scriptStepSchema = z.union([
 			.optional()
 			.describe(
 				'Output assertion evaluated after this step: one assertion key per node (contains, notContains, matches, notMatches, all, anyOf, not, exitCode); stream applies to output leaves',
+			),
+		log: logLevelSchema
+			.optional()
+			.describe(
+				'Run-log level for this step; overrides the task and global level',
 			),
 	}),
 ]);
@@ -534,6 +557,11 @@ const commandStepSchema = z.union([
 			.optional()
 			.describe(
 				'Output assertion evaluated after this step: one assertion key per node (contains, notContains, matches, notMatches, all, anyOf, not, exitCode); stream applies to output leaves',
+			),
+		log: logLevelSchema
+			.optional()
+			.describe(
+				'Run-log level for this step; overrides the task and global level',
 			),
 	}),
 ]);
@@ -909,6 +937,11 @@ export const taskSchema = z
 			.describe(
 				'Partial container backend config overriding the selected backend',
 			),
+		log: logLevelSchema
+			.optional()
+			.describe(
+				'Run-log level for this task; overrides the global log level',
+			),
 	})
 	.refine((task) => task.scripts !== undefined || task.run !== undefined, {
 		message: 'a task must define at least one of "scripts" or "run"',
@@ -966,6 +999,11 @@ export const configSchema = z
 		policy: backendPolicySchema
 			.optional()
 			.describe('Default backend selection and container overrides'),
+		log: logLevelSchema
+			.optional()
+			.describe(
+				'Default run-log level for every task: quiet (summary only), compact (default) or verbose; CLI --log/--quiet/--verbose and SMOKE_LOG override it',
+			),
 		tasks: z.array(taskSchema).min(1).describe('Tasks to run; at least one'),
 	})
 	.describe('smokehouse manifest (smoke.config.yml)');
@@ -1409,8 +1447,12 @@ function normalizeExpect(
 	}
 }
 
-type RawScriptStep = string | { script: string; expect?: unknown };
-type RawCommandStep = string | { command: string; expect?: unknown };
+type RawScriptStep =
+	| string
+	| { script: string; expect?: unknown; log?: LogLevel };
+type RawCommandStep =
+	| string
+	| { command: string; expect?: unknown; log?: LogLevel };
 
 const normalizeRawStepExpectations = (
 	value: unknown,
@@ -1549,7 +1591,7 @@ const normalizeScripts = (
 			if (matrixError !== null) {
 				throw expectError(taskName, path, matrixError);
 			}
-			return { kind: 'script', value: entry, expect: null };
+			return { kind: 'script', value: entry, expect: null, log: null };
 		}
 		const matrixError = stepTemplateError(entry.script, matrixNames);
 		if (matrixError !== null) {
@@ -1561,7 +1603,7 @@ const normalizeScripts = (
 				: normalizeExpect(entry.expect, `${path}.expect`, taskName, {
 						allowExitCode: true,
 					});
-		return { kind: 'script', value: entry.script, expect };
+		return { kind: 'script', value: entry.script, expect, log: entry.log ?? null };
 	});
 };
 
@@ -1579,7 +1621,7 @@ const normalizeCommands = (
 			if (matrixError !== null) {
 				throw expectError(taskName, path, matrixError);
 			}
-			return { kind: 'command', value: entry, expect: null };
+			return { kind: 'command', value: entry, expect: null, log: null };
 		}
 		const matrixError = stepTemplateError(entry.command, matrixNames);
 		if (matrixError !== null) {
@@ -1591,7 +1633,12 @@ const normalizeCommands = (
 				: normalizeExpect(entry.expect, `${path}.expect`, taskName, {
 						allowExitCode: true,
 					});
-		return { kind: 'command', value: entry.command, expect };
+		return {
+			kind: 'command',
+			value: entry.command,
+			expect,
+			log: entry.log ?? null,
+		};
 	});
 };
 
@@ -1947,6 +1994,7 @@ export function validateConfig(
 			envFiles: [...envFiles, ...taskEnvFiles],
 			env: { ...env, ...taskEnv },
 			copyExclude: taskCopyExclude,
+			log: task.log ?? null,
 		};
 	});
 
@@ -1962,6 +2010,7 @@ export function validateConfig(
 		copyExclude,
 		backends,
 		policy,
+		log: raw.log ?? 'compact',
 		tasks,
 	};
 	for (const task of tasks) {

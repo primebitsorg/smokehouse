@@ -5,7 +5,7 @@ node: 22
 tasks:
   - name: discovery
     run:
-      - command: smokehouse --src "$SMOKE_SRC/e2e/features/fixtures/config-discovery" --out "$SMOKE_WORK/config-out" --runs "$SMOKE_WORK/config-runs"
+      - command: smokehouse --verbose --src "$SMOKE_SRC/e2e/features/fixtures/config-discovery" --out "$SMOKE_WORK/config-out" --runs "$SMOKE_WORK/config-runs"
         expect:
           all:
             - contains: "config: using smoke.config.cjs (ignored: smoke.config.yml, smoke.config.json)"

@@ -2,6 +2,7 @@ import { createFsFromVolume, Volume } from 'memfs';
 
 import type {
 	BackendAvailability,
+	BackendExecuteOptions,
 	BackendFactory,
 	BackendProvenance,
 	RunRequest,
@@ -259,6 +260,7 @@ export type FakeBackendFactoryOptions = {
 	execute?: (
 		request: RunRequest,
 		effective: EffectiveBackend,
+		options: BackendExecuteOptions,
 	) => Promise<{ ok: boolean; error: string | null }>;
 };
 
@@ -271,6 +273,8 @@ export function createFakeBackendFactory(
 		checked: string[];
 		prepared: Array<{ effective: EffectiveBackend; runSlugs: string[] }>;
 		executed: string[];
+		/** Run tag prefix passed to each `execute` call (null for serial runs). */
+		runTags: Array<string | null>;
 		aborted: number;
 		disposed: number;
 		active: number;
@@ -282,6 +286,7 @@ export function createFakeBackendFactory(
 		checked: [] as string[],
 		prepared: [] as Array<{ effective: EffectiveBackend; runSlugs: string[] }>,
 		executed: [] as string[],
+		runTags: [] as Array<string | null>,
 		aborted: 0,
 		disposed: 0,
 		active: 0,
@@ -324,16 +329,17 @@ export function createFakeBackendFactory(
 						await options.prepare(runs, effective);
 					}
 				},
-				execute: async (request) => {
+				execute: async (request, executeOptions) => {
 					records.executed.push(request.runSlug);
+					records.runTags.push(executeOptions.runTag ?? null);
 					records.active += 1;
 					records.maxActive = Math.max(records.maxActive, records.active);
 					try {
 						const result =
 							options.execute === undefined
 								? { ok: true, error: null }
-								: await options.execute(request, effective);
-						return { ...result, provenance };
+								: await options.execute(request, effective, executeOptions);
+						return { ...result, failure: null, provenance };
 					} finally {
 						records.active -= 1;
 					}

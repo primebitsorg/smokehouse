@@ -16,8 +16,10 @@ export {
 	DEFAULT_CONTAINER_IMAGE,
 	DEFAULT_NODE_VERSION,
 	DEFAULT_TIMEOUT_MS,
+	LOG_LEVELS,
 	defineConfig,
 	loadConfig,
+	type LogLevel,
 	type BackendConfig,
 	type ConfigEnvironment,
 	type BackendOverride,
@@ -54,7 +56,24 @@ export type { ConfigModuleLoader, ConfigFormat } from './config/configloader';
 
 export { ConfigError } from './system/errors';
 
-export { formatSummary, runSmoke, type RunOutcome } from './runner/runner';
+export {
+	formatSummary,
+	runSmoke,
+	type FormatSummaryOptions,
+	type RunOutcome,
+} from './runner/runner';
+export type {
+	RunFailureInfo,
+	RunFailureStep,
+	RunStepKind,
+} from './runner/failure';
+export type {
+	RunEndEvent,
+	RunLineOptions,
+	RunReporter,
+	RunReporterOptions,
+	StepResultEvent,
+} from './runner/reporter';
 
 export {
 	createBackendFactory,

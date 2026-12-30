@@ -88,7 +88,7 @@ tasks:
 	assert(result.outcomes.length === 1, 'outcome count');
 	assert(result.outcomes[0]?.ok === true, 'outcome ok');
 	assert(
-		result.summary === 'Summary: 1 passed, 0 failed (of 1)',
+		result.summary.startsWith('Summary: 1 passed, 0 failed (of 1) in '),
 		`summary: ${result.summary}`,
 	);
 	assert(

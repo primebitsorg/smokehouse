@@ -35,7 +35,9 @@ describe('loadConfig', () => {
 				matrix: [],
 				expect: null,
 				scripts: [],
-				run: [{ kind: 'command', value: 'echo hi', expect: null }],
+				run: [
+					{ kind: 'command', value: 'echo hi', expect: null, log: null },
+				],
 				artifacts: [],
 				nodeVersions: ['22'],
 				timeoutMs: 120_000,
@@ -44,6 +46,7 @@ describe('loadConfig', () => {
 				envFiles: [],
 				env: {},
 				copyExclude: [...DEFAULT_COPY_EXCLUDE],
+				log: null,
 			},
 		]);
 	});
@@ -56,10 +59,10 @@ describe('loadConfig', () => {
 `);
 
 		expect(config.tasks[0]?.scripts).toEqual([
-			{ kind: 'script', value: 'build', expect: null },
+			{ kind: 'script', value: 'build', expect: null, log: null },
 		]);
 		expect(config.tasks[0]?.run).toEqual([
-			{ kind: 'command', value: 'echo one', expect: null },
+			{ kind: 'command', value: 'echo one', expect: null, log: null },
 		]);
 	});
 
@@ -108,12 +111,12 @@ describe('loadConfig', () => {
 `);
 
 		expect(config.tasks[0]?.scripts).toEqual([
-			{ kind: 'script', value: 'build', expect: null },
-			{ kind: 'script', value: 'test', expect: null },
+			{ kind: 'script', value: 'build', expect: null, log: null },
+			{ kind: 'script', value: 'test', expect: null, log: null },
 		]);
 		expect(config.tasks[0]?.run).toEqual([
-			{ kind: 'command', value: 'echo one', expect: null },
-			{ kind: 'command', value: 'echo two', expect: null },
+			{ kind: 'command', value: 'echo one', expect: null, log: null },
+			{ kind: 'command', value: 'echo two', expect: null, log: null },
 		]);
 	});
 
@@ -157,8 +160,8 @@ tasks:
 			expect: null,
 			scripts: [],
 			run: [
-				{ kind: 'command', value: 'echo one', expect: null },
-				{ kind: 'command', value: 'echo two', expect: null },
+				{ kind: 'command', value: 'echo one', expect: null, log: null },
+				{ kind: 'command', value: 'echo two', expect: null, log: null },
 			],
 			artifacts: [],
 			nodeVersions: ['18'],
@@ -168,6 +171,7 @@ tasks:
 			envFiles: [],
 			env: {},
 			copyExclude: [...DEFAULT_COPY_EXCLUDE],
+			log: null,
 		});
 		expect(project).toEqual({
 			name: 'project',
@@ -178,10 +182,10 @@ tasks:
 			matrix: [],
 			expect: null,
 			scripts: [
-				{ kind: 'script', value: 'build', expect: null },
-				{ kind: 'script', value: 'test', expect: null },
+				{ kind: 'script', value: 'build', expect: null, log: null },
+				{ kind: 'script', value: 'test', expect: null, log: null },
 			],
-			run: [{ kind: 'command', value: 'echo after', expect: null }],
+			run: [{ kind: 'command', value: 'echo after', expect: null, log: null }],
 			artifacts: ['test-results', 'reports/coverage'],
 			nodeVersions: ['20', '22'],
 			timeoutMs: 5000,
@@ -190,6 +194,7 @@ tasks:
 			envFiles: [],
 			env: {},
 			copyExclude: [...DEFAULT_COPY_EXCLUDE],
+			log: null,
 		});
 	});
 });

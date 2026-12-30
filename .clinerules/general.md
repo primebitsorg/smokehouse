@@ -103,7 +103,20 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   Targets pre-create `out` as the host user (chmod 0777 for non-root `nested`/`unprivileged`
   output dirs) and delete only fixed repo paths (`out`, `out/nested`, `out/unprivileged`);
   never mount arbitrary host paths into root containers for cleanup. Shell
-  orchestration lives in `scripts/run-configs.sh`; the Makefile stays a thin target menu.
+  orchestration lives in `scripts/run-configs.sh`; the Makefile stays a thin target menu. It
+  reads an optional gitignored `.env.dev` (`KEY=value` lines) and forwards `LOG`/`SMOKE_LOG`
+  (`make e2e LOG=verbose`, or `SMOKE_LOG=…` in `.env.dev`) into the compose services (`smoke`,
+  `unprivileged`, `nested` pass `SMOKE_LOG` through), so devs pick quiet or detailed logs
+  without editing manifests; unset leaves the manifest `log:` levels in charge. The
+  wrapper validates every config path first, builds the compose images once with
+  `docker compose build --quiet` (skipped with `SKIP_IMAGE_BUILD=1`), runs each config with
+  `docker compose --progress quiet run --rm -T <service> --config …` (no `--build`, compose
+  progress suppressed; `--progress` is a global compose option), prints a `▶ examples/<rel>`
+  marker (never `==>`), tees each config's combined output to `out/logs/<mode>/<rel>.log`
+  (host-owned, removed by `make clean`), never fails fast, and ends with
+  `Configs: N passed, M failed (of K) in <loop wall time>` plus the failing configs with their
+  summary line and log path (exit `1`, exit-code and `^Summary: N passed, M failed` both
+  consulted; each config's own `Summary:` carries its run-phase duration).
 
 ## Runner mechanics
 
@@ -131,7 +144,8 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   helper exported from the root; `SmokeConfigInput`/`SmokeConfigFactory` derive from
   `configSchema`; `ConfigModuleLoader` on facade options is the unit-test seam. **Strict**
   (unknown keys rejected), paths relative without `..`, a task needs `scripts` or `run`. One flat task shape:
-  `name`, `dir?`, `copy?`, `packages?`, `scripts?`, `run?`, `artifacts?`, `node?`, `timeoutMs?`;
+  `name`, `dir?`, `copy?`, `packages?`, `scripts?`, `run?`, `artifacts?`, `node?`, `timeoutMs?`,
+  `log?` (top level `log:` sets the default; step objects accept `log:` too);
   `copy.exclude` globs (`*`/`?`/`**`, no leading `/`/`..`, patterns without `/` match names at
   any depth, trailing `/` = dirs only) filter `dir` copies with matched directories pruned;
   built-in defaults `node_modules`, `.git`, `.hg`, `.svn`, `.smokehouse`; global replaces
@@ -186,6 +200,30 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   save the full normalized transcript to `smokehouse.log` in run dir + `$SMOKE_OUT/<runSlug>`
   (no truncation, independent of `--keep`); `timeoutMs` default 120000; `node` default `22`.
   No task types, no `setup`, no page/browser contract (`ARCHITECTURE.md` is the normative spec).
+- Output contract (`src/runner/reporter.ts`, `failure.ts`, `loglevel.ts`, `src/system/color.ts`):
+  three run-log levels — `compact` (default: `==> <label>` header, `  $ <command>` step echo, a
+  bounded preview of the step output (`    │ <first non-empty line>` + `(+N lines)`, clipped at
+  160 chars), the rendered `expect` checks of a passing step (`    ✓ <matchers>`, templates
+  expanded via `summarizeExpect`, `all` flattened, `anyOf`/`not` nested, max 3 + `+N more`;
+  task-level `expect` → `    ✓ task expect: …` after the last step), `PASS`/`FAIL <label> (Ns)`),
+  `verbose` (streams the full output guttered `    │ <line>`, buffered across chunks, keeps the
+  checks) and `quiet` (no per-run output; only `Summary:` + `Failed:` index; warnings and
+  `--debug` still print). Levels resolve per scope: CLI/`SMOKE_LOG` → step `log:` → task `log:` →
+  global `log:` → `compact` (facade `logLevel`/`quiet`/`verbose` → `RunnerDeps.logLevel` +
+  `configLogLevel`; `src/runner/loglevel.ts` helpers); invocation level overrides every manifest
+  layer in both directions. Informational one-liners (`backend:`, `SKIP`, `artifacts:`,
+  `config: using`) go through `reporter.info` (gated by the invocation level); warnings stay on
+  the `Logger`. A quiet run with an escalated step still prints its frame (`==>`, `PASS`/`FAIL`,
+  failure block). When runs can overlap (group concurrency > 1 or several backend groups) every
+  run-scoped line carries a padded `[<task>@node<version>]` prefix (computed once in `runSmoke`,
+  passed as `BackendExecuteOptions.runTag`); headers, results and blocks keep full labels. A
+  failed run prints a failure block after `FAIL` (config location, step, assertion or exit code,
+  guttered excerpt head 7 + `… N lines omitted` + tail 7, `transcript: <path>` last) rendered
+  from `RunFailureInfo` (`RunStepFailure` thrown by `runSteps`/step helpers →
+  `RunResult.failure` → `RunOutcome.failure`, `error` kept); the summary is
+  `Summary: … (of T) in <wall time>` (`(<sum> across runs)` when runs overlapped) and lists
+  failures in a `Failed:` index. `Logger.line` stays one line per call (the reporter splits
+  output); colours only for the built-in console logger on a TTY without `NO_COLOR`.
 - Environment variables (`env:`, `envFile:`; `src/envfile.ts`, `src/variables.ts`):
   `envFile:` (string or list, resolved relative to the **manifest directory**; task entries
   appended) and CLI `--env-files <path>` (repeatable, CWD relative) merge env files parsed with
@@ -282,7 +320,7 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `cli.ts` (SIGINT=130/SIGTERM=143 handlers) through `RunnerDeps.signal` into command options:
   the active group is terminated, remaining runs are skipped, the workspace is cleaned up and
   the CLI exits 130/143 (`compose.yml` sets `init: true`).
-- CLI: `--config`, `--src`, `--out`, `--no-output`, `--runs`, `--keep`, `--task <name>`, `--no-cache`, `--debug` (`src/debug.ts` timing lines through facade/runner/backends/lifecycle; keep new slow phases wrapped in `Debug.step`),
+- CLI: `--config`, `--src`, `--out`, `--no-output`, `--runs`, `--keep`, `--task <name>`, `--no-cache`, `--debug` (`src/debug.ts` timing lines through facade/runner/backends/lifecycle; keep new slow phases wrapped in `Debug.step`), `--log <quiet|compact|verbose>`, `--verbose` / `--quiet` (shortcuts for `--log verbose` / `--log quiet`; all three mutually exclusive), `SMOKE_LOG` env as the invocation-level default (flag > `SMOKE_LOG` > manifest),
   `--flush-cache`, `--env-files <path>` (repeatable; never name a CLI flag like Node's
   pre-scanned argv options `--env-file` / `--env-file-if-exists`: Node 22/24 scan the whole
   argv including script arguments and act on them before the CLI runs),
@@ -350,7 +388,10 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   transcript), `artifacts.ts` (tgz identity via the `tar` package, resolve/merge stub packages), `nodevm.ts` (fnm),
   `fs.ts` (fs adapter + `copyDir`), `workspace.ts` (example copy, stub materialization/pin
   injection per manager, install/script/command helpers, failure log, artifact collection,
-  cleanup), `log.ts`, `runner.ts` (matrix + backend scheduling + summary), `clioptions.ts` (CLI
+  cleanup), `log.ts`, `color.ts`, `failure.ts` (`RunFailureInfo`/`RunStepFailure`),
+  `loglevel.ts` (`quiet`/`compact`/`verbose` resolution + run-frame rule),
+  `reporter.ts` (compact log, verbose gutter, failure block, excerpt), `runner.ts` (matrix +
+  backend scheduling + summary), `clioptions.ts` (CLI
   option/command spec + commands help block), `completions.ts` (bash/zsh/fish script renderers),
   `schema.ts` (`configSchema` → JSON Schema), `init.ts` (starter manifest template + exclusive
   write), `version.ts` (package version from an inlined `package.json` import),

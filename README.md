@@ -211,8 +211,12 @@ output entirely: no output directory is created or written, `$SMOKE_OUT` becomes
 directory inside the run workspace (retained only with `--keep`), and failed-run transcripts are
 saved only in that workspace's `logs/` directory. Pass `--debug` to log every intermediate step
 with its duration (config load, index fetches, backend probes, image pull/provisioning, container
-create/copy/start/kill/remove, per-run workspace/steps/artifacts) — the `debug: <label> (<n>ms)`
-lines show where time is spent.
+create/copy/start/remove, per-run workspace/steps/artifacts) — the `debug: <label> (<n>ms)`
+lines show where time is spent. The run log has three levels — `quiet` (summary only),
+`compact` (default) and `verbose` (stream every step's output); pick one with `--quiet`,
+`--verbose` or `--log <level>`, set a default with the `SMOKE_LOG` environment variable, or
+declare it in the manifest (`log:` at top level, per task, per step). Invocation-level overrides
+win over every manifest level — see [`Output`](#output).
 
 The host backend needs Node.js 22.12+ and `fnm` on `PATH`. The `container` backend additionally
 needs a host/CI-side rootless Podman (or explicit `runtime: docker`) — see
@@ -259,12 +263,14 @@ process.exitCode = result.ok ? 0 : 1;
 `<srcDir>/smoke.config.yml`), accepts raw YAML via `manifest` or a validated `SmokeConfig` via
 `config`, resolves env files and templates, filters by `task` and runs the matrix. It returns
 `{ outcomes, summary, ok }`; `outcomes` are plain JSON-serializable `RunOutcome` objects (task,
-node, package manager, peers, matrix, `skipped`, `durationMs`, `error`, `provenance`). Options
-also include `outDir`, `runsDir`, `keep`, `noCache`, `flushCache`, `env` (ambient/base
-environment), `envFiles`, `envAssignments`, `signal`, `log` (logger or callback; default
-`console.log`), `backends`, `backendOptions` and injectable `RunnerDeps` pieces (`fs`, `runner`,
-`nodevm`, `nodeReleases`, `packageManagerVersions`, `peerVersions`, `availableParallelism`,
-`now`).
+node, package manager, peers, matrix, `skipped`, `durationMs`, `error`, `failure`, `provenance`)
+where `failure` carries the structured failure details the failure block is rendered from.
+Options also include `outDir`, `runsDir`, `keep`, `noCache`, `flushCache`, `verbose` (stream
+step output instead of showing it only on failure), `env` (ambient/base
+environment), `envFiles`, `envAssignments`, `signal`, `log` (logger or callback; default one
+line per call on `console.log`), `backends`, `backendOptions` and injectable `RunnerDeps`
+pieces (`fs`, `runner`, `nodevm`, `nodeReleases`, `packageManagerVersions`, `peerVersions`,
+`availableParallelism`, `now`).
 
 - **Config and helpers:** `defineConfig` (typing-only identity helper for JS/TS configs),
   `loadConfig(source)` (YAML source), `ConfigError`, `formatSummary(outcomes)`,
@@ -595,11 +601,12 @@ Field reference:
 | `copy`                                     | top level / task | built-in  | `{ exclude: string[] }` globs (patterns without `/` match names at any depth; `*`, `?`, `**`; trailing `/` = dirs only) skipped when copying `tasks[].dir`. Built-in defaults exclude `node_modules`, `.git`, `.hg`, `.svn`, `.smokehouse`; global replaces defaults, task replaces global, `[]` copies everything. |
 | `backends`                                 | top level        | `{}`      | Named execution backends: `name -> { type: host }` or `{ type: container, runtime?, concurrency?, environment?, network?, limits?, cache?, mounts? }`. `host` is reserved; `container` is the built-in container backend and may be declared to override its defaults. |
 | `policy`                                   | top level        | none      | Global backend selection: `{ backend?, overrides? }`; `backend` is `host`, `container` or a declared name. Without any backend selection/overrides, the first available built-in candidate (`host`, then `container`) is auto-selected. Overrides shallow-replace top-level backend config keys. |
+| `log`                                      | top level / task / step | `compact` | Run-log level: `quiet` (summary only), `compact` (step echoes, bounded preview, checks) or `verbose` (stream every step output). Task overrides global, step object overrides task; `--log`/`--quiet`/`--verbose` and `SMOKE_LOG` override all of them. |
 | `tasks[].name`                             | task             | —         | Unique task name used in labels and run directories.                                                                                                                                                                                                             |
 | `tasks[].dir`                              | task             | none      | Example project directory relative to the source root; copied into each run workspace with `copy.exclude` filtering (excluded directories are pruned).                                                                                                           |
 | `tasks[].packages[]`                       | task             | `[]`      | Per-task stub overrides (by package name).                                                                                                                                                                                                                       |
-| `tasks[].scripts[]`                        | task             | `[]`      | npm scripts (`npm run <name>`), strings or `{ script, expect? }` objects in order.                                                                                                                                                                               |
-| `tasks[].run[]`                            | task             | `[]`      | Shell lines (`bash -c`), strings or `{ command, expect? }` objects in order.                                                                                                                                                                                     |
+| `tasks[].scripts[]`                        | task             | `[]`      | npm scripts (`npm run <name>`), strings or `{ script, expect?, log? }` objects in order.                                                                                                                                                                         |
+| `tasks[].run[]`                            | task             | `[]`      | Shell lines (`bash -c`), strings or `{ command, expect?, log? }` objects in order.                                                                                                                                                                               |
 | `tasks[].expect`                           | task / step      | none      | Assertion expression: one assertion key (`all`, `anyOf`, `not`, output leaves `contains`/`notContains`/`matches`/`notMatches` — regex string or `{ pattern, flags? }`, flags `i m s u v` — or the step-only `exitCode` leaf: non-negative integer or `nonZero`) plus optional `stream: stdout \| stderr \| combined` on output leaves (default `combined`). Trees without `exitCode` require exit `0`; task-level `expect` is output-only. Matcher strings support `${{ env.NAME }}` and `${{ vars.NAME }}` templates (`$${{` escapes literal `${{`).            |
 | `tasks[].artifacts[]`                      | task             | `[]`      | Paths relative to the run workspace, copied to `$SMOKE_OUT/<run>/` on success and failure; failure transcript is also saved as `smokehouse.log`.                                                                                                                  |
 | `tasks[].backend` / `tasks[].overrides`    | task             | inherited | Per-task backend selection / partial backend config (switching backend drops inherited overrides).                                                                                                                                                               |
@@ -700,16 +707,131 @@ into nested Podman (`docker save ... | podman load`).
 ## Output
 
 ```
-==> cli @ node v22.20.0 (Jod) · npm@10.9.2
-$ prettier --check input.md
-PASS cli @ node v22.20.0 (Jod) · npm@10.9.2 (0.4s)
-==> react @ node v22.20.0 (Jod) · pnpm@12.31.0
-$ npm run test:e2e
-FAIL react @ node v22.20.0 (Jod) · pnpm@12.31.0 (30.0s): npm run test:e2e failed (exit code 1)
-Summary: 1 passed, 1 failed (of 2)
+backend: host (auto-selected)
+
+==> tools @ node v22.20.0 (Jod) · npm@10.9.2
+  $ node --version
+    │ v22.20.0
+    ✓ contains "v22.20.0"
+  $ command -v "$SMOKE_PM"
+    │ /tmp/smokehouse/tools@node22.20.0-npm/global/bin/npm
+PASS tools @ node v22.20.0 (Jod) · npm@10.9.2 (0.2s)
+
+Summary: 1 passed, 0 failed (of 1) in 0.4s
 ```
 
-Exit code is `1` when any run failed, `0` otherwise. A failed run never stops the remaining runs.
+The default log is **compact**, one block per run:
+
+- `==> <label>` header, a `  $ <command>` echo per step and one `PASS`/`FAIL` result line;
+- `    │ <line>` — a bounded preview of the step's output: the first non-empty line (bullets are
+  clipped at 160 chars) plus `(+N lines)` when it printed more, so a step that succeeded on exit
+  code still shows what it observed;
+- `    ✓ <matchers>` — the step's rendered `expect` tree (templates expanded to the run's
+  values): `contains`, `does not contain`, `matches`, `does not match`, `exit`, with `stdout`/
+  `stderr` scope only when the matcher declares one; `all` groups flatten into ` · `-joined
+  items, `anyOf`/`not` stay as `any(…)`/`not(…)`, up to three matchers then `+N more`. A step
+  without `expect` prints no `✓` line (its implied check is exit 0); a task-level `expect`
+  prints one `    ✓ task expect: …` line after the last step.
+
+### Log levels
+
+Three levels control the run log: **`compact`** (the default above), **`verbose`** (stream every
+step's output in full, keep the `✓` checks) and **`quiet`** (no per-run output at all: only the
+`Summary:` line and its `Failed:` index — warnings and `--debug` lines still print). Failure
+blocks are printed at `compact`/`verbose`; a quiet run reports failures through the summary
+index (location, reason, transcript path).
+
+Pick the level per scope in the manifest — top-level `log:` for the whole file, `log:` on a task,
+`log:` on a step object — and override it from outside:
+
+```yaml
+log: quiet                        # quiet manifest: CI-friendly by default
+
+tasks:
+  - name: build
+    run: [npm run build]          # inherits quiet → nothing printed
+  - name: debug
+    log: verbose                  # whole task prints every output line
+    run: [node debug.mjs]
+  - name: mixed
+    run:
+      - npm run build             # quiet
+      - command: node inspect.mjs
+        log: verbose              # this step streams
+      - command: ./check.sh
+        log: compact              # this step gets the preview + ✓ shape
+```
+
+Precedence, highest first: CLI flag (`--log <quiet|compact|verbose>`, or the `--quiet` /
+`--verbose` shortcuts) → `SMOKE_LOG` environment variable → step `log:` → task `log:` → global
+`log:` → `compact`. The invocation-level override wins in both directions: `smokehouse --quiet`
+on the manifest above prints only the summary, `smokehouse --verbose` streams everything, and
+`smokehouse --log compact` restores the default shape:
+
+```sh
+smokehouse                 # manifest decides: only `debug` and the escalated step print
+smokehouse --quiet         # summary only (also: --log quiet / SMOKE_LOG=quiet)
+smokehouse --verbose       # stream everything (also: --log verbose / SMOKE_LOG=verbose)
+smokehouse --log compact   # default shape everywhere
+```
+
+A run is framed (`==>` + `PASS`/`FAIL`) whenever its task level is not `quiet`, or a step inside
+it explicitly raises the level — so an escalated step in a quiet task still appears under its
+run header. `--quiet`, `--verbose` and `--log` are mutually exclusive.
+
+A failed run prints a failure block under its `FAIL` line — the manifest location, the step
+command, the failing assertion (or the exit code), an excerpt of the relevant stream (head 7,
+`… N lines omitted`, tail 7) and the transcript path — the step preview and `✓` line are not
+printed for it:
+
+```
+FAIL react @ node v22.20.0 (Jod) · pnpm@12.31.0 (30.0s)
+  config:     smoke.config.yml — tasks[react].scripts[1]
+  step:       npm run test:e2e
+  exit code:  1 (expected 0)
+  stderr:
+    │ Error: Timed out 30000ms waiting for expect(locator).toBeVisible()
+    │ … 138 lines omitted
+  transcript: /out/react@node22.20.0-pnpm/smokehouse.log
+```
+
+The excerpt is truncated; the full normalized transcript stays in `smokehouse.log` (run
+workspace `logs/` dir and `$SMOKE_OUT/<slug>/`). `Summary:` carries the wall time of the run
+phase (and the summed run time in parentheses when runs overlapped), then lists failures once:
+
+```
+Summary: 11 passed, 1 failed (of 12) in 2m18s
+
+Failed:
+  update-schema-local @ node v22.24.0 (Jod) · npm@10.9.5
+    tasks[update-schema-local].run[1] — run[1].expect.matches: output does not match /^# yaml-language-server: …/
+    transcript: /mnt/smokehouse/out/update-schema-local@node22.24.0-npm/smokehouse.log
+```
+
+Concurrent runs (`concurrency > 1`, or several backend groups in one invocation) prefix every
+run-scoped line — `$`, `│`, `✓` — with a padded `[<task>@node<version>]` column so interleaved
+steps stay attributable; headers, `PASS`/`FAIL`, failure blocks and the summary keep the full
+label, and serial invocations stay untagged:
+
+```
+==> app @ node v22.20.0 (Jod) · npm@10.9.2
+==> app @ node v24.12.0 (Krypton) · npm@11.4.0
+[app@node22.20.0]  $ node check.mjs
+[app@node24.12.0]  $ node check.mjs
+[app@node22.20.0]  │ ok v22.20.0
+[app@node22.20.0]  ✓ contains "ok v22.20.0"
+[app@node24.12.0]  │ ok v24.12.0
+[app@node24.12.0]  ✓ contains "ok v24.12.0"
+PASS app @ node v22.20.0 (Jod) · npm@10.9.2 (1.2s)
+PASS app @ node v24.12.0 (Krypton) · npm@11.4.0 (1.5s)
+
+Summary: 2 passed, 0 failed (of 2) in 1.6s (2.7s across runs)
+```
+
+`PASS` and `✓` are printed green, `FAIL` red, and the header/step echo/gutter dim — only when
+stdout is a TTY and `NO_COLOR` is unset; non-TTY output and custom `log` sinks stay plain text.
+Exit code is `1` when any run failed, `0` otherwise. A failed run never stops the remaining
+runs.
 
 ## Caching
 

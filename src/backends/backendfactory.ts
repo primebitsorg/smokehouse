@@ -61,6 +61,8 @@ export type DefaultBackendSelectionInput = {
 	backends: Record<string, BackendConfig>;
 	signal?: AbortSignal;
 	preference?: readonly BuiltinBackendName[];
+	/** Sink for selection info lines; defaults to `context.log.line`. */
+	info?: (line: string) => void;
 };
 
 export type DefaultBackendSelection = {
@@ -73,6 +75,7 @@ export async function selectDefaultBackend(
 ): Promise<DefaultBackendSelection> {
 	const { factory, context, backends, signal } = input;
 	const debug = debugOf(context.debug);
+	const info = input.info ?? ((line: string) => context.log.line(line));
 	const preference = input.preference ?? DEFAULT_BACKEND_PREFERENCE;
 	const failures: DefaultBackendFailure[] = [];
 	for (const name of preference) {
@@ -83,7 +86,7 @@ export async function selectDefaultBackend(
 			() => backend.checkAvailability(signal),
 		);
 		if (availability.available) {
-			context.log.line(`backend: ${name} (auto-selected)`);
+			info(`backend: ${name} (auto-selected)`);
 			return { effective, backend };
 		}
 		failures.push({
@@ -91,7 +94,7 @@ export async function selectDefaultBackend(
 			reason: availability.reason,
 			install: availability.install,
 		});
-		context.log.line(`backend: ${name} unavailable: ${availability.reason}`);
+		info(`backend: ${name} unavailable: ${availability.reason}`);
 		await backend.dispose().catch(() => undefined);
 		if (signal?.aborted) {
 			break;

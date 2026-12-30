@@ -4,6 +4,9 @@ out/
 examples/artifacts/
 smokehouse.schema.json
 
+# Optional local Make preferences (`LOG=verbose`, cache paths, …)
+.env.dev
+
 # We can create this file in root for debugging
 /smoke.config.*
 /*.tgz

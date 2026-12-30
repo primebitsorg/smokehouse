@@ -2,6 +2,7 @@ import type { BackendFactory } from '../backends/backend';
 import { createBackendFactory } from '../backends/backendfactory';
 import type { CommandResult } from '../system/command';
 import type { RunnerDeps } from '../runner/context';
+import type { LogLevel } from '../config/config';
 import { createLogger } from '../system/log';
 import type { NodeRelease } from '../toolchain/nodeversions';
 import type {
@@ -114,6 +115,9 @@ export const createHarness = (
 		backends?: BackendFactory;
 		availableParallelism?: () => number;
 		variables?: ConfigVariables;
+		/** CLI / `SMOKE_LOG` run-log override. */
+		logLevel?: LogLevel | null;
+		configPath?: string | null;
 	} = {},
 ) => {
 	const memfs = createMemfsFs(materializeTarballs(files));
@@ -123,6 +127,9 @@ export const createHarness = (
 	);
 	const nodevm = createFakeNodeVersionManager(options.respond, options.output);
 	const lines: string[] = [];
+	const log = createLogger((line) => {
+		lines.push(line);
+	});
 	let tick = 0;
 	const deps: RunnerDeps = {
 		fs: memfs.fs,
@@ -139,9 +146,9 @@ export const createHarness = (
 		availableParallelism: options.availableParallelism ?? (() => 8),
 		paths: { srcDir: '/src', outDir: '/out', runsDir: '/runs', pmDir: '/pm' },
 		baseEnv: { PATH: '/usr/bin', HOME: '/home/test' },
-		log: createLogger((line) => {
-			lines.push(line);
-		}),
+		log,
+		logLevel: options.logLevel ?? null,
+		configPath: options.configPath ?? null,
 		now: () => {
 			tick += 1000;
 			return tick;

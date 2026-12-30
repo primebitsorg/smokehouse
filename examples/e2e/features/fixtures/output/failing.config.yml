@@ -1,0 +1,9 @@
+# Output-contract fixture: a failing step with captured stderr for the
+# structured failure block.
+node: 22
+
+tasks:
+  - name: failing
+    run:
+      - command: echo before-fail
+      - command: "sh -c 'echo block-boom >&2; exit 3'"
