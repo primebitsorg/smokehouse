@@ -1,5 +1,4 @@
 import type { MatrixSpec } from './config';
-import { renderStrictTemplate, templateError } from './template';
 
 export type MatrixValue = {
 	name: string;
@@ -29,28 +28,6 @@ export const matrixView = (values: MatrixValue[]): Record<string, string> => {
 	}
 	return matrix;
 };
-
-export function matrixTemplateError(
-	template: string,
-	matrixNames: ReadonlySet<string>,
-): string | null {
-	return templateError(template, {
-		allowed: ['matrix'],
-		names: { matrix: matrixNames },
-	});
-}
-
-export function renderMatrixTemplate(
-	template: string,
-	values: MatrixValue[],
-): string {
-	const matrixNames = new Set(values.map((entry) => entry.name));
-	const error = matrixTemplateError(template, matrixNames);
-	if (error !== null) {
-		throw new Error(error);
-	}
-	return renderStrictTemplate(template, { matrix: matrixView(values) });
-}
 
 export const formatMatrixTag = (values: MatrixValue[]): string => {
 	if (values.length === 0) {

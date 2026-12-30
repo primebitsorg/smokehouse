@@ -1,0 +1,47 @@
+# Unified template namespaces (#93): `${{ matrix.* }}`, `${{ env.* }}` and
+# `${{ vars.* }}` are accepted in every template slot — global and task `env:`
+# literals, `scripts:` and `run:` steps, and step and task `expect` leaves.
+# `env:` literals that reference `matrix` or `env` render per run (per matrix
+# combination) against the effective run env; `$${{` escapes a literal tag.
+# Run alone with `make e2e-config CONFIG=e2e/features/templating.yml`.
+node: 22
+
+env:
+  E2E_GLOBAL: 'g-${{ matrix.shape }}-${{ vars.E2E_DOTENV_VALUE }}-${{ env.SMOKE_NODE_VERSION }}'
+
+tasks:
+  - name: templating
+    dir: e2e/features/fixtures/templating
+    matrix:
+      shape: [circle, square]
+      script: [alpha, beta]
+    env:
+      E2E_SHAPE: '${{ matrix.shape }}'
+      E2E_TASK: 't-${{ matrix.shape }}-${{ env.SMOKE_MATRIX_script }}'
+    scripts:
+      # scripts slot: the matrix value picks the npm script; step expect uses
+      # matrix, env and the rendered literals.
+      - script: '${{ matrix.script }}'
+        expect:
+          all:
+            - contains: 'script=${{ matrix.script }} shape=${{ matrix.shape }}'
+            - contains: 'global=g-${{ matrix.shape }}-from-dotenv-'
+            - contains: 'task=t-${{ matrix.shape }}-${{ matrix.script }}'
+            - matches: 'script=${{ matrix.script }} shape=${{ matrix.shape }}'
+    run:
+      # run slot: all three namespaces in one command; `$${{` stays literal.
+      # The escaped tag is single-quoted for bash (YAML `''` = one `'`), so the
+      # shell prints `${{ escaped }}` instead of expanding it.
+      - command: 'printf "env=%s vars=%s matrix=%s literal=%s\n" "$E2E_TASK" "${{ vars.E2E_GLOBAL }}" "${{ matrix.shape }}" ''$${{ escaped }}'''
+        expect:
+          all:
+            - contains: 'env=t-${{ matrix.shape }}-${{ matrix.script }}'
+            - contains: 'vars=g-${{ matrix.shape }}-from-dotenv-'
+            - contains: 'matrix=${{ matrix.shape }}'
+            - contains: 'literal=$${{ escaped }}'
+    expect:
+      # Task-level expect resolves matrix and the rendered literals too.
+      all:
+        - contains: 'script=${{ matrix.script }} shape=${{ matrix.shape }}'
+        - contains: 'env=t-${{ matrix.shape }}-${{ matrix.script }}'
+        - notContains: 'not-matrix-marker-${{ matrix.shape }}'

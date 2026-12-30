@@ -11,8 +11,10 @@ import { readEnvFile } from './envfile';
 import { ConfigError } from '../system/errors';
 import type { WorkspaceFs } from '../system/fs';
 import {
+	TEMPLATE_NAMESPACES,
 	renderStrictTemplate,
 	templateError,
+	templateRoots,
 	type TemplateNameSets,
 	type TemplateNamespace,
 } from './template';
@@ -24,6 +26,12 @@ export type ResolvedVariables = {
 	env: Record<string, string>;
 	/** Names explicitly removed from the run env (`env: { NAME: null }`). */
 	unset?: readonly string[];
+	/**
+	 * `env:` literal templates deferred to run time because they reference the
+	 * run's `matrix` or `env` namespace; `createRunContext` renders them per run
+	 * and merges the values with `renderRunVariables`.
+	 */
+	literals?: Record<string, string>;
 };
 
 export type ConfigVariables = Map<string, ResolvedVariables>;
@@ -120,11 +128,15 @@ export type TaskVariableResolution = {
 	varsNames: ReadonlySet<string>;
 };
 
+const matrixEnvNames = (task: Task): string[] =>
+	task.matrix.map((spec) => `SMOKE_MATRIX_${spec.name}`);
+
 export function resolveTaskVariables(
 	task: Task,
 	sources: EnvSources,
 	scopeLabel: string,
 ): TaskVariableResolution {
+	const matrixNames = new Set(task.matrix.map((spec) => spec.name));
 	const manifestFiles: EnvFileValues[] = [];
 	for (const relative of task.envFiles) {
 		const resolved = manifestEnvFilePath(sources.manifestDir, relative);
@@ -184,25 +196,88 @@ export function resolveTaskVariables(
 	}
 
 	const lowerNames = new Set(Object.keys(lower));
+	const literalNames = new Set<string>();
+	for (const [name, raw] of Object.entries(task.env)) {
+		if (raw !== null) {
+			literalNames.add(name);
+		}
+	}
+	const forwardedKeys = new Set<string>();
+	for (const file of manifestFiles) {
+		for (const name of Object.keys(file.values)) {
+			if (!unsetNames.has(name)) {
+				forwardedKeys.add(name);
+			}
+		}
+	}
+	for (const file of sources.cliFiles) {
+		for (const name of Object.keys(file.values)) {
+			if (!unsetNames.has(name)) {
+				forwardedKeys.add(name);
+			}
+		}
+	}
+	for (const name of literalNames) {
+		forwardedKeys.add(name);
+	}
+	for (const name of Object.keys(sources.cliEnv)) {
+		forwardedKeys.add(name);
+	}
+	// A literal value wins per name unless a lower layer overrides it (CLI
+	// `--env`, or ambient env for non-`SMOKE_*` names).
+	const literalWins = (name: string): boolean =>
+		sources.cliEnv[name] === undefined &&
+		(ambient[name] === undefined || isSmokeEnvName(name));
+	// Names visible through `${{ env.* }}` inside `env:` literal templates: the
+	// effective run env without the values produced by `env:` literals.
+	const literalEnvNames = new Set<string>();
+	for (const name of forwardedKeys) {
+		if (!unsetNames.has(name) && !literalNames.has(name)) {
+			literalEnvNames.add(name);
+		}
+	}
+	for (const name of STATIC_SMOKE_ENV_NAMES) {
+		if (!unsetNames.has(name) && !literalNames.has(name)) {
+			literalEnvNames.add(name);
+		}
+	}
+	for (const name of matrixEnvNames(task)) {
+		if (!unsetNames.has(name) && !literalNames.has(name)) {
+			literalEnvNames.add(name);
+		}
+	}
 	const literal: Record<string, string> = {};
+	const deferred: Record<string, string> = {};
 	for (const [name, raw] of Object.entries(task.env)) {
 		if (raw === null) {
 			continue;
 		}
 		const error = templateError(raw, {
-			allowed: ['vars'],
-			names: { vars: lowerNames },
+			allowed: TEMPLATE_NAMESPACES,
+			names: {
+				vars: lowerNames,
+				env: literalEnvNames,
+				matrix: matrixNames,
+			},
+			literals: literalNames,
+			hints: true,
 		});
 		if (error !== null) {
 			throw new ConfigError(`${scopeLabel}: env: ${name}: ${error}`);
 		}
+		if (!literalWins(name)) {
+			continue;
+		}
+		const roots = templateRoots(raw);
+		if (roots.includes('matrix') || roots.includes('env')) {
+			deferred[name] = raw;
+			continue;
+		}
 		literal[name] = renderStrictTemplate(raw, { vars: lower });
 	}
 
-	const declaredKeys = new Set<string>([
-		...lowerKeys,
-		...Object.keys(literal),
-	]);
+	const deferredNames = new Set(Object.keys(deferred));
+	const declaredKeys = new Set<string>([...lowerKeys, ...literalNames]);
 	const finalValue = (name: string): string => {
 		const cli = sources.cliEnv[name];
 		if (cli !== undefined) {
@@ -221,41 +296,24 @@ export function resolveTaskVariables(
 
 	const vars: Record<string, string> = {};
 	for (const name of declaredKeys) {
+		if (deferredNames.has(name)) {
+			continue;
+		}
 		vars[name] = finalValue(name);
 	}
 
-	const forwardedKeys = new Set<string>();
-	for (const file of manifestFiles) {
-		for (const name of Object.keys(file.values)) {
-			if (!unsetNames.has(name)) {
-				forwardedKeys.add(name);
-			}
-		}
-	}
-	for (const file of sources.cliFiles) {
-		for (const name of Object.keys(file.values)) {
-			if (!unsetNames.has(name)) {
-				forwardedKeys.add(name);
-			}
-		}
-	}
-	for (const [name, raw] of Object.entries(task.env)) {
-		if (raw !== null) {
-			forwardedKeys.add(name);
-		}
-	}
-	for (const name of Object.keys(sources.cliEnv)) {
-		forwardedKeys.add(name);
-	}
 	const env: Record<string, string> = {};
 	for (const name of forwardedKeys) {
+		if (deferredNames.has(name)) {
+			continue;
+		}
 		env[name] = finalValue(name);
 	}
 
 	const envNames = new Set<string>([
 		...forwardedKeys,
 		...STATIC_SMOKE_ENV_NAMES,
-		...task.matrix.map((spec) => `SMOKE_MATRIX_${spec.name}`),
+		...matrixEnvNames(task),
 	]);
 	for (const name of unsetNames) {
 		envNames.delete(name);
@@ -264,11 +322,44 @@ export function resolveTaskVariables(
 	if (unsetNames.size > 0) {
 		resolved.unset = [...unsetNames];
 	}
+	if (deferredNames.size > 0) {
+		resolved.literals = deferred;
+	}
 	return {
 		resolved,
 		envNames,
-		varsNames: new Set(Object.keys(vars)),
+		varsNames: new Set(declaredKeys),
 	};
+}
+
+/**
+ * Merge per-run rendered `env:` literal values (see `createRunContext`) into a
+ * task-level resolution: deferred literal names take the rendered values in both
+ * the `vars` and `env` namespaces.
+ */
+export function renderRunVariables(
+	base: ResolvedVariables,
+	rendered: Record<string, string>,
+): ResolvedVariables {
+	const names = Object.keys(rendered);
+	if (names.length === 0) {
+		return base;
+	}
+	const vars = { ...base.vars };
+	const env = { ...base.env };
+	for (const name of names) {
+		const value = rendered[name];
+		if (value === undefined) {
+			continue;
+		}
+		vars[name] = value;
+		env[name] = value;
+	}
+	const resolved: ResolvedVariables = { vars, env };
+	if (base.unset !== undefined) {
+		resolved.unset = base.unset;
+	}
+	return resolved;
 }
 
 type TemplateCheck = (
@@ -341,9 +432,6 @@ const validateExpectExpr = (
 	}
 };
 
-const STEP_ALLOWED: readonly TemplateNamespace[] = ['matrix', 'env', 'vars'];
-const EXPECT_ALLOWED: readonly TemplateNamespace[] = ['env', 'vars'];
-
 export function resolveConfigVariables(
 	config: SmokeConfig,
 	sources: EnvSources,
@@ -373,12 +461,12 @@ export function resolveConfigVariables(
 		const checkSteps = (steps: StepSpec[], label: string): void => {
 			steps.forEach((step, index) => {
 				const pathLabel = `${label}[${index}]`;
-				check(step.value, pathLabel, STEP_ALLOWED);
+				check(step.value, pathLabel, TEMPLATE_NAMESPACES);
 				if (step.expect !== null) {
 					validateExpectExpr(
 						step.expect,
 						`${pathLabel}.expect`,
-						EXPECT_ALLOWED,
+						TEMPLATE_NAMESPACES,
 						check,
 					);
 				}
@@ -387,7 +475,7 @@ export function resolveConfigVariables(
 		checkSteps(task.scripts, 'scripts');
 		checkSteps(task.run, 'run');
 		if (task.expect !== null) {
-			validateExpectExpr(task.expect, 'expect', EXPECT_ALLOWED, check);
+			validateExpectExpr(task.expect, 'expect', TEMPLATE_NAMESPACES, check);
 		}
 		variables.set(task.name, resolved);
 	}

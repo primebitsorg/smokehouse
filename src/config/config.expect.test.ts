@@ -275,15 +275,6 @@ describe('loadConfig — expect expressions', () => {
 			],
 			[
 				`tasks:
-  - name: matrix-in-expect
-    matrix: { flavor: [a] }
-    expect: { contains: '\${{ matrix.flavor }}' }
-    run: echo hi
-`,
-				'must use the form',
-			],
-			[
-				`tasks:
   - name: step-unknown-key
     run:
       - command: echo hi
@@ -440,18 +431,25 @@ describe('loadConfig — expect expressions', () => {
 		expect(message).toContain('Did you mean "contains"?');
 	});
 
-	it('accepts matrix env variables in expect templates', () => {
+	it('accepts matrix variables in expect templates', () => {
 		const config = loadConfig(`matrix:
   flavor: [alpha]
 tasks:
   - name: matched
     expect:
-      contains: '\${{ env.SMOKE_MATRIX_flavor }}'
+      all:
+        - contains: '\${{ env.SMOKE_MATRIX_flavor }}'
+        - contains: 'flavor=\${{ matrix.flavor }}'
+        - matches: 'flavor=(alpha|beta)'
     run: echo hi
 `);
 
 		expect(config.tasks[0]?.expect).toEqual({
-			contains: '${{ env.SMOKE_MATRIX_flavor }}',
+			all: [
+				{ contains: '${{ env.SMOKE_MATRIX_flavor }}' },
+				{ contains: 'flavor=${{ matrix.flavor }}' },
+				{ matches: 'flavor=(alpha|beta)' },
+			],
 		});
 	});
 });

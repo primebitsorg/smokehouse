@@ -20,7 +20,13 @@ import type {
 	RunnerPaths,
 } from './context';
 import type { Logger } from '../system/log';
-import { matrixPathSuffix, type MatrixValue } from '../config/matrix';
+import {
+	matrixPathSuffix,
+	matrixView,
+	type MatrixValue,
+} from '../config/matrix';
+import { renderStrictTemplate } from '../config/template';
+import { renderRunVariables } from '../config/variables';
 import { peerPathSuffix, type ResolvedPeer } from '../toolchain/peers';
 import { RunStepFailure, type RunFailureStep } from './failure';
 import {
@@ -101,15 +107,43 @@ export function createRunContext(
 	request: RunRequest,
 	paths: RunPaths,
 ): RunContext {
-	const env = createRunEnv(deps, paths, {
-		nodeVersion: request.node.version,
-		nodeCodename: request.node.codename,
-		packageManager: request.packageManager,
-		peers: request.peers,
-		matrix: request.matrix,
-		forwardedEnv: request.variables.env,
-		unsetEnv: request.variables.unset ?? [],
-	});
+	const baseVariables = request.variables;
+	const literalTemplates = baseVariables.literals ?? {};
+	const unsetEnv = baseVariables.unset ?? [];
+	const envFor = (
+		forwardedEnv: Record<string, string>,
+	): Record<string, string | undefined> =>
+		createRunEnv(deps, paths, {
+			nodeVersion: request.node.version,
+			nodeCodename: request.node.codename,
+			packageManager: request.packageManager,
+			peers: request.peers,
+			matrix: request.matrix,
+			forwardedEnv,
+			unsetEnv,
+		});
+	let variables = baseVariables;
+	let env = envFor(baseVariables.env);
+	const deferredNames = Object.keys(literalTemplates);
+	if (deferredNames.length > 0) {
+		// `env:` literals that reference `matrix` or `env` render per run against
+		// the pre-literal run env (paths and defaults are backend-specific).
+		const view = {
+			matrix: matrixView(request.matrix),
+			vars: baseVariables.vars,
+			env,
+		};
+		const rendered: Record<string, string> = {};
+		for (const name of deferredNames) {
+			const template = literalTemplates[name];
+			if (template === undefined) {
+				continue;
+			}
+			rendered[name] = renderStrictTemplate(template, view);
+		}
+		variables = renderRunVariables(baseVariables, rendered);
+		env = envFor(variables.env);
+	}
 	const layers: LogLevelLayers = {
 		cliLevel: deps.logLevel ?? null,
 		configLevel: deps.configLogLevel ?? 'compact',
@@ -132,7 +166,7 @@ export function createRunContext(
 		peers: request.peers,
 		paths,
 		env,
-		variables: request.variables,
+		variables,
 		log: options.log,
 		reporter:
 			options.reporter ??
@@ -165,6 +199,7 @@ export async function cleanupRunWorkspace(ctx: RunContext): Promise<void> {
 const expectView = (ctx: RunContext): ExpectTemplateView => ({
 	env: ctx.env,
 	vars: ctx.variables.vars,
+	matrix: matrixView(ctx.matrix),
 });
 
 const normalizeBuffers = (output: OutputBuffers): OutputBuffers => ({

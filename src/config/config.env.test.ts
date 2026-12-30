@@ -55,29 +55,47 @@ tasks:
 		expect(plain.tasks[0]?.env).toEqual({});
 	});
 
-	it('allows env and vars templates structurally and rejects other roots', () => {
-		const config = loadConfig(`tasks:
+	it('allows matrix, env and vars templates in every template slot', () => {
+		const config = loadConfig(`env:
+  GLOBAL: '\${{ matrix.flavor }}'
+tasks:
   - name: templated
     matrix:
       flavor: [alpha]
+    env:
+      TASK: '\${{ matrix.flavor }}-\${{ env.SMOKE_NODE_VERSION }}'
     expect:
-      contains: '\${{ vars.EXPECTED }} \${{ env.API_URL }}'
+      contains: '\${{ vars.EXPECTED }} \${{ env.API_URL }} \${{ matrix.flavor }}'
     scripts:
       - check-\${{ vars.SCRIPT_NAME }}
     run:
       - echo \${{ env.API_URL }} \${{ vars.NAME }} \${{ matrix.flavor }}
 `);
+		expect(config.tasks[0]?.env).toEqual({
+			GLOBAL: '${{ matrix.flavor }}',
+			TASK: '${{ matrix.flavor }}-${{ env.SMOKE_NODE_VERSION }}',
+		});
 		expect(config.tasks[0]?.run[0]?.value).toBe(
 			'echo ${{ env.API_URL }} ${{ vars.NAME }} ${{ matrix.flavor }}',
 		);
 		expect(() =>
 			loadConfig(`env:
-  BAD: '\${{ env.OTHER }}'
+  BAD: '\${{ other.VALUE }}'
 tasks:
   - name: app
     run: echo hi
 `),
 		).toThrow('must use the form');
+		expect(() =>
+			loadConfig(`tasks:
+  - name: bad-matrix-name
+    matrix:
+      flavor: [alpha]
+    env:
+      BAD: '\${{ matrix.missing }}'
+    run: echo hi
+`),
+		).toThrow('task "bad-matrix-name": env: BAD: unknown matrix variable');
 	});
 
 	it('accepts user declarations of SMOKE_ names as run-env overrides', () => {

@@ -8,6 +8,7 @@ const VIEW = {
 		SMOKE_PM_VERSION: '10.9.2',
 	},
 	vars: { PKG: 'demo' },
+	matrix: { flavor: 'alpha' },
 };
 
 describe('summarizeExpect', () => {
@@ -15,6 +16,9 @@ describe('summarizeExpect', () => {
 		expect(
 			summarizeExpect({ contains: 'v${{ env.SMOKE_NODE_VERSION }}' }, VIEW),
 		).toEqual(['contains "v22.20.0"']);
+		expect(
+			summarizeExpect({ contains: 'flavor=${{ matrix.flavor }}' }, VIEW),
+		).toEqual(['contains "flavor=alpha"']);
 		expect(
 			summarizeExpect({ contains: 'boom', stream: 'stderr' }, VIEW),
 		).toEqual(['stderr contains "boom"']);

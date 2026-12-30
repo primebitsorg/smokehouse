@@ -97,9 +97,10 @@ self-tests for the runner in `examples/e2e/` (one feature per manifest, grouped 
   `name@version` values shown in run labels and exported as `SMOKE_PEERS`.
 - **Custom matrix dimensions.** `matrix: { bundler: [vite, esbuild] }` expands the task over
   the Cartesian product of your own dimensions alongside Node and package managers;
-  `${{ matrix.bundler }}` interpolates values into `run:` and `scripts:` (rendered with
-  [mustache](https://github.com/janl/mustache.js)) and `SMOKE_MATRIX_bundler` exposes them as
-  environment variables.
+  `${{ matrix.bundler }}` interpolates values into every template slot — `run:`/`scripts:`
+  steps, `expect:` matchers and `env:` literals (rendered with
+  [mustache](https://github.com/janl/mustache.js)) — and `SMOKE_MATRIX_bundler` exposes them
+  as environment variables.
 - **Output and exit-code assertions.** Task and per-step `expect:` expressions (`all`, `anyOf`,
   `not`, `contains`, `notContains`, `matches`, `notMatches` with regex flags, plus the
   step-only `exitCode` leaf — exact code or `nonZero`) assert against captured output without
@@ -595,9 +596,9 @@ Field reference:
 | `packages[]`                               | top level / task | `[]`      | Stub tarballs installed into every run: path string or `{ file, install: 'local' \| 'global' }`. Task entries replace global entries by package name.                                                                                                            |
 | `pm`                                       | top level / task | `[npm]`   | Package manager targets (npm/pnpm/Yarn 4): shorthands or `{ name, version?, label?, args?, ignoreScripts?, onIncompatible? }`. Versions resolve per Node against `engines.node`. Task value replaces the global list.                                            |
 | `peers`                                    | top level / task | `{}`      | Peer dependency matrix: `packageName -> semverRange \| semverRange[]`. Ranges resolve to exact registry versions, pinned in the manifest and exported as `SMOKE_PEERS`. Task value replaces the global map (`{}` clears).                                        |
-| `matrix`                                   | top level / task | `{}`      | Custom matrix dimensions: `name -> scalar \| scalar[]`. `${{ matrix.<name> }}` ([mustache](https://github.com/janl/mustache.js)) is rendered in `scripts`/`run`; values are exported as `SMOKE_MATRIX_<name>`. Task value replaces the global map (`{}` clears). |
+| `matrix`                                   | top level / task | `{}`      | Custom matrix dimensions: `name -> scalar \| scalar[]`. `${{ matrix.<name> }}` ([mustache](https://github.com/janl/mustache.js)) is rendered in every template slot (`scripts`/`run` steps, `expect` matchers, `env` literals); values are exported as `SMOKE_MATRIX_<name>` and must be literal strings (template tags are rejected). Task value replaces the global map (`{}` clears). |
 | `envFile`                                  | top level / task | `[]`      | Env file(s) relative to the manifest directory (`string \| string[]`); variables are merged and forwarded into runs. Task files append after the global list. |
-| `env`                                      | top level / task | `{}`      | Literal env vars forwarded into runs; values may use `${{ vars.NAME }}` templates; `null` unsets the variable. Task entries override global entries by name. |
+| `env`                                      | top level / task | `{}`      | Literal env vars forwarded into runs; values may use `${{ matrix.<name> }}`, `${{ env.NAME }}` and `${{ vars.NAME }}` templates (matrix/env ones render per run); `null` unsets the variable. Task entries override global entries by name. |
 | `copy`                                     | top level / task | built-in  | `{ exclude: string[] }` globs (patterns without `/` match names at any depth; `*`, `?`, `**`; trailing `/` = dirs only) skipped when copying `tasks[].dir`. Built-in defaults exclude `node_modules`, `.git`, `.hg`, `.svn`, `.smokehouse`; global replaces defaults, task replaces global, `[]` copies everything. |
 | `backends`                                 | top level        | `{}`      | Named execution backends: `name -> { type: host }` or `{ type: container, runtime?, concurrency?, environment?, network?, limits?, cache?, mounts? }`. `host` is reserved; `container` is the built-in container backend and may be declared to override its defaults. |
 | `policy`                                   | top level        | none      | Global backend selection: `{ backend?, overrides? }`; `backend` is `host`, `container` or a declared name. Without any backend selection/overrides, the first available built-in candidate (`host`, then `container`) is auto-selected. Overrides shallow-replace top-level backend config keys. |
@@ -607,23 +608,34 @@ Field reference:
 | `tasks[].packages[]`                       | task             | `[]`      | Per-task stub overrides (by package name).                                                                                                                                                                                                                       |
 | `tasks[].scripts[]`                        | task             | `[]`      | npm scripts (`npm run <name>`), strings or `{ script, expect?, log? }` objects in order.                                                                                                                                                                         |
 | `tasks[].run[]`                            | task             | `[]`      | Shell lines (`bash -c`), strings or `{ command, expect?, log? }` objects in order.                                                                                                                                                                               |
-| `tasks[].expect`                           | task / step      | none      | Assertion expression: one assertion key (`all`, `anyOf`, `not`, output leaves `contains`/`notContains`/`matches`/`notMatches` — regex string or `{ pattern, flags? }`, flags `i m s u v` — or the step-only `exitCode` leaf: non-negative integer or `nonZero`) plus optional `stream: stdout \| stderr \| combined` on output leaves (default `combined`). Trees without `exitCode` require exit `0`; task-level `expect` is output-only. Matcher strings support `${{ env.NAME }}` and `${{ vars.NAME }}` templates (`$${{` escapes literal `${{`).            |
+| `tasks[].expect`                           | task / step      | none      | Assertion expression: one assertion key (`all`, `anyOf`, `not`, output leaves `contains`/`notContains`/`matches`/`notMatches` — regex string or `{ pattern, flags? }`, flags `i m s u v` — or the step-only `exitCode` leaf: non-negative integer or `nonZero`) plus optional `stream: stdout \| stderr \| combined` on output leaves (default `combined`). Trees without `exitCode` require exit `0`; task-level `expect` is output-only. Matcher strings support `${{ matrix.<name> }}`, `${{ env.NAME }}` and `${{ vars.NAME }}` templates (`$${{` escapes literal `${{`).            |
 | `tasks[].artifacts[]`                      | task             | `[]`      | Paths relative to the run workspace, copied to `$SMOKE_OUT/<run>/` on success and failure; failure transcript is also saved as `smokehouse.log`.                                                                                                                  |
 | `tasks[].backend` / `tasks[].overrides`    | task             | inherited | Per-task backend selection / partial backend config (switching backend drops inherited overrides).                                                                                                                                                               |
 | `tasks[].node` / `pm` / `peers` / `matrix` | task             | inherited | Per-task overrides replacing the global list/map.                                                                                                                                                                                                                |
 | `timeoutMs`                                | top level / task | `120000`  | Per-command timeout cap.                                                                                                                                                                                                                                         |
 
-### Environment variables
+### Template variables
 
-Two template namespaces are available in `run:`, `scripts:`, `expect:` matchers and `env:`
-values (rendered raw; `$${{` escapes a literal `${{`):
+Three template namespaces are available in **every** template slot — `run:` and `scripts:`
+steps, step and task `expect:` matchers, and `env:` values (global and task) — rendered raw
+with [mustache](https://github.com/janl/mustache.js) (`$${{` escapes a literal `${{`):
 
+- `${{ matrix.<name> }}` — the current run's matrix values (`matrix:` dimension `name`).
+  `matrix:` values themselves are literal strings: a `${{ … }}` tag there is a config error.
 - `${{ env.NAME }}` — **effective run environment**: variables the task process receives:
   forwarded env files, `env:` literals, `--env`, and runner defaults for `SMOKE_*` /
   `SMOKE_MATRIX_*` (declared values with those names override them).
 - `${{ vars.NAME }}` — **manifest-visible variables**: everything the smokehouse CLI resolved for
   templating, including the automatically loaded `.env` next to the manifest (never forwarded
   into runs unless declared or inlined) and ambient env overrides for declared names.
+
+`env:` values that reference `matrix` or `env` render **per run** (per matrix combination): the
+`env` namespace inside an `env:` value is the effective run environment without the `env:`
+literals themselves, so an `env:` value never sees another `env:` value — referencing one
+(`${{ env.LITERAL }}` / `${{ vars.LITERAL }}`) is a config error, which keeps resolution
+cycle-free. Literals that only use `vars` (or plain text) resolve once per task as before.
+
+### Environment variables
 
 Sources merge in this order (lowest → highest): auto `<manifest dir>/.env` (template-only) →
 manifest `envFile:` files (string or list, relative to the manifest directory; later files win) →
@@ -637,10 +649,11 @@ values are defaults injected into the child env first, so a declared value (env 
 artifact paths keep using its internal values. A `null` value in `env:` (`NAME: null`) unsets
 the variable for that task: it is removed from the child env and from `${{ env.* }}`/
 `${{ vars.* }}` even if an env file, ambient env or runner default defines it (an explicit
-`--env NAME=...` still re-adds it). Unknown `${{ env.* }}` / `${{ vars.* }}` references are
-config errors before any run (an `env` name defined only in `vars` gets a forwarding hint), and
-malformed or missing explicit env files fail with the resolved path. `env:` values are strings
-or `null`; string values may reference `${{ vars.* }}` from the lower (non-literal) layers only.
+`--env NAME=...` still re-adds it). Unknown `${{ env.* }}` / `${{ vars.* }}` / `${{ matrix.* }}`
+references are config errors before any run (cross-namespace hints name the right namespace),
+and malformed or missing explicit env files fail with the resolved path. `env:` values are
+strings or `null`; string values may reference `${{ vars.* }}` from the lower (non-literal)
+layers and `${{ matrix.* }}` / `${{ env.* }}` (rendered per run; see "Template variables").
 
 ### Container backend
 

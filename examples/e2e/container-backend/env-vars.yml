@@ -20,6 +20,12 @@ env:
 
 tasks:
   - name: env-vars-container
+    # `env:` literals that reference `matrix` render per run inside the task
+    # container (the pre-literal env carries the container's runner defaults).
+    matrix:
+      flavor: [container-alpha, container-beta]
+    env:
+      E2E_CONTAINER_MATRIX: 'm-${{ matrix.flavor }}'
     run:
       # envFile: and env: values are in the container process environment.
       - command: 'printf "forwarded=%s literal=%s\n" "$E2E_CONTAINER_FORWARDED" "$E2E_CONTAINER_LITERAL"'
@@ -33,3 +39,9 @@ tasks:
       - command: 'printf "dotenv-vars=%s\n" "${{ vars.E2E_CONTAINER_DOTENV }}"'
         expect:
           contains: "dotenv-vars=dotenv-container"
+      # The per-run env: literal and the matrix value reach the container.
+      - command: 'printf "matrix=%s tmpl=%s\n" "$E2E_CONTAINER_MATRIX" "${{ matrix.flavor }}"'
+        expect:
+          all:
+            - contains: 'matrix=m-${{ matrix.flavor }}'
+            - contains: 'tmpl=${{ matrix.flavor }}'

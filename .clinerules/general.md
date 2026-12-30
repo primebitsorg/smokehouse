@@ -173,10 +173,12 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   installs; `matrix:` maps identifier names to scalars or non-empty scalar lists (strings;
   duplicates rejected), per-task replace/clear; `${{ matrix.<name> }}`, `${{ env.<NAME> }}` and
   `${{ vars.<NAME> }}` are rendered by mustache (custom delimiters `${{`/`}}`, raw output,
-  `$${{` escape): `scripts`/`run` allow all three roots (rendered at run time in `runStep` so
-  `env.*` reflects the real run env), `expect` allows `env`/`vars`, `env:` values allow `vars`
-  only; structural root/form checks at load, name checks in `resolveConfigVariables`; expansion
-  is outermost
+  `$${{` escape) and allowed in every template slot (`scripts`/`run` steps, step and task
+  `expect` leaves, `env:` literals; `matrix:` values are literal strings and reject tags);
+  `env:` literals using `matrix`/`env` are deferred to `ResolvedVariables.literals` and render
+  per run in `createRunContext` (pre-literal env, then `renderRunVariables`), `vars`-only ones
+  render per task, literal-to-literal references are errors; structural checks at load, name
+  checks in `resolveConfigVariables`; expansion is outermost
   (`task → matrix → node → pm → peers`; `runs = Π(matrix) × nodes × pm × Π(peers)`), labels
   insert `[name=value, …]` after the task name, dirs/artifacts append `-<matrixSlug>` after
   peers, env adds `SMOKE_MATRIX_<name>`; task/step `expect` (one assertion key

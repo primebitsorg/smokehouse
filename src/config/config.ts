@@ -14,6 +14,8 @@ import {
 } from '../container/containerpaths';
 import { resolveEffectiveBackend, validateBackendConfig } from '../backends/policy';
 import {
+	TEMPLATE_NAMESPACES,
+	inspectTemplate,
 	renderTemplate,
 	templateError,
 	templateHasVariables,
@@ -857,7 +859,9 @@ const envEntriesSchema = z.record(
 	envNameSchema,
 	z
 		.union([z.string(), z.null()])
-		.describe('Literal value, a ${{ vars.NAME }} template, or null to unset'),
+		.describe(
+			'Literal value, a ${{ matrix.<name> }}/${{ env.NAME }}/${{ vars.NAME }} template, or null to unset',
+		),
 );
 const envFileListSchema = z.union([
 	relativePathSchema,
@@ -986,7 +990,7 @@ export const configSchema = z
 		env: envEntriesSchema
 			.optional()
 			.describe(
-				'Literal environment variables forwarded into runs; values may use ${{ vars.NAME }} templates; null unsets the variable',
+				'Literal environment variables forwarded into runs; values may use ${{ matrix.<name> }}, ${{ env.NAME }} and ${{ vars.NAME }} templates; null unsets the variable',
 			),
 		copy: copyConfigSchema
 			.optional()
@@ -1100,8 +1104,11 @@ const envNameError = (scopePrefix: string, name: string): ConfigError =>
 const normalizeEnvEntries = (
 	value: Record<string, string | null> | undefined,
 	scopePrefix: string,
+	matrixNames?: ReadonlySet<string>,
 ): Record<string, string | null> => {
 	const normalized: Record<string, string | null> = {};
+	const names =
+		matrixNames === undefined ? undefined : { matrix: matrixNames };
 	for (const [name, raw] of Object.entries(value ?? {})) {
 		if (!ENV_NAME_PATTERN.test(name)) {
 			throw envNameError(scopePrefix, name);
@@ -1110,7 +1117,10 @@ const normalizeEnvEntries = (
 			normalized[name] = null;
 			continue;
 		}
-		const error = templateError(raw, { allowed: ['vars'] });
+		const error = templateError(raw, {
+			allowed: TEMPLATE_NAMESPACES,
+			names,
+		});
 		if (error !== null) {
 			throw new ConfigError(`${scopePrefix}env: ${name}: ${error}`);
 		}
@@ -1204,7 +1214,9 @@ const normalizeRegexSpec = (
 		}
 	}
 	const patternPath = stringForm ? path : `${path}.pattern`;
-	const templateCheck = templateError(pattern, { allowed: ['env', 'vars'] });
+	const templateCheck = templateError(pattern, {
+		allowed: TEMPLATE_NAMESPACES,
+	});
 	if (templateCheck !== null) {
 		throw expectError(taskName, patternPath, templateCheck);
 	}
@@ -1411,7 +1423,9 @@ function normalizeExpect(
 					'must not be empty; use a non-empty substring (matches takes a regex)',
 				);
 			}
-			const templateCheck = templateError(node, { allowed: ['env', 'vars'] });
+			const templateCheck = templateError(node, {
+				allowed: TEMPLATE_NAMESPACES,
+			});
 			if (templateCheck !== null) {
 				throw expectError(taskName, `${path}.${key}`, templateCheck);
 			}
@@ -1573,7 +1587,7 @@ const stepTemplateError = (
 	matrixNames: ReadonlySet<string>,
 ): string | null =>
 	templateError(value, {
-		allowed: ['matrix', 'env', 'vars'],
+		allowed: TEMPLATE_NAMESPACES,
 		names: { matrix: matrixNames },
 	});
 
@@ -1724,6 +1738,12 @@ const normalizeMatrix = (
 		for (const entry of values) {
 			if (seen.has(entry)) {
 				throw new ConfigError(`Duplicate value in matrix.${name}: ${entry}`);
+			}
+			const inspected = inspectTemplate(entry);
+			if (inspected.issue !== null || inspected.variables.length > 0) {
+				throw new ConfigError(
+					`matrix.${name}: value ${JSON.stringify(entry)} may not use templates; matrix values are literal strings`,
+				);
 			}
 			seen.add(entry);
 		}
@@ -1942,7 +1962,11 @@ export function validateConfig(
 		const taskMatrix =
 			task.matrix === undefined ? matrix : normalizeMatrix(task.matrix);
 		const matrixNames = new Set(taskMatrix.map((spec) => spec.name));
-		const taskEnv = normalizeEnvEntries(task.env, `task "${task.name}": `);
+		const taskEnv = normalizeEnvEntries(
+			task.env,
+			`task "${task.name}": `,
+			matrixNames,
+		);
 		const taskEnvFiles = normalizeEnvFiles(task.envFile);
 		const taskCopyExclude =
 			task.copy?.exclude === undefined

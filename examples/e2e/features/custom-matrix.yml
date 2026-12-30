@@ -1,5 +1,6 @@
 # Custom matrix dimensions: values expand the task over the Cartesian product
-# and are available as ${{ matrix.<name> }} in scripts/run and as
+# and are available as ${{ matrix.<name> }} in every template slot (scripts/run
+# steps, expect matchers, env: literals — see templating.yml) and as
 # SMOKE_MATRIX_<name> in the environment.
 node: 22
 

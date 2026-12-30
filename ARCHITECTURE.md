@@ -292,13 +292,15 @@ tasks:
       - "npx ${{ matrix.bundler }} build"
 ```
 
-- Placeholders `${{ matrix.<name> }}` (whitespace tolerant) are expanded in `run:` lines and
-  `scripts:` entries (npm script names) only; `dir`, `artifacts` and `packages` paths are not
-  templated. Rendering uses [mustache](https://github.com/janl/mustache.js) with custom
-  delimiters `${{` / `}}` and HTML escaping disabled, so substituted values are raw. Only
-  `matrix.<name>` variable tags are allowed; sections, partials, comments, unescaped tags,
-  unknown variables and malformed templates are config errors. A literal `${{` is written
-  `$${{`.
+- Placeholders `${{ matrix.<name> }}` (whitespace tolerant) are expanded in every template
+  slot — `run:` lines, `scripts:` entries (npm script names), `expect:` matchers and `env:`
+  literals — alongside `${{ env.<NAME> }}` and `${{ vars.<NAME> }}` (see "Environment
+  variables"); `dir`, `artifacts` and `packages` paths are not templated, and `matrix:` values
+  themselves are literal strings (template tags are config errors). Rendering uses
+  [mustache](https://github.com/janl/mustache.js) with custom delimiters `${{` / `}}` and HTML
+  escaping disabled, so substituted values are raw. Sections, partials, comments, unescaped
+  tags, unknown variables and malformed templates are config errors. A literal `${{` is
+  written `$${{`.
 - Combinations are the Cartesian product of the entries in declaration order. The matrix is
   the outermost run dimension (`task → matrix → node → pm → peers`, peers innermost):
   `runs = Π(matrix choices) × nodes × pm targets × Π(peer choices)`. Incompatible `pm` targets
@@ -313,9 +315,12 @@ tasks:
 
 ### Environment variables (`env`, `envFile`)
 
-Two template namespaces, rendered raw with the shared [mustache](https://github.com/janl/mustache.js)
-engine (custom delimiters `${{` / `}}`, `$${{` escape):
+Three template namespaces, rendered raw with the shared [mustache](https://github.com/janl/mustache.js)
+engine (custom delimiters `${{` / `}}`, `$${{` escape), valid in every template slot
+(`scripts`/`run` steps, step and task `expect` leaves, `env:` literals; `matrix:` values are
+literal strings and reject template tags):
 
+- `${{ matrix.<name> }}` — the run's matrix values.
 - `${{ env.<NAME> }}` — effective run environment: forwarded keys (env files, `env:` literals,
   `--env`) plus runner defaults for `SMOKE_*` / `SMOKE_MATRIX_<name>` (declared values with
   those names override the defaults). Backend-independent contract (host ambient inheritance
@@ -335,24 +340,29 @@ Sources, lowest → highest precedence per name:
 | 7 | runner defaults `SMOKE_*`, `SMOKE_MATRIX_*` | no | injected into the child env first; declared values (layers 2-6) with those names override them per name |
 | 8 | unset markers (`env: { NAME: null }`) | no | remove the name from the child env and both namespaces, overriding files/ambient/defaults; explicit CLI `--env` re-adds it |
 
-- `env:` value templates resolve against the non-literal layers only (same-map references are
-  not supported, so cycles cannot occur). Env files are parsed into `{name: value}` maps via
-  dotenv; malformed lines report `env file <path>:<line>`; missing explicit files are errors,
-  a missing auto `.env` is fine.
+- `env:` value templates: `vars` resolves against the non-literal layers only and plain or
+  `vars`-only literals render once per task; literals that reference `matrix` or `env` are
+  deferred in `ResolvedVariables.literals` and rendered per run in `createRunContext` against
+  `{ matrix, vars, env: <pre-literal run env> }`, then merged with `renderRunVariables`. Same-map
+  references (one literal reading another via `env.`/`vars.`) are validation errors, so cycles
+  cannot occur. Env files are parsed into `{name: value}` maps via dotenv; malformed lines
+  report `env file <path>:<line>`; missing explicit files are errors, a missing auto `.env` is
+  fine.
 - `run:`/`scripts:` templates render at execution time in `runStep` with
   `{ matrix, vars, env: ctx.env }` so `${{ env.SMOKE_SRC }}`/`SMOKE_WORK`/`SMOKE_OUT` reflect the
-  actual backend run environment. `expect` evaluates with `{ env: ctx.env, vars }` (never
-  mutating the task process env).
+  actual backend run environment; `expect` evaluates with the same `{ env: ctx.env, vars,
+  matrix }` view (never mutating the task process env).
 - The child env is composed in `createRunEnv` as base env (or the container base env) →
   runner defaults (`SMOKE_*`, `SMOKE_MATRIX_*`) → forwarded keys → manager defaults →
   unset markers (`env: { NAME: null }` delete the name) → runner-controlled
   `PATH`/`npm_config_prefix`. Declared env may therefore override or unset `SMOKE_*` for that
   task/run and in `${{ env.* }}` templates, while the runner's copy/mount/artifact paths keep
   using its internal values. Auto-`.env`-only keys never enter the run env.
-- Validation is split: `loadConfig` checks structure (allowed roots per field, tag syntax,
-  matrix names), while `resolveConfigVariables` (after files are read) resolves literal
-  templates and validates every `env`/`vars` name, reporting config errors with task/field
-  paths and cross-namespace hints.
+- Validation is split: `loadConfig` checks structure (one namespace list for every slot, tag
+  syntax, task matrix names in steps and task `env:`, and rejects template tags in `matrix:`
+  values), while `resolveConfigVariables` (after files are read) resolves literal templates and
+  validates every `env`/`vars`/`matrix` name, reporting config errors with task/field paths and
+  cross-namespace hints.
 
 ### Execution backends (`backends`, `policy`)
 

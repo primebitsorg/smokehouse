@@ -1,0 +1,5 @@
+matrix:
+  flavor: ['${{ matrix.other }}']
+tasks:
+  - name: app
+    run: echo hi
