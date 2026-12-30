@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createLogger } from '../system/log';
+import type { LogLevel } from '../config/config';
 import type { RunFailureInfo } from './failure';
 import {
 	createRunReporter,
@@ -8,13 +9,15 @@ import {
 	formatTotalDuration,
 } from './reporter';
 
-const createReporter = (options: { verbose?: boolean; color?: boolean } = {}) => {
+const createReporter = (
+	options: { infoLevel?: LogLevel; color?: boolean } = {},
+) => {
 	const lines: string[] = [];
 	const log = createLogger((line) => lines.push(line));
 	const reporter = createRunReporter({
 		log,
-		verbose: options.verbose ?? false,
 		color: options.color ?? false,
+		infoLevel: options.infoLevel ?? 'compact',
 	});
 	return { lines, reporter };
 };
@@ -211,12 +214,12 @@ describe('createRunReporter', () => {
 	});
 
 	it('buffers partial lines, keeps empty lines and flushes at run end', () => {
-		const { lines, reporter } = createReporter({ verbose: true });
+		const { lines, reporter } = createReporter();
 
 		reporter.runStart('app');
-		reporter.output('first', 'stdout');
-		reporter.output(' line\n\nsecond\r\n', 'stdout');
-		reporter.output('tail without newline', 'stdout');
+		reporter.output('first', 'stdout', { level: 'verbose' });
+		reporter.output(' line\n\nsecond\r\n', 'stdout', { level: 'verbose' });
+		reporter.output('tail without newline', 'stdout', { level: 'verbose' });
 		reporter.runEnd({ label: 'app', ok: true, durationMs: 0 });
 
 		expect(lines).toEqual([
@@ -231,12 +234,21 @@ describe('createRunReporter', () => {
 	});
 
 	it('keeps stdout and stderr carries independent and tags concurrent runs', () => {
-		const { lines, reporter } = createReporter({ verbose: true });
+		const { lines, reporter } = createReporter();
 
-		reporter.output('a', 'stdout', '[app@node22.20.0]');
-		reporter.output('out\n', 'stdout', '[app@node22.20.0]');
-		reporter.output('err', 'stderr', '[app@node22.20.0]');
-		reporter.output('other\n', 'stdout', '[other@node22.20.0]');
+		reporter.output('a', 'stdout', { tag: '[app@node22.20.0]', level: 'verbose' });
+		reporter.output('out\n', 'stdout', {
+			tag: '[app@node22.20.0]',
+			level: 'verbose',
+		});
+		reporter.output('err', 'stderr', {
+			tag: '[app@node22.20.0]',
+			level: 'verbose',
+		});
+		reporter.output('other\n', 'stdout', {
+			tag: '[other@node22.20.0]',
+			level: 'verbose',
+		});
 		reporter.runEnd({
 			label: 'app',
 			ok: true,
@@ -306,14 +318,47 @@ describe('createRunReporter', () => {
 	});
 
 	it('skips the preview in verbose mode but keeps the checks', () => {
-		const { lines, reporter } = createReporter({ verbose: true });
+		const { lines, reporter } = createReporter();
 
 		reporter.stepResult({
 			output: { stdout: 'ok\n', stderr: '', combined: 'ok\n' },
 			checks: ['contains "ok"'],
+			level: 'verbose',
 		});
 
 		expect(lines).toEqual(['    ✓ contains "ok"']);
+	});
+
+	it('suppresses all run output at quiet level', () => {
+		const { lines, reporter } = createReporter();
+
+		reporter.runStart('app', 'quiet');
+		reporter.step('echo hi', { level: 'quiet' });
+		reporter.output('ignored\n', 'stdout', { level: 'quiet' });
+		reporter.stepResult({
+			output: { stdout: 'ok\n', stderr: '', combined: 'ok\n' },
+			checks: ['contains "ok"'],
+			level: 'quiet',
+		});
+		reporter.taskResult(['contains "ok"'], { level: 'quiet' });
+		reporter.runEnd({
+			label: 'app',
+			ok: true,
+			durationMs: 0,
+			level: 'quiet',
+		});
+
+		expect(lines).toEqual([]);
+	});
+
+	it('suppresses informational lines when the invocation level is quiet', () => {
+		const quiet = createReporter({ infoLevel: 'quiet' });
+		quiet.reporter.info('backend: host (auto-selected)');
+		expect(quiet.lines).toEqual([]);
+
+		const standard = createReporter();
+		standard.reporter.info('backend: host (auto-selected)');
+		expect(standard.lines).toEqual(['backend: host (auto-selected)']);
 	});
 
 	it('prints task-level checks after the steps', () => {
@@ -329,7 +374,7 @@ describe('createRunReporter', () => {
 	it('tags step echoes, previews and checks when runs execute concurrently', () => {
 		const { lines, reporter } = createReporter();
 
-		reporter.step('npm install', '[app@node22.20.0]');
+		reporter.step('npm install', { tag: '[app@node22.20.0]' });
 		reporter.stepResult({
 			output: {
 				stdout: 'added 45 packages in 742ms\n',

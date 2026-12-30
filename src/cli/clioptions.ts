@@ -1,4 +1,5 @@
 import { SCHEMA_SOURCES } from './schemafile';
+import { LOG_LEVELS } from '../config/config';
 
 export const COMPLETION_COMMAND = 'completion' as const;
 
@@ -88,6 +89,17 @@ export const CLI_OPTIONS: readonly CliOption[] = [
 	{
 		name: 'verbose',
 		description: 'Stream every step output instead of showing it only on failure',
+	},
+	{
+		name: 'quiet',
+		description: 'Suppress per-run output; print only the summary and failed index',
+	},
+	{
+		name: 'log',
+		placeholder: '<level>',
+		description:
+			'Run log verbosity: quiet (summary only), compact (default) or verbose (stream every step output)',
+		choices: LOG_LEVELS,
 	},
 	// Never name a CLI option like Node's pre-scanned argv flags
 	// (`--env-file`, `--env-file-if-exists`): Node 22/24 scan the whole argv,

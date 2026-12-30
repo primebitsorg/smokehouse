@@ -16,8 +16,10 @@ export {
 	DEFAULT_CONTAINER_IMAGE,
 	DEFAULT_NODE_VERSION,
 	DEFAULT_TIMEOUT_MS,
+	LOG_LEVELS,
 	defineConfig,
 	loadConfig,
+	type LogLevel,
 	type BackendConfig,
 	type ConfigEnvironment,
 	type BackendOverride,
@@ -67,6 +69,7 @@ export type {
 } from './runner/failure';
 export type {
 	RunEndEvent,
+	RunLineOptions,
 	RunReporter,
 	RunReporterOptions,
 	StepResultEvent,

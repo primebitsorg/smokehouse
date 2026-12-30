@@ -101,6 +101,18 @@ describe('renderCompletion', () => {
 		);
 	});
 
+	it('completes the --log levels in every shell', () => {
+		const bash = renderCompletion('bash');
+		expect(bash).toContain('--log)');
+		expect(bash).toContain('compgen -W "quiet compact verbose" -- "$cur"');
+		expect(renderCompletion('zsh')).toContain(
+			':level:(quiet compact verbose)',
+		);
+		expect(renderCompletion('fish')).toContain(
+			"-l log -r -a 'quiet compact verbose'",
+		);
+	});
+
 	it('fails on a missing shell', () => {
 		expect(() => renderCompletion(null)).toThrowError(
 			`Missing shell: expected one of ${COMPLETION_SHELLS.join(', ')}`,

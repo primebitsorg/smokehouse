@@ -89,7 +89,7 @@ describe('runSmoke — output streaming and log contract', () => {
 				'/src/smoke/app/package.json': JSON.stringify({ name: 'app' }),
 			},
 			{
-				verbose: true,
+				logLevel: 'verbose',
 				output: (call) =>
 					call.command === 'bash'
 						? [

@@ -212,8 +212,11 @@ directory inside the run workspace (retained only with `--keep`), and failed-run
 saved only in that workspace's `logs/` directory. Pass `--debug` to log every intermediate step
 with its duration (config load, index fetches, backend probes, image pull/provisioning, container
 create/copy/start/remove, per-run workspace/steps/artifacts) — the `debug: <label> (<n>ms)`
-lines show where time is spent. Passing runs stay quiet by default; add `--verbose` to stream
-every step's output guttered instead of showing it only in failure blocks.
+lines show where time is spent. The run log has three levels — `quiet` (summary only),
+`compact` (default) and `verbose` (stream every step's output); pick one with `--quiet`,
+`--verbose` or `--log <level>`, set a default with the `SMOKE_LOG` environment variable, or
+declare it in the manifest (`log:` at top level, per task, per step). Invocation-level overrides
+win over every manifest level — see [`Output`](#output).
 
 The host backend needs Node.js 22.12+ and `fnm` on `PATH`. The `container` backend additionally
 needs a host/CI-side rootless Podman (or explicit `runtime: docker`) — see
@@ -598,11 +601,12 @@ Field reference:
 | `copy`                                     | top level / task | built-in  | `{ exclude: string[] }` globs (patterns without `/` match names at any depth; `*`, `?`, `**`; trailing `/` = dirs only) skipped when copying `tasks[].dir`. Built-in defaults exclude `node_modules`, `.git`, `.hg`, `.svn`, `.smokehouse`; global replaces defaults, task replaces global, `[]` copies everything. |
 | `backends`                                 | top level        | `{}`      | Named execution backends: `name -> { type: host }` or `{ type: container, runtime?, concurrency?, environment?, network?, limits?, cache?, mounts? }`. `host` is reserved; `container` is the built-in container backend and may be declared to override its defaults. |
 | `policy`                                   | top level        | none      | Global backend selection: `{ backend?, overrides? }`; `backend` is `host`, `container` or a declared name. Without any backend selection/overrides, the first available built-in candidate (`host`, then `container`) is auto-selected. Overrides shallow-replace top-level backend config keys. |
+| `log`                                      | top level / task / step | `compact` | Run-log level: `quiet` (summary only), `compact` (step echoes, bounded preview, checks) or `verbose` (stream every step output). Task overrides global, step object overrides task; `--log`/`--quiet`/`--verbose` and `SMOKE_LOG` override all of them. |
 | `tasks[].name`                             | task             | —         | Unique task name used in labels and run directories.                                                                                                                                                                                                             |
 | `tasks[].dir`                              | task             | none      | Example project directory relative to the source root; copied into each run workspace with `copy.exclude` filtering (excluded directories are pruned).                                                                                                           |
 | `tasks[].packages[]`                       | task             | `[]`      | Per-task stub overrides (by package name).                                                                                                                                                                                                                       |
-| `tasks[].scripts[]`                        | task             | `[]`      | npm scripts (`npm run <name>`), strings or `{ script, expect? }` objects in order.                                                                                                                                                                               |
-| `tasks[].run[]`                            | task             | `[]`      | Shell lines (`bash -c`), strings or `{ command, expect? }` objects in order.                                                                                                                                                                                     |
+| `tasks[].scripts[]`                        | task             | `[]`      | npm scripts (`npm run <name>`), strings or `{ script, expect?, log? }` objects in order.                                                                                                                                                                         |
+| `tasks[].run[]`                            | task             | `[]`      | Shell lines (`bash -c`), strings or `{ command, expect?, log? }` objects in order.                                                                                                                                                                               |
 | `tasks[].expect`                           | task / step      | none      | Assertion expression: one assertion key (`all`, `anyOf`, `not`, output leaves `contains`/`notContains`/`matches`/`notMatches` — regex string or `{ pattern, flags? }`, flags `i m s u v` — or the step-only `exitCode` leaf: non-negative integer or `nonZero`) plus optional `stream: stdout \| stderr \| combined` on output leaves (default `combined`). Trees without `exitCode` require exit `0`; task-level `expect` is output-only. Matcher strings support `${{ env.NAME }}` and `${{ vars.NAME }}` templates (`$${{` escapes literal `${{`).            |
 | `tasks[].artifacts[]`                      | task             | `[]`      | Paths relative to the run workspace, copied to `$SMOKE_OUT/<run>/` on success and failure; failure transcript is also saved as `smokehouse.log`.                                                                                                                  |
 | `tasks[].backend` / `tasks[].overrides`    | task             | inherited | Per-task backend selection / partial backend config (switching backend drops inherited overrides).                                                                                                                                                               |
@@ -729,7 +733,52 @@ The default log is **compact**, one block per run:
   without `expect` prints no `✓` line (its implied check is exit 0); a task-level `expect`
   prints one `    ✓ task expect: …` line after the last step.
 
-Pass `--verbose` to stream every step's output in full instead of the preview (`✓` lines stay).
+### Log levels
+
+Three levels control the run log: **`compact`** (the default above), **`verbose`** (stream every
+step's output in full, keep the `✓` checks) and **`quiet`** (no per-run output at all: only the
+`Summary:` line and its `Failed:` index — warnings and `--debug` lines still print). Failure
+blocks are printed at `compact`/`verbose`; a quiet run reports failures through the summary
+index (location, reason, transcript path).
+
+Pick the level per scope in the manifest — top-level `log:` for the whole file, `log:` on a task,
+`log:` on a step object — and override it from outside:
+
+```yaml
+log: quiet                        # quiet manifest: CI-friendly by default
+
+tasks:
+  - name: build
+    run: [npm run build]          # inherits quiet → nothing printed
+  - name: debug
+    log: verbose                  # whole task prints every output line
+    run: [node debug.mjs]
+  - name: mixed
+    run:
+      - npm run build             # quiet
+      - command: node inspect.mjs
+        log: verbose              # this step streams
+      - command: ./check.sh
+        log: compact              # this step gets the preview + ✓ shape
+```
+
+Precedence, highest first: CLI flag (`--log <quiet|compact|verbose>`, or the `--quiet` /
+`--verbose` shortcuts) → `SMOKE_LOG` environment variable → step `log:` → task `log:` → global
+`log:` → `compact`. The invocation-level override wins in both directions: `smokehouse --quiet`
+on the manifest above prints only the summary, `smokehouse --verbose` streams everything, and
+`smokehouse --log compact` restores the default shape:
+
+```sh
+smokehouse                 # manifest decides: only `debug` and the escalated step print
+smokehouse --quiet         # summary only (also: --log quiet / SMOKE_LOG=quiet)
+smokehouse --verbose       # stream everything (also: --log verbose / SMOKE_LOG=verbose)
+smokehouse --log compact   # default shape everywhere
+```
+
+A run is framed (`==>` + `PASS`/`FAIL`) whenever its task level is not `quiet`, or a step inside
+it explicitly raises the level — so an escalated step in a quiet task still appears under its
+run header. `--quiet`, `--verbose` and `--log` are mutually exclusive.
+
 A failed run prints a failure block under its `FAIL` line — the manifest location, the step
 command, the failing assertion (or the exit code), an excerpt of the relevant stream (head 7,
 `… N lines omitted`, tail 7) and the transcript path — the step preview and `✓` line are not

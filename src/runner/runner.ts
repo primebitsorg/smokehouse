@@ -48,6 +48,12 @@ import { resolveEffectiveBackend, type EffectiveBackend } from '../backends/poli
 import { formatRunSlug } from './runlifecycle';
 import type { ResolvedVariables } from '../config/variables';
 import { formatFailureLocation, formatFailureReason, type RunFailureInfo } from './failure';
+import {
+	resolveFrameLogLevel,
+	resolveRunLogLevel,
+	resolveStepLogLevel,
+	type LogLevelLayers,
+} from './loglevel';
 import { createRunReporter, formatTotalDuration, type RunReporter } from './reporter';
 
 export type RunOutcome = {
@@ -199,9 +205,17 @@ export async function runSmoke(
 		return [];
 	}
 	const debug = debugOf(deps.debug);
+	const layers: LogLevelLayers = {
+		cliLevel: deps.logLevel ?? null,
+		configLevel: config.log,
+	};
 	const reporter: RunReporter =
 		deps.reporter ??
-		createRunReporter({ log: deps.log, verbose: false, color: false });
+		createRunReporter({
+			log: deps.log,
+			color: false,
+			infoLevel: layers.cliLevel ?? layers.configLevel,
+		});
 	if (deps.paths.outDir !== null) {
 		await ensureCreatableDir(deps.fs, deps.paths.outDir, {
 			label: 'output directory',
@@ -330,6 +344,8 @@ export async function runSmoke(
 		availableParallelism: deps.availableParallelism,
 		defaultTimeoutMs: config.timeoutMs,
 		configPath: deps.configPath ?? null,
+		logLevel: layers.cliLevel,
+		configLogLevel: layers.configLevel,
 	};
 	// Tasks without an explicit backend selection use automatic default-backend
 	// selection: candidates are asked once in preference order and the first
@@ -347,6 +363,7 @@ export async function runSmoke(
 				context: backendContext,
 				backends: config.backends,
 				signal: deps.signal,
+				info: (line) => reporter.info(line),
 			});
 		} catch (caught) {
 			if (deps.signal?.aborted) {
@@ -676,7 +693,7 @@ export async function runSmoke(
 				skippedOutcome,
 				[],
 			);
-			deps.log.line(`SKIP ${skipLabel}: ${entry.reason}`);
+				reporter.info(`SKIP ${skipLabel}: ${entry.reason}`);
 			outcomes[index] = skippedOutcome;
 		}
 		const executeItem = async (
@@ -685,7 +702,15 @@ export async function runSmoke(
 			runTag: string | null,
 		): Promise<void> => {
 			const started = deps.now();
-			reporter.runStart(item.label);
+			const entryTask = item.entry.task;
+			const runLogLevel = resolveRunLogLevel(layers, entryTask.log);
+			const frameLogLevel = resolveFrameLogLevel(
+				runLogLevel,
+				[...item.entry.scripts, ...item.entry.run].map((step) =>
+					resolveStepLogLevel(layers, step.log, entryTask.log),
+				),
+			);
+			reporter.runStart(item.label, frameLogLevel);
 			let error: string | null = null;
 			let failure: RunFailureInfo | null = null;
 			let provenance: BackendProvenance | null = null;
@@ -709,7 +734,7 @@ export async function runSmoke(
 			}
 			const durationMs = deps.now() - started;
 			if (explicitBackend && provenance !== null) {
-				deps.log.line(`backend: ${formatProvenance(provenance)}`);
+				reporter.info(`backend: ${formatProvenance(provenance)}`);
 			}
 			const entry = item.entry;
 			outcomes[item.index] = {
@@ -735,6 +760,7 @@ export async function runSmoke(
 				durationMs,
 				failure,
 				tag: runTag,
+				level: frameLogLevel,
 			});
 		};
 		const runGroup = async (group: ScheduledGroup): Promise<void> => {

@@ -2,11 +2,12 @@ import {
 	normalizeOutput,
 	type OutputBuffers,
 } from '../config/assertions';
-import type { ExpectStream } from '../config/config';
+import type { ExpectStream, LogLevel } from '../config/config';
 import type { OutputStream } from '../system/command';
 import { createColors, type Colors } from '../system/color';
 import type { Logger } from '../system/log';
 import { formatFailureLocation, type RunFailureInfo } from './failure';
+import { DEFAULT_LOG_LEVEL } from './loglevel';
 
 /** Longest output excerpt shown in a failure block (head + omitted marker + tail). */
 export const EXCERPT_MAX_LINES = 15;
@@ -28,6 +29,8 @@ export type RunEndEvent = {
 	 * width) used when runs execute concurrently; null for serial runs.
 	 */
 	tag?: string | null;
+	/** Effective run-log level for this run's frame (header, result, failure block). */
+	level?: LogLevel;
 };
 
 export type StepResultEvent = {
@@ -36,29 +39,38 @@ export type StepResultEvent = {
 	/** Rendered `expect` matchers of the step; empty when it declares none. */
 	checks: readonly string[];
 	tag?: string | null;
-};
-
-export type RunReporter = {
-	/** Run header (`==> <label>`), preceded by a blank line. */
-	runStart(label: string): void;
-	/** Step echo (`  $ <command>`), tagged when runs execute concurrently. */
-	step(command: string, tag?: string | null): void;
-	/** Raw command output chunk: streamed guttered in verbose mode, ignored otherwise. */
-	output(chunk: string, stream: OutputStream, tag?: string | null): void;
-	/** Passing step detail: bounded output preview (compact only) plus its `✓` checks. */
-	stepResult(event: StepResultEvent): void;
-	/** Passing task-level `expect` checks, printed after the last step. */
-	taskResult(checks: readonly string[], tag?: string | null): void;
-	/** Result line (`PASS`/`FAIL <label> (Ns)`) plus the failure block. */
-	runEnd(event: RunEndEvent): void;
+	/** Effective run-log level for this step. */
+	level?: LogLevel;
 };
 
 export type RunReporterOptions = {
 	log: Logger;
-	/** Stream every step output instead of showing it only in failure blocks. */
-	verbose: boolean;
 	/** Colourise result tokens, header and gutter (TTY without `NO_COLOR`). */
 	color: boolean;
+	/** Invocation-level level for informational lines (`backend:`, `artifacts:`, `SKIP`). */
+	infoLevel: LogLevel;
+};
+
+export type RunLineOptions = {
+	tag?: string | null;
+	level?: LogLevel;
+};
+
+export type RunReporter = {
+	/** Run header (`==> <label>`), preceded by a blank line. */
+	runStart(label: string, level?: LogLevel): void;
+	/** Step echo (`  $ <command>`), tagged when runs execute concurrently. */
+	step(command: string, options?: RunLineOptions): void;
+	/** Raw command output chunk: streamed guttered at `verbose`, ignored otherwise. */
+	output(chunk: string, stream: OutputStream, options?: RunLineOptions): void;
+	/** Passing step detail: bounded output preview (compact) plus its `✓` checks. */
+	stepResult(event: StepResultEvent): void;
+	/** Passing task-level `expect` checks, printed after the last step. */
+	taskResult(checks: readonly string[], options?: RunLineOptions): void;
+	/** Result line (`PASS`/`FAIL <label> (Ns)`) plus the failure block. */
+	runEnd(event: RunEndEvent): void;
+	/** Informational line; suppressed when the invocation log level is `quiet`. */
+	info(line: string): void;
 };
 
 export const formatRunDuration = (durationMs: number): string =>
@@ -218,13 +230,15 @@ const failureBlockLines = (
 };
 
 export const createRunReporter = (options: RunReporterOptions): RunReporter => {
-	const { log, verbose } = options;
+	const { log } = options;
 	const colors = createColors(options.color);
+	const infoEnabled = options.infoLevel !== 'quiet';
 	// Partial output lines keyed by `${tag}\u0000${stream}`, so stdout/stderr and
 	// concurrent runs never merge mid-line.
 	const carries = new Map<string, string>();
 
 	const carryPrefix = (tag: string | null): string => `${tag ?? ''}\u0000`;
+	const levelOf = (level?: LogLevel): LogLevel => level ?? DEFAULT_LOG_LEVEL;
 
 	const flushCarry = (key: string, tag: string | null): void => {
 		const pending = carries.get(key);
@@ -235,19 +249,27 @@ export const createRunReporter = (options: RunReporterOptions): RunReporter => {
 	};
 
 	return {
-		runStart: (label) => {
+		runStart: (label, level) => {
+			if (levelOf(level) === 'quiet') {
+				return;
+			}
 			log.line('');
 			log.line(colors.dim(`==> ${label}`));
 		},
-		step: (command, tag = null) => {
+		step: (command, lineOptions = {}) => {
+			if (levelOf(lineOptions.level) === 'quiet') {
+				return;
+			}
+			const tag = lineOptions.tag ?? null;
 			log.line(
 				colors.dim(tag === null ? `  $ ${command}` : `${tag} $ ${command}`),
 			);
 		},
-		output: (chunk, stream, tag = null) => {
-			if (!verbose) {
+		output: (chunk, stream, lineOptions = {}) => {
+			if (levelOf(lineOptions.level) !== 'verbose') {
 				return;
 			}
+			const tag = lineOptions.tag ?? null;
 			const key = `${carryPrefix(tag)}${stream}`;
 			const parts = `${carries.get(key) ?? ''}${chunk}`.split('\n');
 			const remainder = parts.pop() ?? '';
@@ -264,8 +286,12 @@ export const createRunReporter = (options: RunReporterOptions): RunReporter => {
 			}
 		},
 		stepResult: (event) => {
+			const level = levelOf(event.level);
+			if (level === 'quiet') {
+				return;
+			}
 			const tag = event.tag ?? null;
-			if (!verbose) {
+			if (level === 'compact') {
 				const preview = previewText(event.output);
 				if (preview !== null) {
 					log.line(detailLine('│', preview, tag, colors));
@@ -276,7 +302,11 @@ export const createRunReporter = (options: RunReporterOptions): RunReporter => {
 				log.line(detailLine('✓', text, tag, colors));
 			}
 		},
-		taskResult: (checks, tag = null) => {
+		taskResult: (checks, lineOptions = {}) => {
+			if (levelOf(lineOptions.level) === 'quiet') {
+				return;
+			}
+			const tag = lineOptions.tag ?? null;
 			const text = checksText(checks);
 			if (text !== null) {
 				log.line(detailLine('✓', `task expect: ${text}`, tag, colors));
@@ -290,6 +320,9 @@ export const createRunReporter = (options: RunReporterOptions): RunReporter => {
 					flushCarry(key, tag);
 				}
 			}
+			if (levelOf(event.level) === 'quiet') {
+				return;
+			}
 			const duration = formatRunDuration(event.durationMs);
 			if (event.ok) {
 				log.line(`${colors.green('PASS')} ${event.label} (${duration})`);
@@ -297,6 +330,11 @@ export const createRunReporter = (options: RunReporterOptions): RunReporter => {
 			}
 			log.line(`${colors.redBold('FAIL')} ${event.label} (${duration})`);
 			for (const line of failureBlockLines(event.failure ?? null, colors)) {
+				log.line(line);
+			}
+		},
+		info: (line) => {
+			if (infoEnabled) {
 				log.line(line);
 			}
 		},

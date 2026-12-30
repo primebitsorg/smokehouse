@@ -974,6 +974,8 @@ export class ContainerBackend implements RunnerBackend {
 			signal: options.signal,
 			debug: this.context.debug,
 			configPath: this.context.configPath ?? null,
+			logLevel: this.context.logLevel ?? null,
+			configLogLevel: this.context.configLogLevel ?? 'compact',
 		};
 		const ctx = createRunContext(
 			runDeps,

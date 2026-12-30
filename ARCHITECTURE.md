@@ -679,15 +679,23 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
   at 160 chars, plus `(+N lines)` when it printed more), the rendered `expect` checks of a
   passing step (`    ✓ <matchers>`, templates expanded, `all` flattened, `anyOf`/`not` nested,
   max 3 + `+N more`; task-level `expect` prints `    ✓ task expect: …` after the last step), and
-  the `PASS`/`FAIL <label> (Ns)` result. `--verbose` streams every chunk guttered
-  (`    │ <line>`, line-buffered across chunks) instead of the preview and keeps the checks.
-  When runs can overlap (a group's concurrency > 1 or several backend groups) every run-scoped
-  line (`$`, `│`, `✓`) is prefixed with a padded `[<task>@node<version>]` column; headers,
-  `PASS`/`FAIL`, failure blocks and the summary keep the full label. A failed run prints a
-  failure block after its `FAIL` line instead of the step preview/checks (config location
-  `config: <file> — tasks[<name>].run[i]`, `step:`, `assertion:` or `exit code:`, guttered excerpt
-  head 7 + `… N lines omitted` + tail 7, `transcript:` last). Colours (`PASS`/`✓` green, `FAIL`
-  red, header/step/gutter dim) only for the built-in console logger on a TTY without `NO_COLOR`.
+  the `PASS`/`FAIL <label> (Ns)` result. Three levels: `compact` (default, above), `verbose`
+  (streams every chunk guttered `    │ <line>`, line-buffered across chunks, and keeps the
+  checks instead of the preview) and `quiet` (no per-run output at all — only `Summary:` and its
+  `Failed:` index; warnings and `--debug` lines print). The level resolves per scope:
+  CLI/`SMOKE_LOG` (`--log`/`--quiet`/`--verbose`) → step `log:` → task `log:` → global `log:` →
+  `compact`; the invocation level overrides every manifest layer in both directions (facade
+  `logLevel`/`quiet`/`verbose`). Informational one-liners (`backend:`, `SKIP`, `artifacts:`,
+  `config: using`) follow the invocation level via `reporter.info`; warnings stay on the log.
+  A quiet run that escalates a step prints its run frame (`==>`, `PASS`/`FAIL`, failure block) so
+  the elevated step lines stay anchored. When runs can overlap (a group's concurrency > 1 or
+  several backend groups) every run-scoped line (`$`, `│`, `✓`) is prefixed with a padded
+  `<task>@node<version>` column; headers, `PASS`/`FAIL`, failure blocks and the summary keep the
+  full label. A failed run prints a failure block after its `FAIL` line instead of the step
+  preview/checks (config location `config: <file> — tasks[<name>].run[i]`, `step:`, `assertion:`
+  or `exit code:`, guttered excerpt head 7 + `… N lines omitted` + tail 7, `transcript:` last).
+  Colours (`PASS`/`✓` green, `FAIL` red, header/step/gutter dim) only for the built-in console
+  logger on a TTY without `NO_COLOR`.
 - No globals are injected into examples: no `smoke.done()`, no page objects, no browser
   contract. Browser tests are the example's own tooling (e.g. Playwright in its
   `devDependencies`, using the browsers baked into the image at `PLAYWRIGHT_BROWSERS_PATH`).
@@ -701,7 +709,9 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `--out <dir>` / `SMOKE_OUT`   | `<src>/.smokehouse/out`     | Writable output directory (artifacts, failure logs)   |
 | `--no-output`                 | off                         | Skip artifact collection and persistent output; `$SMOKE_OUT` is a run-local throwaway dir (wins over `SMOKE_OUT`; conflicts with `--out`) |
 | `--debug`                     | off                         | Log every intermediate step with its duration (`debug: <label> (<n>ms)`) for diagnosing slow runs |
-| `--verbose`                   | off                         | Stream every step's output guttered (`    │ <line>`) instead of showing it only in failure blocks |
+| `--log <level>` / `SMOKE_LOG` | manifest `log:` (default `compact`) | Run-log verbosity: `quiet` (summary only), `compact` (step echoes, bounded preview, checks) or `verbose` (stream every step output); overrides every manifest `log:` level |
+| `--verbose`                   | off                         | Shortcut for `--log verbose` (mutually exclusive with `--quiet`/`--log`) |
+| `--quiet`                     | off                         | Shortcut for `--log quiet`: suppress per-run output, print only the summary and `Failed:` index |
 | `--runs <dir>` / `SMOKE_RUNS` | `<tmpdir>/smokehouse`       | Workspace root                                        |
 | `--keep`                      | off                         | Keep workspaces after runs                            |
 | `--task <name>`               | all                         | Run only this task                                    |
@@ -722,7 +732,10 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 Path defaults are host-neutral and resolved in `src/facade.ts` (`SMOKE_*` env → defaults);
 `src/cli/cli.ts` embeds no filesystem locations and only forwards explicit flags. The Docker image
 exports `SMOKE_SRC=/mnt/smokehouse/src`, `SMOKE_OUT=/mnt/smokehouse/out` and
-`SMOKE_RUNS=/tmp/smokehouse` for its mounts (compose `smoke`/`nested`). Creating `outDir` or
+`SMOKE_RUNS=/tmp/smokehouse` for its mounts (compose `smoke`/`nested`); the repo's compose
+services pass `SMOKE_LOG` through from the host (the Makefile exports it from the optional
+gitignored `.env.dev` or `LOG=`/`SMOKE_LOG=` on the command line, e.g. `make e2e LOG=verbose`).
+Creating `outDir` or
 `runsDir` fails before planning with a `ConfigError` naming the path and its `--flag`/`SMOKE_*`
 override instead of a raw `EACCES`; default backend auto-selection logs each skipped candidate
 (`backend: host unavailable: …`) before the chosen `backend: <name> (auto-selected)` line.

@@ -9,7 +9,7 @@ import {
 	type CommandResult,
 	type OutputHandler,
 } from '../system/command';
-import type { StepSpec } from '../config/config';
+import type { LogLevel, StepSpec } from '../config/config';
 import type { RunContext, RunDeps, RunPaths } from './context';
 import { debugOf } from '../system/debug';
 import { copyDir, type FileStat, type WorkspaceFs } from '../system/fs';
@@ -27,6 +27,10 @@ import {
 } from '../toolchain/peers';
 import { renderStrictTemplate } from '../config/template';
 import { RunStepFailure, type RunFailureStep } from './failure';
+import {
+	resolveStepLogLevel,
+	type LogLevelLayers,
+} from './loglevel';
 import type { RunReporter } from './reporter';
 
 export const slugify = (value: string): string =>
@@ -125,6 +129,7 @@ type OutputCapture = {
 const createStepCapture = (
 	reporter: RunReporter,
 	runTag: string | null,
+	level: LogLevel,
 ): OutputCapture => {
 	const stdout: string[] = [];
 	const stderr: string[] = [];
@@ -137,7 +142,7 @@ const createStepCapture = (
 				stderr.push(chunk);
 			}
 			combined.push(chunk);
-			reporter.output(chunk, stream, runTag);
+			reporter.output(chunk, stream, { tag: runTag, level });
 		},
 		output: (result) => {
 			const capturedStdout = stdout.join('');
@@ -163,7 +168,7 @@ export async function runNpm(
 	failureLabel: string,
 	step: RunFailureStep,
 ): Promise<string> {
-	const capture = createStepCapture(ctx.reporter, ctx.runTag);
+	const capture = createStepCapture(ctx.reporter, ctx.runTag, ctx.logLevel);
 	const result = await ctx.deps.nodevm.exec(ctx.nodeVersion, 'npm', args, {
 		cwd,
 		env,
@@ -185,7 +190,12 @@ export async function runNpm(
 			output,
 		});
 	}
-	ctx.reporter.stepResult({ output, checks: [], tag: ctx.runTag });
+	ctx.reporter.stepResult({
+		output,
+		checks: [],
+		tag: ctx.runTag,
+		level: ctx.logLevel,
+	});
 	return output.combined;
 }
 
@@ -196,7 +206,7 @@ export async function runTool(
 	failureLabel: string,
 	step: RunFailureStep,
 ): Promise<string> {
-	const capture = createStepCapture(ctx.reporter, ctx.runTag);
+	const capture = createStepCapture(ctx.reporter, ctx.runTag, ctx.logLevel);
 	const result = await ctx.deps.nodevm.exec(ctx.nodeVersion, command, args, {
 		cwd: ctx.paths.exec.workDir,
 		env: ctx.env,
@@ -218,7 +228,12 @@ export async function runTool(
 			output,
 		});
 	}
-	ctx.reporter.stepResult({ output, checks: [], tag: ctx.runTag });
+	ctx.reporter.stepResult({
+		output,
+		checks: [],
+		tag: ctx.runTag,
+		level: ctx.logLevel,
+	});
 	return output.combined;
 }
 
@@ -428,7 +443,10 @@ export async function installGlobalPackages(
 		async () => {
 			for (const [index, pkg] of globalPackages.entries()) {
 				const command = `npm install -g ${pkg.name}`;
-				ctx.reporter.step(command, ctx.runTag);
+				ctx.reporter.step(command, {
+					tag: ctx.runTag,
+					level: ctx.logLevel,
+				});
 				const args = ['install', '-g', '--no-audit', '--no-fund'];
 				if (ctx.packageManager.ignoreScripts) {
 					args.push('--ignore-scripts');
@@ -460,7 +478,10 @@ export async function installDependencies(ctx: RunContext): Promise<void> {
 		async () => {
 			const pm = ctx.packageManager;
 			const command = `${pm.name} install`;
-			ctx.reporter.step(command, ctx.runTag);
+			ctx.reporter.step(command, {
+				tag: ctx.runTag,
+				level: ctx.logLevel,
+			});
 			const args = ['install'];
 			if (pm.name === 'npm') {
 				args.push('--no-audit', '--no-fund');
@@ -501,14 +522,19 @@ export async function runStep(
 		vars: ctx.variables.vars,
 		env: ctx.env,
 	});
-	const capture = createStepCapture(ctx.reporter, ctx.runTag);
+	const layers: LogLevelLayers = {
+		cliLevel: ctx.deps.logLevel ?? null,
+		configLevel: ctx.deps.configLogLevel ?? 'compact',
+	};
+	const stepLevel = resolveStepLogLevel(layers, step.log, ctx.task.log);
+	const capture = createStepCapture(ctx.reporter, ctx.runTag, stepLevel);
 	const debug = debugOf(ctx.deps.debug);
 	let result: CommandResult;
 	let failureMessage: string;
 	let command: string;
 	if (step.kind === 'script') {
 		command = `${ctx.packageManager.name} run ${value}`;
-		ctx.reporter.step(command, ctx.runTag);
+		ctx.reporter.step(command, { tag: ctx.runTag, level: stepLevel });
 		result = await debug.step(
 			`${runDebugLabel(ctx)}: step ${command}`,
 			() =>
@@ -528,7 +554,7 @@ export async function runStep(
 		failureMessage = `${command} failed (exit code ${result.exitCode})`;
 	} else {
 		command = value;
-		ctx.reporter.step(command, ctx.runTag);
+		ctx.reporter.step(command, { tag: ctx.runTag, level: stepLevel });
 		result = await debug.step(`${runDebugLabel(ctx)}: step ${value}`, () =>
 			ctx.deps.nodevm.exec(ctx.nodeVersion, 'bash', ['-c', value], {
 				cwd: ctx.paths.exec.workDir,
@@ -611,7 +637,7 @@ export async function saveFailureLog(ctx: RunContext): Promise<string | null> {
 export async function collectArtifacts(ctx: RunContext): Promise<void> {
 	if (ctx.paths.outputDisabled) {
 		if (ctx.task.artifacts.length > 0) {
-			ctx.log.line('artifacts: output disabled, skipped');
+			ctx.reporter.info('artifacts: output disabled, skipped');
 		}
 		return;
 	}
@@ -624,12 +650,16 @@ export async function collectArtifacts(ctx: RunContext): Promise<void> {
 				try {
 					const stat = await ctx.deps.fs.stat(source);
 					if (stat === null) {
-						ctx.log.line(`artifacts: ${relative} not found, skipped`);
+						ctx.reporter.info(
+							`artifacts: ${relative} not found, skipped`,
+						);
 						continue;
 					}
 					const destination = path.posix.join(targetRoot, relative);
 					await copyEntry(ctx, source, destination, stat.directory);
-					ctx.log.line(`artifacts: ${relative} saved to ${destination}`);
+					ctx.reporter.info(
+						`artifacts: ${relative} saved to ${destination}`,
+					);
 				} catch (error) {
 					ctx.log.line(
 						`artifacts: failed to copy ${relative}: ${error instanceof Error ? error.message : String(error)}`,

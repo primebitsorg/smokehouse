@@ -38,15 +38,21 @@ describe('loadConfig — expect expressions', () => {
 			],
 		});
 		expect(config.tasks[0]?.scripts).toEqual([
-			{ kind: 'script', value: 'check', expect: { contains: 'ok' } },
+			{
+				kind: 'script',
+				value: 'check',
+				expect: { contains: 'ok' },
+				log: null,
+			},
 		]);
 		expect(config.tasks[0]?.run).toEqual([
 			{
 				kind: 'command',
 				value: 'node --version',
 				expect: { matches: '^v22' },
+				log: null,
 			},
-			{ kind: 'command', value: 'echo plain', expect: null },
+			{ kind: 'command', value: 'echo plain', expect: null, log: null },
 		]);
 	});
 

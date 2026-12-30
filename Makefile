@@ -1,9 +1,19 @@
 SHELL := /usr/bin/env bash
 
+# Optional local preferences (gitignored): `KEY=value` lines, e.g.
+#   SMOKE_LOG=verbose
+-include .env.dev
+
 ARTIFACTS_DIR := examples/artifacts
 ANYLANG_VERSION := 5.0.3
 NANOID_VERSION := 6.0.2
 PRETTIER_VERSION := 3.10.3
+
+# Run-log verbosity for commands inside the containers: quiet | compact | verbose.
+# Set it with `make e2e LOG=verbose` or in `.env.dev` (LOG or SMOKE_LOG); when
+# unset the manifest's own `log:` levels decide (default compact).
+LOG ?= $(SMOKE_LOG)
+export SMOKE_LOG := $(LOG)
 
 .PHONY: deps pack test build cli-test e2e e2e-config e2e-features e2e-container-config e2e-container-backend clean
 

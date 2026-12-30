@@ -11,7 +11,7 @@ import {
 	type ExpectTemplateView,
 	type OutputBuffers,
 } from '../config/assertions';
-import type { StepSpec } from '../config/config';
+import type { LogLevel, StepSpec } from '../config/config';
 import { debugOf } from '../system/debug';
 import type {
 	RunContext,
@@ -23,6 +23,12 @@ import type { Logger } from '../system/log';
 import { matrixPathSuffix, type MatrixValue } from '../config/matrix';
 import { peerPathSuffix, type ResolvedPeer } from '../toolchain/peers';
 import { RunStepFailure, type RunFailureStep } from './failure';
+import {
+	resolveFrameLogLevel,
+	resolveRunLogLevel,
+	resolveStepLogLevel,
+	type LogLevelLayers,
+} from './loglevel';
 import { createRunReporter, type RunReporter } from './reporter';
 import {
 	cleanupWorkspace,
@@ -104,6 +110,17 @@ export function createRunContext(
 		forwardedEnv: request.variables.env,
 		unsetEnv: request.variables.unset ?? [],
 	});
+	const layers: LogLevelLayers = {
+		cliLevel: deps.logLevel ?? null,
+		configLevel: deps.configLogLevel ?? 'compact',
+	};
+	const runLogLevel = resolveRunLogLevel(layers, request.task.log);
+	const frameLogLevel = resolveFrameLogLevel(
+		runLogLevel,
+		[...request.scripts, ...request.run].map((step) =>
+			resolveStepLogLevel(layers, step.log, request.task.log),
+		),
+	);
 	return {
 		deps,
 		task: request.task,
@@ -119,8 +136,14 @@ export function createRunContext(
 		log: options.log,
 		reporter:
 			options.reporter ??
-			createRunReporter({ log: options.log, verbose: false, color: false }),
+			createRunReporter({
+				log: options.log,
+				color: false,
+				infoLevel: layers.cliLevel ?? layers.configLevel,
+			}),
 		runTag: options.runTag ?? null,
+		logLevel: runLogLevel,
+		frameLogLevel,
 		packages: request.packages,
 	};
 }
@@ -207,6 +230,12 @@ export async function runSteps(
 ): Promise<void> {
 	await installGlobalPackages(ctx, ctx.packages);
 	await installDependencies(ctx);
+	const layers: LogLevelLayers = {
+		cliLevel: ctx.deps.logLevel ?? null,
+		configLevel: ctx.deps.configLogLevel ?? 'compact',
+	};
+	const stepLevelFor = (step: StepSpec): LogLevel =>
+		resolveStepLogLevel(layers, step.log, ctx.task.log);
 	const taskOutput: OutputBuffers = {
 		stdout: '',
 		stderr: '',
@@ -229,6 +258,7 @@ export async function runSteps(
 					? []
 					: summarizeExpect(step.expect, expectView(ctx)),
 			tag: ctx.runTag,
+			level: stepLevelFor(step),
 		});
 	}
 	for (const [index, step] of request.run.entries()) {
@@ -243,6 +273,7 @@ export async function runSteps(
 					? []
 					: summarizeExpect(step.expect, expectView(ctx)),
 			tag: ctx.runTag,
+			level: stepLevelFor(step),
 		});
 	}
 	if (ctx.task.expect !== null) {
@@ -264,7 +295,7 @@ export async function runSteps(
 		}
 		ctx.reporter.taskResult(
 			summarizeExpect(ctx.task.expect, expectView(ctx)),
-			ctx.runTag,
+			{ tag: ctx.runTag, level: ctx.frameLogLevel },
 		);
 	}
 }

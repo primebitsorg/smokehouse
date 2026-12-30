@@ -2,7 +2,7 @@ import type { BackendFactory } from '../backends/backend';
 import { createBackendFactory } from '../backends/backendfactory';
 import type { CommandResult } from '../system/command';
 import type { RunnerDeps } from '../runner/context';
-import { createRunReporter } from '../runner/reporter';
+import type { LogLevel } from '../config/config';
 import { createLogger } from '../system/log';
 import type { NodeRelease } from '../toolchain/nodeversions';
 import type {
@@ -115,7 +115,8 @@ export const createHarness = (
 		backends?: BackendFactory;
 		availableParallelism?: () => number;
 		variables?: ConfigVariables;
-		verbose?: boolean;
+		/** CLI / `SMOKE_LOG` run-log override. */
+		logLevel?: LogLevel | null;
 		configPath?: string | null;
 	} = {},
 ) => {
@@ -146,11 +147,7 @@ export const createHarness = (
 		paths: { srcDir: '/src', outDir: '/out', runsDir: '/runs', pmDir: '/pm' },
 		baseEnv: { PATH: '/usr/bin', HOME: '/home/test' },
 		log,
-		reporter: createRunReporter({
-			log,
-			verbose: options.verbose === true,
-			color: false,
-		}),
+		logLevel: options.logLevel ?? null,
 		configPath: options.configPath ?? null,
 		now: () => {
 			tick += 1000;

@@ -213,10 +213,16 @@ describe('renderConfigSchema', () => {
 				'copy',
 				'backends',
 				'policy',
+				'log',
 				'tasks',
 			].sort(),
 		);
 		expect(typeof propertiesOf(document).node?.description).toBe('string');
+		const log = propertiesOf(document).log as JsonSchema;
+		const logText = JSON.stringify(log);
+		expect(logText).toContain('"quiet"');
+		expect(logText).toContain('"compact"');
+		expect(logText).toContain('"verbose"');
 	});
 
 	it('describes strict task objects with steps and overrides', () => {
@@ -249,8 +255,10 @@ describe('renderConfigSchema', () => {
 				'timeoutMs',
 				'backend',
 				'overrides',
+				'log',
 			].sort(),
 		);
+		expect(JSON.stringify(taskFields.log)).toContain('"verbose"');
 		expect(taskFields).toHaveProperty('expect');
 		expect(JSON.stringify(taskFields.env)).toContain('vars.NAME');
 		expect(Array.isArray((taskFields.scripts as JsonSchema).anyOf)).toBe(true);

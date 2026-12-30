@@ -30,6 +30,7 @@ import {
 	type SchemaSource,
 } from './schemafile';
 import type { CliEnvAssignment } from '../config/variables';
+import { isLogLevel, LOG_LEVELS, type LogLevel } from '../config/config';
 import { PACKAGE_VERSION } from '../version';
 
 export type CliOptions = {
@@ -50,6 +51,9 @@ export type CliOptions = {
 	flushCache: boolean;
 	debug: boolean;
 	verbose: boolean;
+	quiet: boolean;
+	/** Explicit `--log <level>` value, or null when the flag is omitted. */
+	logLevel: LogLevel | null;
 	envFiles: string[];
 	env: CliEnvAssignment[];
 	/** `--schema <remote|local>` directive target for `update-schema`. */
@@ -202,6 +206,22 @@ const readEnvAssignments = (
 	return assignments;
 };
 
+const readLogLevel = (raw: Record<string, unknown>): LogLevel | null => {
+	if (!Object.hasOwn(raw, 'log')) {
+		return null;
+	}
+	const value = raw.log;
+	if (typeof value !== 'string' || value.length === 0) {
+		throw new Error('Missing value for --log');
+	}
+	if (!isLogLevel(value)) {
+		throw new Error(
+			`Invalid --log value: ${value} (expected: ${LOG_LEVELS.join(', ')})`,
+		);
+	}
+	return value;
+};
+
 const readSchemaSource = (raw: Record<string, unknown>): SchemaSource => {
 	if (!Object.hasOwn(raw, 'schema')) {
 		return DEFAULT_SCHEMA_SOURCE;
@@ -246,6 +266,15 @@ const readCliOptions = (cli: ConfiguredCli): CliOptions => {
 		}
 	}
 	const schema = readSchemaSource(raw);
+	const logLevel = readLogLevel(raw);
+	const quiet = rawFlag(raw, 'quiet');
+	const verbose = rawFlag(raw, 'verbose');
+	if (quiet && verbose) {
+		throw new Error('--quiet cannot be combined with --verbose');
+	}
+	if (logLevel !== null && (quiet || verbose)) {
+		throw new Error('--log cannot be combined with --quiet or --verbose');
+	}
 	const options: CliOptions = {
 		command: 'run',
 		completionShell: null,
@@ -260,7 +289,9 @@ const readCliOptions = (cli: ConfiguredCli): CliOptions => {
 		noOutput: rawFlag(raw, 'no-output'),
 		flushCache: rawFlag(raw, 'flush-cache'),
 		debug: rawFlag(raw, 'debug'),
-		verbose: rawFlag(raw, 'verbose'),
+		verbose,
+		quiet,
+		logLevel,
 		envFiles: readEnvFiles(raw),
 		env: readEnvAssignments(raw),
 		schema,
@@ -421,6 +452,8 @@ export async function main(
 			flushCache: options.flushCache,
 			debug: options.debug,
 			verbose: options.verbose,
+			quiet: options.quiet,
+			logLevel: options.logLevel ?? undefined,
 			env,
 			envFiles: options.envFiles,
 			envAssignments: options.env,

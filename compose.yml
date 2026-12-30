@@ -7,6 +7,11 @@ services:
       context: .
       dockerfile: src/Dockerfile
     image: localhost/smokehouse-cli:local
+    # Run-log verbosity inside the container (`quiet`, `compact`, `verbose`);
+    # forwarded from the host env (`make LOG=…` or `.env.dev`), left unset when
+    # absent so the manifest's own `log:` levels decide.
+    environment:
+      - SMOKE_LOG
     volumes:
       - ./examples:/mnt/smokehouse/src:ro
       - ./out:/mnt/smokehouse/out
@@ -32,7 +37,8 @@ services:
     image: localhost/smokehouse-cli:local
     user: "2000:2000"
     environment:
-      HOME: /home/smoke
+      - HOME=/home/smoke
+      - SMOKE_LOG
     volumes:
       - ./examples:/mnt/smokehouse/src:ro
       - ./out/unprivileged:/mnt/smokehouse/out
@@ -68,7 +74,8 @@ services:
     image: localhost/smokehouse-cli:local
     user: "2000:2000"
     environment:
-      HOME: /home/smoke
+      - HOME=/home/smoke
+      - SMOKE_LOG
     devices:
       - /dev/fuse
       - /dev/net/tun

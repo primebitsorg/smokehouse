@@ -1,0 +1,60 @@
+# Run-log levels: a manifest can set `log:` globally, per task and per step
+# (`quiet` | `compact` | `verbose`); `--quiet`, `--verbose` and `--log <level>`
+# (and `SMOKE_LOG`) override the manifest in both directions, and `quiet`
+# prints only the summary.
+node: 22
+
+tasks:
+  - name: manifest-levels
+    run:
+      - command: smokehouse --config "$SMOKE_SRC/e2e/features/fixtures/log-levels/smoke.config.yml" --src "$SMOKE_SRC/e2e/features/fixtures/log-levels" --out "$SMOKE_WORK/log-out" --runs "$SMOKE_WORK/log-runs"
+        expect:
+          all:
+            - contains: "==> loud @ node v22"
+            - contains: "  $ printf '%s\\n' loud-marker"
+            - contains: "    │ loud-marker"
+            - contains: "==> mixed @ node v22"
+            - contains: "  $ printf '%s\\n' mixed-visible"
+            - contains: "    │ mixed-visible"
+            - contains: "PASS mixed @ node v22"
+            - notContains: "silent-marker"
+            - notContains: "mixed-hidden"
+            - contains: "Summary: 3 passed, 0 failed (of 3) in "
+      - command: smokehouse --quiet --config "$SMOKE_SRC/e2e/features/fixtures/log-levels/smoke.config.yml" --src "$SMOKE_SRC/e2e/features/fixtures/log-levels" --out "$SMOKE_WORK/log-out" --runs "$SMOKE_WORK/log-runs"
+        expect:
+          all:
+            - contains: "Summary: 3 passed, 0 failed (of 3) in "
+            - notContains: "==>"
+            - notContains: "loud-marker"
+            - notContains: "mixed-visible"
+      - command: smokehouse --log quiet --config "$SMOKE_SRC/e2e/features/fixtures/log-levels/smoke.config.yml" --src "$SMOKE_SRC/e2e/features/fixtures/log-levels" --out "$SMOKE_WORK/log-out" --runs "$SMOKE_WORK/log-runs"
+        expect:
+          all:
+            - contains: "Summary: 3 passed, 0 failed (of 3) in "
+            - notContains: "==>"
+            - notContains: "loud-marker"
+      - command: smokehouse --verbose --config "$SMOKE_SRC/e2e/features/fixtures/log-levels/smoke.config.yml" --src "$SMOKE_SRC/e2e/features/fixtures/log-levels" --out "$SMOKE_WORK/log-out" --runs "$SMOKE_WORK/log-runs"
+        expect:
+          all:
+            - contains: "==> silent @ node v22"
+            - contains: "    │ silent-marker"
+            - contains: "    │ mixed-hidden"
+            - contains: "    │ loud-marker"
+      - command: smokehouse --log verbose --config "$SMOKE_SRC/e2e/features/fixtures/log-levels/smoke.config.yml" --src "$SMOKE_SRC/e2e/features/fixtures/log-levels" --out "$SMOKE_WORK/log-out" --runs "$SMOKE_WORK/log-runs"
+        expect:
+          all:
+            - contains: "    │ silent-marker"
+            - contains: "    │ mixed-hidden"
+
+  - name: quiet-failure
+    run:
+      - command: smokehouse --config "$SMOKE_SRC/e2e/features/fixtures/log-levels/failing.config.yml" --src "$SMOKE_SRC/e2e/features/fixtures/log-levels" --out "$SMOKE_WORK/log-out" --runs "$SMOKE_WORK/log-runs"
+        expect:
+          all:
+            - exitCode: 1
+            - contains: "Summary: 0 passed, 1 failed (of 1) in "
+            - contains: "Failed:"
+            - contains: "tasks[failing].run[1]"
+            - notContains: "FAIL failing @"
+            - notContains: "    │ quiet-boom"
+            - notContains: "  step:"

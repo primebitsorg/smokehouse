@@ -1,0 +1,18 @@
+# Log-level fixture: quiet by default, one verbose task and one step that
+# re-enables the compact preview.
+node: 22
+log: quiet
+
+tasks:
+  - name: silent
+    run: printf '%s\n' silent-marker
+
+  - name: loud
+    log: verbose
+    run: printf '%s\n' loud-marker
+
+  - name: mixed
+    run:
+      - printf '%s\n' mixed-hidden
+      - command: printf '%s\n' mixed-visible
+        log: compact
