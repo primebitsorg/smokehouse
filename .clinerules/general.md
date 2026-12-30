@@ -169,6 +169,17 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `all`/`anyOf`/`not`, output leaves `contains`/`notContains`/`matches`/`notMatches` + flags
   `i m s u v` with optional `stream: stdout|stderr|combined`, or step-only `exitCode`:
   non-negative integer | `nonZero`) asserts per-stream captured output (normalized per stream);
+  the same grammar is a strict getter-recursive `z.xor` schema (separate step/task variants,
+  `src/config/config.ts`) with inferred runtime types, exclusified `SmokeConfigInput` types
+  (exact one assertion key, non-empty tuples, step-only `exitCode`) and a draft-07 JSON Schema
+  (`oneOf`, named `expectStep`/`expectTask` definitions + `$ref` for recursive groups, branch
+  titles/descriptions/examples, non-empty matchers, regex flag pattern rejecting duplicates and
+  `u`+`v`, raw input pre-normalized to preserve runtime error messages); regex-expressible
+  manifest rules (relative paths, env names, copy globs) are zod regex checks and the task
+  `scripts`/`run` requirement is added via `toJSONSchema` `override`; semantic rules needing
+  resolved context stay runtime checks; pre-validation keeps targeted `ConfigError`s with the
+  config path prefix, `tasks[0].run[1]`-style zod issue paths, typo suggestions and rewrite
+  hints;
   trees without `exitCode` require exit 0 (implicit check at `<root>.exitCode`), trees with it
   may accept non-zero exits; timeout/cancel always fail before `expect`; step expect runs after
   each step, task expect after all steps (output-only, install output excluded); failed runs
@@ -276,13 +287,18 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   pre-scanned argv options `--env-file` / `--env-file-if-exists`: Node 22/24 scan the whole
   argv including script arguments and act on them before the CLI runs),
   `--env <name[=value]>` (repeatable;
-  no value reads the ambient env), `-v, --version` (package version from the manifest beside the
+  no value reads the ambient env), `--schema <remote|local>` (target of the
+  `yaml-language-server` directive for `update-schema`, default `remote`; rejected by other
+  commands; `local` walks up from the config file to the installed
+  `node_modules/smokehouse/smokehouse.schema.json` and writes the relative path),
+  `-v, --version` (package version from the manifest beside the
   module, printed alone), `-h, --help`, and commands `completion <bash|zsh|fish>` (shell completion
   script), `schema` (draft-07 JSON Schema for `smoke.config.yml` generated via `z.toJSONSchema`),
   `init` (writes a starter `smoke.config.yml` — `lts` across npm and pnpm, with the
   version-pinned unpkg `yaml-language-server` schema directive — in cwd, `--config` selects the
   path, never overwrites; `src/cli/init.ts`), `update-schema [file]` (adds or refreshes the
-  schema directive in a YAML config; optional path argument/`--config` or discovery) and
+  schema directive in a YAML config; optional path argument/`--config` or discovery, `--schema`
+  for the target) and
   `validate [file]` (loads config + env sources/templates without running tasks);
   option/command spec in `src/clioptions.ts` feeds the `yargs` parser and help (`src/cli.ts`) and
   the static completion scripts (`src/completions.ts`; yargs' built-in completion is

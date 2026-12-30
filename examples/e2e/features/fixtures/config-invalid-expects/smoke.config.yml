@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=./smokehouse.schema.json
+
+# Deliberately invalid `expect:` values. An editor loads the installed
+# package's JSON Schema through the directive above and flags each one without
+# ever running smokehouse; `validate-schema.mjs` performs that same check.
+node: 22
+
+tasks:
+  # The assertion key for substrings is `contains`.
+  - name: typo-output-key
+    run:
+      - command: echo ok
+        expect:
+          contain: ok
+  # `stream` accepts only stdout, stderr or combined.
+  - name: invalid-stream
+    run:
+      - command: echo ok
+        expect:
+          contains: ok
+          stream: both
+  # `all` requires at least one expectation.
+  - name: empty-all
+    run:
+      - command: echo ok
+        expect:
+          all: []
+  # `exitCode` is step-only and rejected on task-level expects.
+  - name: task-exit-code
+    expect:
+      exitCode: 0
+    run: echo ok
+  # Relative paths must stay inside the source root.
+  - name: escaping-dir
+    dir: ../outside
+    run: echo ok
+  # A task must define at least one script or run step.
+  - name: no-steps

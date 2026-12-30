@@ -2,7 +2,7 @@ import path from 'node:path';
 
 import {
 	STATIC_SMOKE_ENV_NAMES,
-	type ExpectExpr,
+	type RuntimeExpectExpr,
 	type SmokeConfig,
 	type StepSpec,
 	type Task,
@@ -278,7 +278,7 @@ type TemplateCheck = (
 ) => void;
 
 const validateExpectExpr = (
-	expr: ExpectExpr,
+	expr: RuntimeExpectExpr,
 	pathLabel: string,
 	allowed: readonly TemplateNamespace[],
 	check: TemplateCheck,

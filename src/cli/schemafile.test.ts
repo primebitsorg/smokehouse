@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	applySchemaDirective,
+	localSchemaDirectiveTarget,
 	schemaDirectiveForVersion,
 	schemaUrlForVersion,
 } from './schemafile';
 
 const URL = 'https://unpkg.com/smokehouse@1.2.3/smokehouse.schema.json';
+const SCHEMA_FILE = '/repo/node_modules/smokehouse/smokehouse.schema.json';
 
 describe('schema URL helpers', () => {
 	it('builds the unpkg schema URL and directive for a version', () => {
@@ -14,6 +16,29 @@ describe('schema URL helpers', () => {
 		expect(schemaDirectiveForVersion('1.2.3')).toBe(
 			`# yaml-language-server: $schema=${URL}`,
 		);
+	});
+});
+
+describe('localSchemaDirectiveTarget', () => {
+	it('prefixes ./ for a config next to node_modules', () => {
+		expect(localSchemaDirectiveTarget('/repo', SCHEMA_FILE)).toBe(
+			'./node_modules/smokehouse/smokehouse.schema.json',
+		);
+	});
+
+	it('walks back one level per config directory depth', () => {
+		expect(localSchemaDirectiveTarget('/repo/config', SCHEMA_FILE)).toBe(
+			'../node_modules/smokehouse/smokehouse.schema.json',
+		);
+		expect(
+			localSchemaDirectiveTarget('/repo/config/nested', SCHEMA_FILE),
+		).toBe('../../node_modules/smokehouse/smokehouse.schema.json');
+	});
+
+	it('reaches a hoisted package from a workspace subdirectory', () => {
+		expect(
+			localSchemaDirectiveTarget('/repo/packages/app', SCHEMA_FILE),
+		).toBe('../../node_modules/smokehouse/smokehouse.schema.json');
 	});
 });
 

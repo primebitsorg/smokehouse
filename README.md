@@ -105,6 +105,16 @@ self-tests for the runner in `examples/e2e/` (one feature per manifest, grouped 
   step-only `exitCode` leaf — exact code or `nonZero`) assert against captured output without
   shell `grep` plumbing. Output matchers take an optional `stream` modifier (`stdout`,
   `stderr` or `combined`, the default) and trees without `exitCode` still require exit `0`.
+  The expression tree is fully typed in `SmokeConfigInput`/`defineConfig` and described by the
+  generated JSON Schema (exclusive `oneOf` branches, strict objects, exactly one assertion key,
+  non-empty lists and matcher strings, step-only `exitCode`, unique regex flags without `u`+`v`,
+  and named `expectStep`/`expectTask` definitions with branch titles, descriptions and
+  examples), so editors/typecheck catch typos, duplicate keys and invalid values before a run.
+  The generated schema also carries the regex-expressible manifest rules (relative paths without
+  `..`, env variable names, copy globs) and the task requirement to define `scripts` or `run`.
+  Runtime `ConfigError`s name the config file and step path and suggest the fix
+  (`Did you mean "contains"?`, wrap multiple keys in an `all` group, move `stream` to an output
+  leaf, attach `exitCode` to a step).
   Matcher strings support `${{ env.SMOKE_NODE_VERSION }}`-style templates; failed runs
   preserve the complete normalized output in `$SMOKE_OUT/<run>/smokehouse.log`.
 - **Environment variables from files and literals.** `envFile:` (manifest, relative to the
@@ -394,8 +404,8 @@ source <(smokehouse completion bash)
 ```
 
 The scripts complete the CLI flags, the path values of `--config`, `--src`, `--out` and
-`--runs`, and the `completion` command with its shell names. They are static: task names from
-`smoke.config.yml` are not completed.
+`--runs`, the `completion` command with its shell names, and `--schema` with its `remote`/`local`
+values. They are static: task names from `smoke.config.yml` are not completed.
 
 ## Editor schema (autocomplete)
 
@@ -437,16 +447,29 @@ covers globs:
 `smokehouse init` writes the directive into the starter manifest. `smokehouse update-schema`
 adds it to an existing YAML config or refreshes its link to the installed version — an optional
 `<file>` argument or `--config <path>` selects the file, otherwise the config is discovered in
-`--src`/cwd. `smokehouse validate [file]` loads and validates a config — including env files and
-templates — without running tasks.
+`--src`/cwd. `--schema <remote|local>` selects the directive target (default `remote`):
+
+- `remote` writes the version-pinned unpkg URL (`smokehouse@<version>`).
+- `local` writes the path of the installed package's `smokehouse.schema.json` relative to the
+  config file (`./node_modules/smokehouse/smokehouse.schema.json`, `../node_modules/…` for a
+  nested config), resolving it by walking up from the config directory like Node module
+  resolution; it fails when no local install exists.
+
+Use `local` together with an npm `devDependency` (the first row of the table above) so the editor
+schema follows lockfile upgrades with no maintenance. `smokehouse validate [file]` loads and
+validates a config — including env files and templates — without running tasks.
 
 Because the schema is strict (`additionalProperties: false`), keep it paired with the smokehouse
 version you run: an older schema rejects new keys, and a newer schema accepts keys the old CLI
 rejects. (Versions published before the schema file was added to the package have no
 `smokehouse.schema.json` in their tarball.) The JSON Schema covers structure, enums, required
-fields and simple formats; semantic rules (semver ranges, `${{ … }}` templates, unique task
-names, backend policy, "a task needs `scripts` or `run`") remain runtime checks — `smokehouse`
-stays the authority.
+fields, simple formats, the recursive `expect` grammar (named `expectStep`/`expectTask`
+definitions whose branches carry titles, descriptions and examples, so editor hover and error
+paths point at the assertion being edited), relative paths, env variable names, copy globs,
+regex flag combinations and the task `scripts`/`run` requirement. Semantic rules that need
+resolved context (semver ranges, `${{ … }}` templates, unique task names, backend
+references/policy, container path idioms) remain runtime checks — `smokehouse` stays the
+authority.
 
 ## Config file
 
@@ -778,15 +801,26 @@ cached volume — so `playwright install` costs a download only once.
   `mounts.yml`, `network-none.yml` — container features plus the express + React matrix over
   LTS × package managers × peers in concurrent rootless Podman containers).
 
+Self-test manifests are declarative specifications, not shell scripts: declare what a run
+installs and checks with manifest fields (`packages:`, `dir:`, `expect:`), never by discovering
+host/container layout in `run:` commands (`readlink`, `dirname`, `ln -s`, environment probing).
+When a task needs the package under test (its CLI, import or type declarations), declare its
+tarball in `packages:` (top-level or a task override): the runner injects it into the fresh
+workspace, so the bin is on `PATH` and the package resolves from `node_modules` exactly like a
+consumer install. Put non-trivial setup in the fixture project/scripts, and keep every step
+reading as a scenario with a self-documenting `expect:`.
+
 Every example runs smokehouse inside Docker: host-backend manifests in the `smoke` compose
 service and container-backend manifests in `nested`; nothing from `examples/` is executed on
 the host. `make deps` downloads the tarballs into `examples/artifacts/` (gitignored), `make
-test` runs the unit tests, `make cli-test` runs the CLI self-test, `make e2e` runs the
-showcase, `make e2e-features` runs every quick feature manifest (`make e2e-config
-CONFIG=e2e/features/<name>.yml` runs one), and `make e2e-container-backend` runs every
-container-backend manifest (`make e2e-container-config
-CONFIG=e2e/container-backend/<name>.yml` runs one). (`anylang` is a temporary stand-in for
-`transly`, whose 2.0.0 ESM entry is broken; see `examples/smoke.config.yml`.)
+pack` builds and packs the smokehouse tarball for the CLI self-test and self-tests that install
+it via `packages:`, `make test` runs the unit tests, `make cli-test` runs the CLI self-test,
+`make e2e` runs the showcase, `make e2e-features` runs every quick feature manifest (`make
+e2e-config CONFIG=e2e/features/<name>.yml` runs one; both pack the smokehouse tarball first),
+and `make e2e-container-backend` runs every container-backend manifest
+(`make e2e-container-config CONFIG=e2e/container-backend/<name>.yml` runs one). (`anylang` is a
+temporary stand-in for `transly`, whose 2.0.0 ESM entry is broken; see
+`examples/smoke.config.yml`.)
 
 ## Releasing
 

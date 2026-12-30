@@ -47,12 +47,14 @@ e2e: deps
 	bash scripts/run-configs.sh host smoke.config.yml
 
 # One host-backend manifest, e.g. CONFIG=e2e/features/expect.yml.
-e2e-config: deps
+# Packs the smokehouse tarball first: self-tests may install it via `packages:`.
+e2e-config: deps pack
 	@test -n "$(CONFIG)" || { echo "usage: make e2e-config CONFIG=e2e/features/<name>.yml" >&2; exit 2; }
 	bash scripts/run-configs.sh host "$(CONFIG)"
 
-# Every quick feature manifest under examples/e2e/features/.
-e2e-features: deps
+# Every quick feature manifest under examples/e2e/features/ (packs the
+# smokehouse tarball for self-tests that install it via `packages:`).
+e2e-features: deps pack
 	bash scripts/run-configs.sh host examples/e2e/features/*.yml
 
 # One container-backend manifest, e.g. CONFIG=e2e/container-backend/image.yml.

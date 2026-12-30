@@ -1,0 +1,7 @@
+node: 22
+tasks:
+  - name: typo
+    run:
+      - command: echo ok
+        expect:
+          contain: ok

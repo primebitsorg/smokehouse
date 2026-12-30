@@ -4,6 +4,7 @@ import {
 	CLI_COMMANDS,
 	CLI_OPTIONS,
 	COMPLETION_SHELLS,
+	UPDATE_SCHEMA_COMMAND,
 	commandLabel,
 	optionFlag,
 	optionShortFlag,
@@ -32,6 +33,26 @@ describe('CLI_OPTIONS', () => {
 		for (const option of CLI_OPTIONS) {
 			if (option.completes !== undefined) {
 				expect(option.placeholder).toBeDefined();
+			}
+		}
+	});
+
+	it('scopes --schema to update-schema with remote/local choices', () => {
+		const schema = CLI_OPTIONS.find((option) => option.name === 'schema');
+		expect(schema?.placeholder).toBe('<remote|local>');
+		expect(schema?.choices).toEqual(['remote', 'local']);
+		expect(schema?.defaultText).toBe('remote');
+		expect(schema?.command).toBe(UPDATE_SCHEMA_COMMAND);
+	});
+
+	it('declares choices only on valued options owned by known commands', () => {
+		const commands = CLI_COMMANDS.map((command) => command.name);
+		for (const option of CLI_OPTIONS) {
+			if (option.choices !== undefined) {
+				expect(option.placeholder).toBeDefined();
+			}
+			if (option.command !== undefined) {
+				expect(commands).toContain(option.command);
 			}
 		}
 	});

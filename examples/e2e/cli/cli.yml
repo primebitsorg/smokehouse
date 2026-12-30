@@ -36,6 +36,7 @@ tasks:
             - contains: "--debug"
             - contains: "--env-files"
             - contains: "--env"
+            - contains: "--schema"
             - contains: "--version"
             - contains: "--help"
       - command: smokehouse --version
@@ -81,6 +82,11 @@ tasks:
             - contains: "bash"
             - contains: "zsh"
             - contains: "fish"
+      - command: 'source <(smokehouse completion bash); COMP_WORDS=(smokehouse update-schema --schema ""); COMP_CWORD=3; _smokehouse; printf "%s\n" "${COMPREPLY[@]}"'
+        expect:
+          all:
+            - contains: "remote"
+            - contains: "local"
       - command: 'mkdir -p comp-fixture && source <(smokehouse completion bash); COMP_WORDS=(smokehouse --out comp-); COMP_CWORD=2; _smokehouse; printf "%s\n" "${COMPREPLY[@]}"'
         expect:
           contains: "comp-fixture"
@@ -203,6 +209,76 @@ tasks:
             - exitCode: 1
             - contains: "JSON Schema directive is supported only for YAML configs"
               stream: stderr
+      # No local `node_modules/smokehouse` here (the CLI is a global stub): the
+      # local target fails with remediation and leaves the config untouched.
+      - command: smokehouse update-schema --src . --schema local
+        expect:
+          all:
+            - exitCode: 1
+            - contains: "local schema not found: no node_modules/smokehouse/smokehouse.schema.json from "
+              stream: stderr
+            - contains: "(install smokehouse or use --schema remote)"
+              stream: stderr
+      - command: head -n 1 smoke.config.yml
+        expect:
+          matches: '^# yaml-language-server: \$schema=https://unpkg\.com/smokehouse@'
+      - command: smokehouse update-schema --src . --schema bogus
+        expect:
+          all:
+            - exitCode: 1
+            - contains: "Invalid --schema value: bogus (expected: remote or local)"
+              stream: stderr
+      - command: smokehouse validate --src . --schema local
+        expect:
+          all:
+            - exitCode: 1
+            - contains: "--schema is only supported by the update-schema command"
+              stream: stderr
+
+  # Local schema directive: `--schema local` resolves the installed package's
+  # `smokehouse.schema.json` (the tarball installed as a local stub into
+  # `node_modules`) and writes the path relative to the config file.
+  - name: update-schema-local
+    dir: e2e/cli/fixture/maintain-local
+    timeoutMs: 240000
+    packages:
+      - file: artifacts/smokehouse.tgz
+    run:
+      - command: smokehouse update-schema --src . --schema local
+        expect:
+          contains: "Added schema directive to smoke.config.yml: ./node_modules/smokehouse/smokehouse.schema.json"
+      - command: head -n 1 smoke.config.yml
+        expect:
+          matches: '^# yaml-language-server: \$schema=\./node_modules/smokehouse/smokehouse\.schema\.json\n$'
+      - command: smokehouse update-schema --src . --schema local
+        expect:
+          contains: "Schema directive already up to date in smoke.config.yml: ./node_modules/smokehouse/smokehouse.schema.json"
+      - command: smokehouse update-schema --src .
+        expect:
+          contains: "Updated schema directive in smoke.config.yml: https://unpkg.com/smokehouse@"
+      - command: smokehouse update-schema --src . --schema remote
+        expect:
+          contains: "Schema directive already up to date in smoke.config.yml: https://unpkg.com/smokehouse@"
+      - command: smokehouse update-schema --src . --schema local
+        expect:
+          contains: "Updated schema directive in smoke.config.yml: ./node_modules/smokehouse/smokehouse.schema.json"
+      - command: smokehouse update-schema nested/local.yml --schema local
+        expect:
+          contains: "Added schema directive to nested/local.yml: ../node_modules/smokehouse/smokehouse.schema.json"
+      - command: head -n 1 nested/local.yml
+        expect:
+          matches: '^# yaml-language-server: \$schema=\.\./node_modules/smokehouse/smokehouse\.schema\.json\n$'
+      # Moving the config one level deeper recomputes the directive relative to
+      # the new config directory.
+      - command: mkdir -p nested/deeper && mv nested/local.yml nested/deeper/local.yml
+        expect:
+          exitCode: 0
+      - command: smokehouse update-schema nested/deeper/local.yml --schema local
+        expect:
+          contains: "Updated schema directive in nested/deeper/local.yml: ../../node_modules/smokehouse/smokehouse.schema.json"
+      - command: head -n 1 nested/deeper/local.yml
+        expect:
+          matches: '^# yaml-language-server: \$schema=\.\./\.\./node_modules/smokehouse/smokehouse\.schema\.json\n$'
 
   # Config validation: `validate` loads the discovered or explicit config,
   # resolves env files/templates and exits non-zero on invalid manifests.
@@ -220,6 +296,17 @@ tasks:
           all:
             - exitCode: 1
             - contains: "invalid.yml is invalid:"
+              stream: stderr
+      # Expect errors name the config, the task/step path and suggest the fix.
+      - command: smokehouse validate --config bad-expect.yml
+        expect:
+          all:
+            - exitCode: 1
+            - contains: "bad-expect.yml is invalid:"
+              stream: stderr
+            - contains: 'task "typo": run[0].expect: unknown expectation key "contain"'
+              stream: stderr
+            - contains: 'Did you mean "contains"?'
               stream: stderr
       - command: smokehouse validate --config missing.yml
         expect:

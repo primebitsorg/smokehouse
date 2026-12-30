@@ -91,6 +91,16 @@ describe('renderCompletion', () => {
 		expect(script).toContain('-s h -l help');
 	});
 
+	it('completes the --schema choices in every shell', () => {
+		const bash = renderCompletion('bash');
+		expect(bash).toContain('--schema)');
+		expect(bash).toContain('compgen -W "remote local" -- "$cur"');
+		expect(renderCompletion('zsh')).toContain(':remote|local:(remote local)');
+		expect(renderCompletion('fish')).toContain(
+			"-l schema -r -a 'remote local'",
+		);
+	});
+
 	it('fails on a missing shell', () => {
 		expect(() => renderCompletion(null)).toThrowError(
 			`Missing shell: expected one of ${COMPLETION_SHELLS.join(', ')}`,

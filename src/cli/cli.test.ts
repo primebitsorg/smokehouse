@@ -29,6 +29,7 @@ describe('parseCliArgs', () => {
 			noOutput: false,
 			flushCache: false,
 			debug: false,
+			schema: 'remote',
 			version: false,
 			help: false,
 		});
@@ -242,6 +243,56 @@ describe('parseCliArgs', () => {
 		).toThrowError('Unknown argument: extra');
 	});
 
+	it('parses --schema for update-schema and defaults to remote', () => {
+		expect(parseCliArgs([UPDATE_SCHEMA_COMMAND])).toMatchObject({
+			command: 'update-schema',
+			schema: 'remote',
+		});
+		expect(
+			parseCliArgs([UPDATE_SCHEMA_COMMAND, '--schema', 'local']),
+		).toMatchObject({
+			command: 'update-schema',
+			schema: 'local',
+		});
+		expect(
+			parseCliArgs([
+				UPDATE_SCHEMA_COMMAND,
+				'nested/smoke.config.yml',
+				'--schema',
+				'remote',
+			]),
+		).toMatchObject({
+			command: 'update-schema',
+			configPath: 'nested/smoke.config.yml',
+			schema: 'remote',
+		});
+	});
+
+	it('rejects an invalid or missing --schema value', () => {
+		expect(() =>
+			parseCliArgs([UPDATE_SCHEMA_COMMAND, '--schema', 'bogus']),
+		).toThrowError('Invalid --schema value: bogus (expected: remote or local)');
+		expect(() =>
+			parseCliArgs([UPDATE_SCHEMA_COMMAND, '--schema']),
+		).toThrowError('Missing value for --schema');
+	});
+
+	it('rejects --schema on other commands', () => {
+		expect(() => parseCliArgs(['--schema', 'local'])).toThrowError(
+			'--schema is only supported by the update-schema command',
+		);
+		expect(() =>
+			parseCliArgs([VALIDATE_COMMAND, '--schema', 'local']),
+		).toThrowError(
+			'--schema is only supported by the update-schema command',
+		);
+		expect(() =>
+			parseCliArgs([INIT_COMMAND, '--schema', 'local']),
+		).toThrowError(
+			'--schema is only supported by the update-schema command',
+		);
+	});
+
 	it('accepts an optional config file argument for config-maintenance commands', () => {
 		expect(
 			parseCliArgs([UPDATE_SCHEMA_COMMAND, 'nested/smoke.config.yml']),
@@ -279,13 +330,19 @@ describe('parseCliArgs', () => {
 	it('accepts every option declared in the CLI option spec', () => {
 		for (const option of CLI_OPTIONS) {
 			const flag = optionFlag(option);
+			const value = option.choices?.[0] ?? 'value';
+			const prefix = option.command === undefined ? [] : [option.command];
 			const args =
-				option.placeholder === undefined ? [flag] : [flag, 'value'];
+				option.placeholder === undefined
+					? [...prefix, flag]
+					: [...prefix, flag, value];
 			expect(() => parseCliArgs(args)).not.toThrow();
 			const short = optionShortFlag(option);
 			if (short !== null) {
 				const shortArgs =
-					option.placeholder === undefined ? [short] : [short, 'value'];
+					option.placeholder === undefined
+						? [...prefix, short]
+						: [...prefix, short, value];
 				expect(() => parseCliArgs(shortArgs)).not.toThrow();
 			}
 		}
@@ -301,6 +358,9 @@ describe('parseCliArgs', () => {
 		const help = lines.join('\n');
 		expect(help).toContain('Usage: smokehouse [options]');
 		expect(help).toContain('Commands:');
+		expect(help).toContain('--schema');
+		// Wrapping may split the description across lines; collapse whitespace.
+		expect(help.replace(/\s+/g, ' ')).toContain('(default: remote)');
 		expect(help).not.toContain('/mnt/smokehouse');
 		for (const option of CLI_OPTIONS) {
 			expect(help).toContain(optionFlag(option));

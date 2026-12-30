@@ -52,7 +52,9 @@ order). The compound basename never collides with the `smokehouse` package speci
 `tsconfig` `baseUrl`. `--config <path>` skips discovery and selects an explicit supported file
 (`.yaml` is rejected with the supported extension list). `smokehouse init` writes a
 version-pinned unpkg schema directive into the starter YAML manifest; `update-schema` adds or
-refreshes it in an existing YAML config, and `validate` loads the config plus env
+refreshes it in an existing YAML config (`--schema <remote|local>`, default `remote`: the unpkg
+URL, or the installed package's `smokehouse.schema.json` as a path relative to the config file,
+found by walking up from the config directory), and `validate` loads the config plus env
 sources/templates without running tasks.
 
 YAML keeps the existing parser; JSON is strict `JSON.parse`; JS/TS modules export a config object
@@ -499,7 +501,22 @@ tasks:
   `exitCode: <code>` where `<code>` is a non-negative integer or `nonZero` (any status
   `>= 1`, step-level only). `stream: stdout | stderr | combined` is allowed only on the four
   output leaves (rejected on groups and `exitCode`); omitted or `combined` matches
-  stdout+stderr in arrival order.
+  stdout+stderr in arrival order. The same recursive shape is a strict getter-recursive
+  `z.xor` schema (separate step/task variants for `exitCode`) powering inferred runtime types,
+  exclusified `SmokeConfigInput` types (exact one assertion key, non-empty tuples, step-only
+  `exitCode`), and the generated draft-07 JSON Schema (`oneOf` branches, strict objects,
+  `definitions` + `$ref` for recursive groups). Regex flags are constrained by a pattern in the
+  schema; template/regex semantic checks stay runtime checks. The expect schemas are named
+  definitions (`expectStep`/`expectTask`) whose branches carry `title`, `description` and
+  `examples`; matcher values are non-empty (`minLength: 1`); the regex flag pattern rejects
+  duplicates and the `u`+`v` combination; the task `scripts`/`run` requirement is added to the
+  generated schema through `toJSONSchema`'s `override` hook. Regex-expressible manifest rules
+  (relative paths without `..`, env variable names, copy globs) are zod regex checks so editors
+  and runtime agree; rules needing resolved context (semver ranges, templates, unique task
+  names, backend references, container path idioms) stay runtime checks. `validateConfig`
+  pre-validates env names and normalizes `expect` trees before zod so targeted `ConfigError`s
+  survive (prefixed with `<config> is invalid:`), and zod issue paths render as
+  `tasks[0].run[1]`.
 - Matcher strings reuse the shared [mustache](https://github.com/janl/mustache.js) template
   engine with custom delimiters `${{` / `}}`, raw output and `$${{` escaping. `${{ env.<NAME> }}`
   and `${{ vars.<NAME> }}` tags are allowed; known `env` names are the per-run vars (`SMOKE_SRC`,
@@ -525,7 +542,9 @@ tasks:
   matches say `output …`, stream-scoped matches name the stream (`stderr does not contain …`,
   `stdout matches …`), and exit assertions report `exit code is <actual>, expected <expected>`
   / `expected a non-zero status`. Paths are rooted at `expect`, `scripts[i].expect` or
-  `run[i].expect`.
+  `run[i].expect`. Mistyped keys get a nearest-name suggestion (`Did you mean "contains"?`),
+  and structural mistakes include a rewrite hint: wrap multiple assertion keys in an `all`
+  group, move `stream` onto an output leaf, attach `exitCode` to a step.
 - **Transcript preservation:** on any failed run the complete normalized transcript of every
   command executed in the run (global install, dependency install, declared scripts/run) is
   written without truncation to `<runDir>/smokehouse.log` and
@@ -678,7 +697,7 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `completion <shell>`          | —                           | Print a completion script for `bash`, `zsh` or `fish` |
 | `init`                        | —                           | Write a starter `smoke.config.yml` with the version-pinned unpkg schema directive (`--config` selects the path, never overwrites) |
 | `schema`                      | —                           | Print a JSON Schema (draft-07) for `smoke.config.yml` |
-| `update-schema [file]`        | —                           | Add or update the `yaml-language-server` schema directive in a YAML config (`[file]`/`--config` selects, otherwise discovered in `--src`) |
+| `update-schema [file]`        | —                           | Add or update the `yaml-language-server` schema directive in a YAML config (`[file]`/`--config` selects, otherwise discovered in `--src`); `--schema <remote\|local>` picks the target (default `remote` = unpkg URL, `local` = relative path to the installed `node_modules/smokehouse/smokehouse.schema.json`, rejected by other commands) |
 | `validate [file]`             | —                           | Load and validate a config, including env sources/templates, without running tasks |
 | `-v`, `--version`             | —                           | Print the smokehouse version                          |
 | `-h`, `--help`                | —                           | Usage                                                 |
@@ -755,6 +774,7 @@ stay at the root.
 | `errors.ts`           | `ConfigError`                                                                                                                                             |
 | `paths.ts`            | Host directory guard: `ensureCreatableDir` wraps `mkdirp` failures into an actionable `ConfigError` naming the path and its `--flag`/`SMOKE_*` override |
 | `config.ts`           | Parse YAML, validate/normalize with zod (incl. `backends`/`policy`/task backend+overrides, `env`/`envFile`; structural template checks); `defineConfig`, `SmokeConfigInput`/factory types |
+| `suggest.ts`          | Nearest-name suggestions for mistyped manifest keys (edit distance, case-insensitive) |
 | `configloader.ts`     | Config discovery order for `smoke.config.*` (`mts→ts→cts→mjs→js→cjs→yml→json`), explicit `--config`, YAML/JSON parsing, jiti JS/TS module/factory loading, ignored-candidate reporting |
 | `containerdefaults.ts`| Default container image and cache paths shared by `config.ts` and the built-in container backend                          |
 | `envfile.ts`          | Dotenv content parsing (path/line errors) and env-file reading through `WorkspaceFs`                                                                      |
@@ -785,11 +805,11 @@ stay at the root.
 | `runner.ts`           | Orchestration: resolve stubs, resolve effective backends, group/prepare/schedule runs with concurrency, collect outcomes, provenance, summary             |
 | `facade.ts`           | `runSmokehouse(options)`: config discovery/loading (YAML/JSON/JS/TS), env/variable loading, task filter, real `RunnerDeps` wiring, `{ outcomes, summary, ok }` result |
 | `index.ts`            | Curated public API exports for the npm package root entry                                                                                                 |
-| `clioptions.ts`       | CLI option spec (flags, placeholders, descriptions, array/boolean hints, completion hints), CLI commands and the `Commands:` help block                     |
-| `completions.ts`      | Render bash/zsh/fish completion scripts from the CLI option/command spec                                                                                  |
+| `clioptions.ts`       | CLI option spec (flags, placeholders, descriptions, array/boolean hints, completion hints, accepted `choices`, owning `command`), CLI commands and the `Commands:` help block |
+| `completions.ts`      | Render bash/zsh/fish completion scripts from the CLI option/command spec (including option choice values)                                                 |
 | `schema.ts`           | Render the JSON Schema for `smoke.config.yml` from `configSchema` via `z.toJSONSchema`                                                                    |
-| `schemafile.ts`       | Version-pinned unpkg schema URL and `yaml-language-server` directive rendering/application                                                                 |
-| `configcommands.ts`   | Config-maintenance commands: `update-schema` directive edit and `validate` loader/env validation                                                          |
+| `schemafile.ts`       | Schema directive targets: version-pinned unpkg URL, local target path relative to the config file, directive rendering/application                         |
+| `configcommands.ts`   | Config-maintenance commands: `update-schema` directive edit (local schema walk-up from the config directory) and `validate` loader/env validation            |
 | `init.ts`             | Starter `smoke.config.yml` template (with pinned schema directive) and exclusive write (never overwrites)                                                 |
 | `version.ts`          | Package version imported from `package.json` (inlined at build time; no runtime filesystem access)                                                       |
 | `cli.ts`              | `yargs` setup (option definitions, help, errors), command dispatch, signal handling; delegates runs to `runSmokehouse`                                   |
@@ -842,6 +862,14 @@ keeps the browsers for examples).
   smokehouse container, installs that tarball as a global stub, and asserts the installed
   binary's help, flags, nested run lifecycle, task filtering, `--keep`, error/exit-code
   behavior and the failure transcript with `expect`. It runs in CI before publish.
+- Editor-surface self-test: `examples/e2e/features/config-invalid-expects.yml` never lets
+  smokehouse load its invalid fixtures. A task `packages:` override installs the packed
+  `smokehouse` tarball into the workspace (so the nested CLI and `tsc` resolve the installed
+  package declaratively — no shell path discovery; `make e2e-features`/`make e2e-config` depend
+  on `pack` for this), then validates a bad `smoke.config.yml` only against the generated JSON
+  Schema (`smokehouse schema` + [Ajv](https://ajv.js.org/), draft-07) and typechecks a bad
+  `smoke.config.ts` with [TypeScript](https://www.typescriptlang.org/) against the installed
+  declarations, asserting the concrete diagnostics for wrong `expect:` values.
 
 ## Out of scope / planned
 
