@@ -130,40 +130,252 @@ export type BackendPolicySpec = {
 	overrides: BackendOverride | null;
 };
 
-export type RegexSpec =
-	| string
-	| {
-		pattern: string;
-		flags?: string;
-	};
+const regexFlagsPattern = /^(?!.*(.).*\1)[imsuv]*$/;
 
-export type ExpectStream = 'stdout' | 'stderr' | 'combined';
+const expectStreamSchema = z
+	.enum(['stdout', 'stderr', 'combined'])
+	.describe(
+		'Captured stream to match: stdout, stderr or combined (default: combined)',
+	);
 
-export type ExitCodeExpectation = number | 'nonZero';
+const exitCodeExpectationSchema = z
+	.union([z.number().int().nonnegative(), z.literal('nonZero')])
+	.describe('Expected exit status: a non-negative integer or "nonZero"');
 
-export type ExpectLeaf =
+const regexSpecSchema = z
+	.union([
+		z.string().describe('Regular expression pattern without flags'),
+		z
+			.strictObject({
+				pattern: z.string().describe('Regular expression pattern'),
+				flags: z
+					.string()
+					.regex(regexFlagsPattern, {
+						message:
+							'must use only i, m, s, u, v without duplicates',
+					})
+					.optional()
+					.describe('Regex flags: i, m, s, u, v (no duplicates)'),
+			})
+			.describe('Regular expression with optional flags'),
+	])
+	.describe('Regex string or { pattern, flags? } object');
+
+export type RegexSpec = z.input<typeof regexSpecSchema>;
+export type ExpectStream = z.input<typeof expectStreamSchema>;
+export type ExitCodeExpectation = z.input<typeof exitCodeExpectationSchema>;
+
+type RuntimeExpectLeaf =
 	| { contains: string; stream?: ExpectStream }
 	| { notContains: string; stream?: ExpectStream }
 	| { matches: RegexSpec; stream?: ExpectStream }
 	| { notMatches: RegexSpec; stream?: ExpectStream };
 
-export type ExpectExpr =
-	| { all: ExpectExpr[] }
-	| { anyOf: ExpectExpr[] }
-	| { not: ExpectExpr }
-	| ExpectLeaf
+export type RuntimeExpectExpr =
+	| { all: RuntimeExpectExpr[] }
+	| { anyOf: RuntimeExpectExpr[] }
+	| { not: RuntimeExpectExpr }
+	| RuntimeExpectLeaf
 	| { exitCode: ExitCodeExpectation };
 
+export type RuntimeTaskExpectExpr =
+	| { all: RuntimeTaskExpectExpr[] }
+	| { anyOf: RuntimeTaskExpectExpr[] }
+	| { not: RuntimeTaskExpectExpr }
+	| RuntimeExpectLeaf;
+
+const expectContainsSchema = z
+	.strictObject({
+		contains: z
+			.string()
+			.describe('Literal substring the output must contain'),
+		stream: expectStreamSchema.optional(),
+	})
+	.describe('Assert the captured output contains a literal substring');
+
+const expectNotContainsSchema = z
+	.strictObject({
+		notContains: z
+			.string()
+			.describe('Literal substring the output must not contain'),
+		stream: expectStreamSchema.optional(),
+	})
+	.describe('Assert the captured output does not contain a substring');
+
+const expectMatchesSchema = z
+	.strictObject({
+		matches: regexSpecSchema,
+		stream: expectStreamSchema.optional(),
+	})
+	.describe('Assert the captured output matches a regular expression');
+
+const expectNotMatchesSchema = z
+	.strictObject({
+		notMatches: regexSpecSchema,
+		stream: expectStreamSchema.optional(),
+	})
+	.describe('Assert the captured output does not match a regular expression');
+
+const expectExitCodeSchema = z
+	.strictObject({
+		exitCode: exitCodeExpectationSchema,
+	})
+	.describe('Assert the process exit status (step-level only)');
+
+const stepAllSchema = z
+	.strictObject({
+		get all() {
+			return z
+				.array(stepExpectSchema)
+				.min(1)
+				.describe(
+					'Non-empty list of expectations that must all match',
+				);
+		},
+	})
+	.describe('Match every child expectation');
+
+const stepAnyOfSchema = z
+	.strictObject({
+		get anyOf() {
+			return z
+				.array(stepExpectSchema)
+				.min(1)
+				.describe(
+					'Non-empty list of expectations; at least one must match',
+				);
+		},
+	})
+	.describe('Match at least one child expectation');
+
+const stepNotSchema = z
+	.strictObject({
+		get not() {
+			return stepExpectSchema;
+		},
+	})
+	.describe('Match when the child expectation does not');
+
+const taskAllSchema = z
+	.strictObject({
+		get all() {
+			return z
+				.array(taskExpectSchema)
+				.min(1)
+				.describe(
+					'Non-empty list of expectations that must all match',
+				);
+		},
+	})
+	.describe('Match every child expectation');
+
+const taskAnyOfSchema = z
+	.strictObject({
+		get anyOf() {
+			return z
+				.array(taskExpectSchema)
+				.min(1)
+				.describe(
+					'Non-empty list of expectations; at least one must match',
+				);
+		},
+	})
+	.describe('Match at least one child expectation');
+
+const taskNotSchema = z
+	.strictObject({
+		get not() {
+			return taskExpectSchema;
+		},
+	})
+	.describe('Match when the child expectation does not');
+
+const stepExpectSchema: z.ZodType<RuntimeExpectExpr, RuntimeExpectExpr> =
+	z.xor([
+		stepAllSchema,
+		stepAnyOfSchema,
+		stepNotSchema,
+		expectContainsSchema,
+		expectNotContainsSchema,
+		expectMatchesSchema,
+		expectNotMatchesSchema,
+		expectExitCodeSchema,
+	]);
+
+const taskExpectSchema: z.ZodType<
+	RuntimeTaskExpectExpr,
+	RuntimeTaskExpectExpr
+> = z.xor([
+	taskAllSchema,
+	taskAnyOfSchema,
+	taskNotSchema,
+	expectContainsSchema,
+	expectNotContainsSchema,
+	expectMatchesSchema,
+	expectNotMatchesSchema,
+]);
+
+type ExpectAssertionKey =
+	| 'all'
+	| 'anyOf'
+	| 'not'
+	| 'contains'
+	| 'notContains'
+	| 'matches'
+	| 'notMatches'
+	| 'exitCode';
+
+type NoExpectKeys<K extends string> = { [P in K]?: never };
+
+export type ExpectLeaf =
+	| ({
+			contains: string;
+			stream?: ExpectStream;
+	  } & NoExpectKeys<Exclude<ExpectAssertionKey, 'contains'>>)
+	| ({
+			notContains: string;
+			stream?: ExpectStream;
+	  } & NoExpectKeys<Exclude<ExpectAssertionKey, 'notContains'>>)
+	| ({
+			matches: RegexSpec;
+			stream?: ExpectStream;
+	  } & NoExpectKeys<Exclude<ExpectAssertionKey, 'matches'>>)
+	| ({
+			notMatches: RegexSpec;
+			stream?: ExpectStream;
+	  } & NoExpectKeys<Exclude<ExpectAssertionKey, 'notMatches'>>);
+
+export type ExpectExpr =
+	| ({
+			all: [ExpectExpr, ...ExpectExpr[]];
+	  } & NoExpectKeys<Exclude<ExpectAssertionKey, 'all'> | 'stream'>)
+	| ({
+			anyOf: [ExpectExpr, ...ExpectExpr[]];
+	  } & NoExpectKeys<Exclude<ExpectAssertionKey, 'anyOf'> | 'stream'>)
+	| ({
+			not: ExpectExpr;
+	  } & NoExpectKeys<Exclude<ExpectAssertionKey, 'not'> | 'stream'>)
+	| ExpectLeaf
+	| ({
+			exitCode: ExitCodeExpectation;
+	  } & NoExpectKeys<Exclude<ExpectAssertionKey, 'exitCode'> | 'stream'>);
+
 export type TaskExpectExpr =
-	| { all: TaskExpectExpr[] }
-	| { anyOf: TaskExpectExpr[] }
-	| { not: TaskExpectExpr }
+	| ({
+			all: [TaskExpectExpr, ...TaskExpectExpr[]];
+	  } & NoExpectKeys<Exclude<ExpectAssertionKey, 'all'> | 'stream'>)
+	| ({
+			anyOf: [TaskExpectExpr, ...TaskExpectExpr[]];
+	  } & NoExpectKeys<Exclude<ExpectAssertionKey, 'anyOf'> | 'stream'>)
+	| ({
+			not: TaskExpectExpr;
+	  } & NoExpectKeys<Exclude<ExpectAssertionKey, 'not'> | 'stream'>)
 	| ExpectLeaf;
 
 export type StepSpec = {
 	kind: 'script' | 'command';
 	value: string;
-	expect: ExpectExpr | null;
+	expect: RuntimeExpectExpr | null;
 };
 
 export type Task = {
@@ -173,7 +385,7 @@ export type Task = {
 	packageManagers: PackageManagerSpec[];
 	peers: PeerSpec[];
 	matrix: MatrixSpec[];
-	expect: ExpectExpr | null;
+	expect: RuntimeTaskExpectExpr | null;
 	scripts: StepSpec[];
 	run: StepSpec[];
 	artifacts: string[];
@@ -241,131 +453,6 @@ const relativePathSchema = z
 const artifactPathSchema = relativePathSchema
 	.refine((value) => value !== '.', { message: 'must not be "."' })
 	.describe('Relative path to collect as an artifact');
-
-const expectStreamSchema = z
-	.enum(['stdout', 'stderr', 'combined'])
-	.describe(
-		'Captured stream to match: stdout, stderr or combined (default: combined)',
-	);
-
-const regexSpecSchema = z
-	.union([
-		z.string().describe('Regular expression pattern without flags'),
-		z
-			.strictObject({
-				pattern: z.string().describe('Regular expression pattern'),
-				flags: z
-					.string()
-					.optional()
-					.describe('Regex flags: i, m, s, u, v (no duplicates)'),
-			})
-			.describe('Regular expression with optional flags'),
-	])
-	.describe('Regex string or { pattern, flags? } object');
-
-const createExpectSchema = <T extends ExpectExpr | TaskExpectExpr>(
-	allowExitCode: boolean,
-): z.ZodType<T, T> => {
-	let unionSchema: z.ZodType | undefined;
-	const schema: z.ZodType<T, T> = z.lazy(() => {
-		if (unionSchema !== undefined) {
-			return unionSchema;
-		}
-		const branches: z.ZodType[] = [
-			z
-				.strictObject({
-					all: z
-						.array(schema)
-						.min(1)
-						.describe(
-							'Non-empty list of expectations that must all match',
-						),
-				})
-				.describe('Match every child expectation'),
-			z
-				.strictObject({
-					anyOf: z
-						.array(schema)
-						.min(1)
-						.describe(
-							'Non-empty list of expectations; at least one must match',
-						),
-				})
-				.describe('Match at least one child expectation'),
-			z
-				.strictObject({
-					not: schema,
-				})
-				.describe('Match when the child expectation does not'),
-			z
-				.strictObject({
-					contains: z
-						.string()
-						.describe(
-							'Literal substring the output must contain',
-						),
-					stream: expectStreamSchema.optional(),
-				})
-				.describe(
-					'Assert the captured output contains a literal substring',
-				),
-			z
-				.strictObject({
-					notContains: z
-						.string()
-						.describe(
-							'Literal substring the output must not contain',
-						),
-					stream: expectStreamSchema.optional(),
-				})
-				.describe(
-					'Assert the captured output does not contain a substring',
-				),
-			z
-				.strictObject({
-					matches: regexSpecSchema,
-					stream: expectStreamSchema.optional(),
-				})
-				.describe(
-					'Assert the captured output matches a regular expression',
-				),
-			z
-				.strictObject({
-					notMatches: regexSpecSchema,
-					stream: expectStreamSchema.optional(),
-				})
-				.describe(
-					'Assert the captured output does not match a regular expression',
-				),
-		];
-		if (allowExitCode) {
-			branches.push(
-				z
-					.strictObject({
-						exitCode: z
-							.union([
-								z.number().int().nonnegative(),
-								z.literal('nonZero'),
-							])
-							.describe(
-								'Expected exit status: a non-negative integer or "nonZero"',
-							),
-					})
-					.describe(
-						'Assert the process exit status (step-level only)',
-					),
-			);
-		}
-		unionSchema = z.union(
-			branches as unknown as [z.ZodType, ...z.ZodType[]],
-		);
-		return unionSchema;
-	}) as unknown as z.ZodType<T, T>;
-	return schema;
-};
-
-const stepExpectSchema = createExpectSchema<ExpectExpr>(true);
-const taskExpectSchema = createExpectSchema<TaskExpectExpr>(false);
 
 const scriptStepSchema = z.union([
 	z.string().min(1).describe('Script name passed to npm run'),
@@ -821,7 +908,42 @@ export const configSchema = z
 	})
 	.describe('smokehouse manifest (smoke.config.yml)');
 
-export type SmokeConfigInput = z.input<typeof configSchema>;
+type RawSmokeConfigInput = z.input<typeof configSchema>;
+
+type StrictStepInput<T> = T extends object
+	? T extends { script: string } | { command: string }
+		? Omit<T, 'expect'> & { expect?: ExpectExpr }
+		: T
+	: T;
+
+type StrictStepListInput<T> = T extends undefined
+	? undefined
+	: T extends readonly unknown[]
+		? { [K in keyof T]: StrictStepInput<T[K]> }
+		: StrictStepInput<T>;
+
+type StrictTaskInput<T extends object> = Omit<
+	T,
+	'expect' | 'scripts' | 'run'
+> & {
+	expect?: TaskExpectExpr;
+	scripts?: T extends { scripts?: infer Steps }
+		? StrictStepListInput<NonNullable<Steps>>
+		: never;
+	run?: T extends { run?: infer Steps }
+		? StrictStepListInput<NonNullable<Steps>>
+		: never;
+};
+
+type StrictTaskListInput<T extends readonly unknown[]> = {
+	[K in keyof T]: T[K] extends object
+		? StrictTaskInput<T[K]>
+		: T[K];
+};
+
+export type SmokeConfigInput = Omit<RawSmokeConfigInput, 'tasks'> & {
+	tasks: StrictTaskListInput<RawSmokeConfigInput['tasks']>;
+};
 
 export type ConfigEnvironment = Record<string, string | undefined>;
 
@@ -1060,12 +1182,30 @@ const attachStream = <T extends object>(
 ): T & { stream?: ExpectStream } =>
 	stream === undefined ? node : { ...node, stream };
 
-const normalizeExpect = (
+const mapExpectations = (
+	items: unknown[],
+	map: (item: unknown, index: number) => RuntimeExpectExpr,
+): RuntimeExpectExpr[] => items.map(map);
+
+function normalizeExpect(
+	value: unknown,
+	path: string,
+	taskName: string,
+	scope: { allowExitCode: false },
+): RuntimeTaskExpectExpr;
+function normalizeExpect(
 	value: unknown,
 	path: string,
 	taskName: string,
 	scope: ExpectScope,
-): ExpectExpr => {
+): RuntimeExpectExpr;
+function normalizeExpect(
+	value: unknown,
+	path: string,
+	taskName: string,
+	scope: ExpectScope,
+): RuntimeExpectExpr {
+
 	if (!isPlainRecord(value)) {
 		throw expectError(
 			taskName,
@@ -1121,7 +1261,7 @@ const normalizeExpect = (
 					'must be a non-empty list of expectations',
 				);
 			}
-			const children = node.map((child, index) =>
+			const children = mapExpectations(node, (child, index) =>
 				normalizeExpect(
 					child,
 					`${path}.${key}[${index}]`,
@@ -1178,7 +1318,7 @@ const normalizeExpect = (
 				`unknown expectation key "${key}" (allowed: ${EXPECT_ALLOWED_KEYS.join(', ')})`,
 			);
 	}
-};
+}
 
 type RawScriptStep = string | { script: string; expect?: unknown };
 type RawCommandStep = string | { command: string; expect?: unknown };

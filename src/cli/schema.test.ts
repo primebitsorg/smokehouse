@@ -80,12 +80,20 @@ const collectExpectSchemas = (
 	return found;
 };
 
+const branchesOf = (schema: JsonSchema): JsonSchema[] => {
+	const oneOf = schema.oneOf;
+	expect(Array.isArray(oneOf), 'expected an exclusive union (oneOf)').toBe(
+		true,
+	);
+	return oneOf as JsonSchema[];
+};
+
 const assertionKeysOf = (schema: JsonSchema): string[] => {
-	const anyOf = schema.anyOf;
-	if (!Array.isArray(anyOf)) {
+	const oneOf = schema.oneOf;
+	if (!Array.isArray(oneOf)) {
 		return [];
 	}
-	return anyOf.flatMap((branch) =>
+	return oneOf.flatMap((branch) =>
 		Object.keys(((branch as JsonSchema).properties ?? {}) as JsonSchema),
 	);
 };
@@ -152,8 +160,8 @@ describe('renderConfigSchema', () => {
 			'notMatches',
 		]);
 		for (const schema of expectSchemas) {
-			const branches = schema.anyOf as JsonSchema[];
-			expect(Array.isArray(branches)).toBe(true);
+			expect(schema).not.toHaveProperty('anyOf');
+			const branches = branchesOf(schema);
 			for (const branch of branches) {
 				expect(branch.type).toBe('object');
 				expect(branch.additionalProperties).toBe(false);
@@ -161,6 +169,11 @@ describe('renderConfigSchema', () => {
 				const keys = assertionKeys.filter((key) => key in properties);
 				expect(keys).toHaveLength(1);
 				expect(branch.required).toEqual(keys);
+				if (keys[0] === 'all' || keys[0] === 'anyOf') {
+					expect(
+						JSON.stringify(properties[keys[0] as string]),
+					).toContain('"minItems":1');
+				}
 				if (outputKeys.has(keys[0] as string)) {
 					const stream = JSON.stringify(properties.stream);
 					expect(stream).toContain('"stdout"');
@@ -173,6 +186,7 @@ describe('renderConfigSchema', () => {
 					const regexText = JSON.stringify(properties[keys[0] as string]);
 					expect(regexText).toContain('"pattern"');
 					expect(regexText).toContain('"flags"');
+					expect(regexText).toContain('[imsuv]');
 				}
 				if (keys[0] === 'exitCode') {
 					const exitText = JSON.stringify(properties.exitCode);

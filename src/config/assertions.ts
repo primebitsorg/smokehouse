@@ -1,6 +1,10 @@
 import stripAnsi from 'strip-ansi';
 
-import type { ExpectExpr, ExpectStream, RegexSpec } from './config';
+import type {
+	ExpectStream,
+	RegexSpec,
+	RuntimeExpectExpr,
+} from './config';
 import { renderStrictTemplate } from './template';
 
 export type ExpectTemplateView = {
@@ -70,7 +74,7 @@ const renderLeaf = (
 const scopeLabel = (stream: ExpectStream): string =>
 	stream === 'combined' ? 'output' : stream;
 
-export const expectHasExitCode = (expr: ExpectExpr): boolean => {
+export const expectHasExitCode = (expr: RuntimeExpectExpr): boolean => {
 	if ('all' in expr) {
 		return expr.all.some(expectHasExitCode);
 	}
@@ -102,7 +106,7 @@ const evaluateExitCode = (
 };
 
 const evaluateNode = (
-	expr: ExpectExpr,
+	expr: RuntimeExpectExpr,
 	target: ExpectTarget,
 	view: ExpectTemplateView,
 	path: string,
@@ -110,7 +114,7 @@ const evaluateNode = (
 	if ('all' in expr) {
 		for (let index = 0; index < expr.all.length; index += 1) {
 			const failure = evaluateNode(
-				expr.all[index] as ExpectExpr,
+				expr.all[index],
 				target,
 				view,
 				`${path}.all[${index}]`,
@@ -125,7 +129,7 @@ const evaluateNode = (
 		const failures: string[] = [];
 		for (let index = 0; index < expr.anyOf.length; index += 1) {
 			const failure = evaluateNode(
-				expr.anyOf[index] as ExpectExpr,
+				expr.anyOf[index],
 				target,
 				view,
 				`${path}.anyOf[${index}]`,
@@ -233,7 +237,7 @@ const evaluateNode = (
 };
 
 export function evaluateExpect(
-	expr: ExpectExpr,
+	expr: RuntimeExpectExpr,
 	target: ExpectTarget,
 	view: ExpectTemplateView,
 	rootPath: string,

@@ -169,10 +169,11 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `all`/`anyOf`/`not`, output leaves `contains`/`notContains`/`matches`/`notMatches` + flags
   `i m s u v` with optional `stream: stdout|stderr|combined`, or step-only `exitCode`:
   non-negative integer | `nonZero`) asserts per-stream captured output (normalized per stream);
-  the same grammar is a strict recursive zod schema (separate step/task variants,
-  `src/config/config.ts`) backing `SmokeConfigInput` types and the draft-07 JSON Schema
-  (`definitions` + `$ref` for recursive groups, raw input pre-normalized to preserve runtime
-  error messages);
+  the same grammar is a strict getter-recursive `z.xor` schema (separate step/task variants,
+  `src/config/config.ts`) with inferred runtime types, exclusified `SmokeConfigInput` types
+  (exact one assertion key, non-empty tuples, step-only `exitCode`) and a draft-07 JSON Schema
+  (`oneOf`, definitions + `$ref` for recursive groups, raw input pre-normalized to preserve
+  runtime error messages);
   trees without `exitCode` require exit 0 (implicit check at `<root>.exitCode`), trees with it
   may accept non-zero exits; timeout/cancel always fail before `expect`; step expect runs after
   each step, task expect after all steps (output-only, install output excluded); failed runs

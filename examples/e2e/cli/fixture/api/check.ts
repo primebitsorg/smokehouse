@@ -118,6 +118,16 @@ const badExpectKey: SmokeConfigInput = { tasks: [{ name: 'bad', expect: { contai
 const badExpectStream: SmokeConfigInput = { tasks: [{ name: 'bad', expect: { contains: 'x', stream: 'both' }, run: 'echo x' }] };
 // @ts-expect-error exitCode is step-only and not allowed at task level
 const badTaskExitCode: SmokeConfigInput = { tasks: [{ name: 'bad', expect: { exitCode: 0 }, run: 'echo x' }] };
+// @ts-expect-error a node must have exactly one assertion key
+const duplicateAssertionKeys: SmokeConfigInput = { tasks: [{ name: 'bad', expect: { contains: 'a', notContains: 'b' }, run: 'echo x' }] };
+// @ts-expect-error stream is allowed only on output leaves
+const groupStream: SmokeConfigInput = { tasks: [{ name: 'bad', expect: { all: [{ contains: 'a' }], stream: 'stdout' }, run: 'echo x' }] };
+// @ts-expect-error all requires at least one child expectation
+const emptyAll: SmokeConfigInput = { tasks: [{ name: 'bad', expect: { all: [] }, run: 'echo x' }] };
+// @ts-expect-error exitCode is step-only even inside nested groups
+const nestedTaskExitCode: SmokeConfigInput = { tasks: [{ name: 'bad', expect: { all: [{ not: { exitCode: 1 } }] }, run: 'echo x' }] };
+// @ts-expect-error step expect rejects a second assertion key
+const badStepExpect: SmokeConfigInput = { tasks: [{ name: 'bad', run: [{ command: 'echo x', expect: { contains: 'a', matches: 'b' } }] }] };
 // @ts-expect-error defineConfig must reject unknown expectation keys
 const badDefineConfig = defineConfig({ tasks: [{ name: 'bad', expect: { contain: 'x' }, run: 'echo x' }] });
 
@@ -128,6 +138,11 @@ void [
 	badExpectKey,
 	badExpectStream,
 	badTaskExitCode,
+	duplicateAssertionKeys,
+	groupStream,
+	emptyAll,
+	nestedTaskExitCode,
+	badStepExpect,
 	badDefineConfig,
 	assertion,
 	run,

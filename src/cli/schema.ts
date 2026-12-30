@@ -39,7 +39,7 @@ export const renderConfigSchema = (): string => {
 	const generated = z.toJSONSchema(configSchema, {
 		target: 'draft-07',
 		io: 'input',
-		unrepresentable: 'any',
+		unrepresentable: 'throw',
 		cycles: 'ref',
 		reused: 'inline',
 	}) as unknown as JsonObject;

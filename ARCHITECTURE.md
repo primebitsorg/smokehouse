@@ -499,9 +499,12 @@ tasks:
   `exitCode: <code>` where `<code>` is a non-negative integer or `nonZero` (any status
   `>= 1`, step-level only). `stream: stdout | stderr | combined` is allowed only on the four
   output leaves (rejected on groups and `exitCode`); omitted or `combined` matches
-  stdout+stderr in arrival order. The same recursive shape is a strict zod schema (separate
-  step/task variants for `exitCode`) powering `SmokeConfigInput` types and the generated
-  draft-07 JSON Schema (`definitions` + `$ref` for recursive groups).
+  stdout+stderr in arrival order. The same recursive shape is a strict getter-recursive
+  `z.xor` schema (separate step/task variants for `exitCode`) powering inferred runtime types,
+  exclusified `SmokeConfigInput` types (exact one assertion key, non-empty tuples, step-only
+  `exitCode`), and the generated draft-07 JSON Schema (`oneOf` branches, strict objects,
+  `definitions` + `$ref` for recursive groups). Regex flags are constrained by a pattern in
+  the schema; template/regex semantic checks stay runtime checks.
 - Matcher strings reuse the shared [mustache](https://github.com/janl/mustache.js) template
   engine with custom delimiters `${{` / `}}`, raw output and `$${{` escaping. `${{ env.<NAME> }}`
   and `${{ vars.<NAME> }}` tags are allowed; known `env` names are the per-run vars (`SMOKE_SRC`,
