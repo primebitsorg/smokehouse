@@ -37,6 +37,14 @@ const optionFlagsMatching = (kind: 'file' | 'directory'): string[] =>
 const commandNames = (): string =>
 	CLI_COMMANDS.map((command) => command.name).join(' ');
 
+const choiceOptions = (): Array<{
+	option: CliOption;
+	choices: readonly string[];
+}> =>
+	CLI_OPTIONS.flatMap((option) =>
+		option.choices === undefined ? [] : [{ option, choices: option.choices }],
+	);
+
 const valuedCommands = (): Array<{
 	command: CliCommandSpec;
 	values: readonly string[];
@@ -80,6 +88,12 @@ const renderBashCompletion = (): string => {
 		optionFlagsMatching('directory'),
 		'$(compgen -d -- "$cur")',
 	);
+	for (const { option, choices } of choiceOptions()) {
+		appendCase(
+			[optionFlag(option)],
+			`$(compgen -W "${choices.join(' ')}" -- "$cur")`,
+		);
+	}
 	for (const { command, values } of valuedCommands()) {
 		appendCase(
 			[command.name],
@@ -133,7 +147,9 @@ const zshOptionSpec = (option: CliOption): string => {
 			? '_files'
 			: option.completes === 'directory'
 				? '_directories'
-				: '';
+				: option.choices === undefined
+					? ''
+					: `(${option.choices.join(' ')})`;
 	return zshQuote(`--${option.name}[${description}]:${valueName}:${action}`);
 };
 
@@ -176,6 +192,8 @@ const fishOptionLine = (option: CliOption): string => {
 			parts.push('-F');
 		} else if (option.completes === 'directory') {
 			parts.push('-a', fishQuote('(__fish_complete_directories)'));
+		} else if (option.choices !== undefined) {
+			parts.push('-a', fishQuote(option.choices.join(' ')));
 		}
 	}
 	parts.push('-d', fishQuote(option.description));

@@ -398,8 +398,8 @@ source <(smokehouse completion bash)
 ```
 
 The scripts complete the CLI flags, the path values of `--config`, `--src`, `--out` and
-`--runs`, and the `completion` command with its shell names. They are static: task names from
-`smoke.config.yml` are not completed.
+`--runs`, the `completion` command with its shell names, and `--schema` with its `remote`/`local`
+values. They are static: task names from `smoke.config.yml` are not completed.
 
 ## Editor schema (autocomplete)
 
@@ -441,8 +441,17 @@ covers globs:
 `smokehouse init` writes the directive into the starter manifest. `smokehouse update-schema`
 adds it to an existing YAML config or refreshes its link to the installed version — an optional
 `<file>` argument or `--config <path>` selects the file, otherwise the config is discovered in
-`--src`/cwd. `smokehouse validate [file]` loads and validates a config — including env files and
-templates — without running tasks.
+`--src`/cwd. `--schema <remote|local>` selects the directive target (default `remote`):
+
+- `remote` writes the version-pinned unpkg URL (`smokehouse@<version>`).
+- `local` writes the path of the installed package's `smokehouse.schema.json` relative to the
+  config file (`./node_modules/smokehouse/smokehouse.schema.json`, `../node_modules/…` for a
+  nested config), resolving it by walking up from the config directory like Node module
+  resolution; it fails when no local install exists.
+
+Use `local` together with an npm `devDependency` (the first row of the table above) so the editor
+schema follows lockfile upgrades with no maintenance. `smokehouse validate [file]` loads and
+validates a config — including env files and templates — without running tasks.
 
 Because the schema is strict (`additionalProperties: false`), keep it paired with the smokehouse
 version you run: an older schema rejects new keys, and a newer schema accepts keys the old CLI

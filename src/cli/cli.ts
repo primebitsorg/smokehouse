@@ -23,6 +23,12 @@ import { runSmokehouse } from '../facade';
 import { createNodeFs } from '../system/fs';
 import { MANIFEST_FILE_NAME, writeStarterManifest } from './init';
 import { renderConfigSchema } from './schema';
+import {
+	DEFAULT_SCHEMA_SOURCE,
+	SCHEMA_SOURCES,
+	isSchemaSource,
+	type SchemaSource,
+} from './schemafile';
 import type { CliEnvAssignment } from '../config/variables';
 import { PACKAGE_VERSION } from '../version';
 
@@ -45,6 +51,8 @@ export type CliOptions = {
 	debug: boolean;
 	envFiles: string[];
 	env: CliEnvAssignment[];
+	/** `--schema <remote|local>` directive target for `update-schema`. */
+	schema: SchemaSource;
 	version: boolean;
 	help: boolean;
 };
@@ -193,6 +201,39 @@ const readEnvAssignments = (
 	return assignments;
 };
 
+const readSchemaSource = (raw: Record<string, unknown>): SchemaSource => {
+	if (!Object.hasOwn(raw, 'schema')) {
+		return DEFAULT_SCHEMA_SOURCE;
+	}
+	const value = raw.schema;
+	if (typeof value !== 'string' || value.length === 0) {
+		throw new Error('Missing value for --schema');
+	}
+	if (!isSchemaSource(value)) {
+		throw new Error(
+			`Invalid --schema value: ${value} (expected: ${SCHEMA_SOURCES.join(' or ')})`,
+		);
+	}
+	return value;
+};
+
+const rejectMisplacedOptions = (
+	raw: Record<string, unknown>,
+	command: CliOptions['command'],
+): void => {
+	for (const option of CLI_OPTIONS) {
+		if (
+			option.command !== undefined &&
+			Object.hasOwn(raw, option.name) &&
+			option.command !== command
+		) {
+			throw new Error(
+				`--${option.name} is only supported by the ${option.command} command`,
+			);
+		}
+	}
+};
+
 const readCliOptions = (cli: ConfiguredCli): CliOptions => {
 	// The CLI embeds no filesystem locations: path defaults (`SMOKE_SRC`,
 	// `SMOKE_OUT`, `SMOKE_RUNS`, cwd, `<src>/.smokehouse/out`, tmpdir) are
@@ -203,6 +244,7 @@ const readCliOptions = (cli: ConfiguredCli): CliOptions => {
 			throw new Error(`Unknown argument: ${unknownFlagToken(key)}`);
 		}
 	}
+	const schema = readSchemaSource(raw);
 	const options: CliOptions = {
 		command: 'run',
 		completionShell: null,
@@ -219,6 +261,7 @@ const readCliOptions = (cli: ConfiguredCli): CliOptions => {
 		debug: rawFlag(raw, 'debug'),
 		envFiles: readEnvFiles(raw),
 		env: readEnvAssignments(raw),
+		schema,
 		version: rawFlag(raw, 'version'),
 		help: rawFlag(raw, 'help'),
 	};
@@ -257,6 +300,7 @@ const readCliOptions = (cli: ConfiguredCli): CliOptions => {
 		options.completionShell =
 			command.name === COMPLETION_COMMAND ? (commandArg ?? null) : null;
 	}
+	rejectMisplacedOptions(raw, options.command);
 	return options;
 };
 
@@ -312,6 +356,7 @@ export async function main(
 			srcDir: options.srcDir ?? env.SMOKE_SRC ?? process.cwd(),
 			configPath: options.configPath,
 			version: readVersion(),
+			schema: options.schema,
 		});
 		if (result.action === 'added') {
 			console.log(

@@ -1,7 +1,32 @@
+import path from 'node:path';
+
 export const SCHEMA_FILE_NAME = 'smokehouse.schema.json';
+
+/** Directive targets: a version-pinned unpkg URL or the installed package file. */
+export const SCHEMA_SOURCES = ['remote', 'local'] as const;
+
+export type SchemaSource = (typeof SCHEMA_SOURCES)[number];
+
+export const DEFAULT_SCHEMA_SOURCE: SchemaSource = 'remote';
+
+export const isSchemaSource = (value: string): value is SchemaSource =>
+	(SCHEMA_SOURCES as readonly string[]).includes(value);
 
 export const schemaUrlForVersion = (version: string): string =>
 	`https://unpkg.com/smokehouse@${version}/${SCHEMA_FILE_NAME}`;
+
+/**
+ * Directive target of the installed schema file, relative to the directory of
+ * the config that references it. Always explicit (`./…` or `../…`) and POSIX
+ * separated so the directive stays portable.
+ */
+export const localSchemaDirectiveTarget = (
+	configDir: string,
+	schemaFile: string,
+): string => {
+	const relative = path.relative(configDir, schemaFile).split(path.sep).join('/');
+	return relative.startsWith('.') ? relative : `./${relative}`;
+};
 
 export const schemaDirectiveForVersion = (version: string): string =>
 	`# yaml-language-server: $schema=${schemaUrlForVersion(version)}`;

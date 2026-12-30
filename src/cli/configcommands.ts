@@ -14,21 +14,58 @@ import { ConfigError } from '../system/errors';
 import type { WorkspaceFs } from '../system/fs';
 import {
 	applySchemaDirective,
+	SCHEMA_FILE_NAME,
+	localSchemaDirectiveTarget,
 	schemaUrlForVersion,
 	type SchemaDirectiveAction,
+	type SchemaSource,
 } from './schemafile';
+
+const LOCAL_SCHEMA_PACKAGE = 'smokehouse';
 
 export type UpdateConfigSchemaOptions = {
 	fs: WorkspaceFs;
 	srcDir: string;
 	configPath?: string | null;
 	version: string;
+	/** Directive target: remote (unpkg URL) or local (installed package schema). */
+	schema: SchemaSource;
 };
 
 export type UpdateConfigSchemaResult = {
 	path: string;
 	url: string;
 	action: SchemaDirectiveAction;
+};
+
+/**
+ * Locate the schema shipped by the installed smokehouse package, walking up
+ * from the config directory like Node module resolution so nested configs and
+ * hoisted monorepo installs both resolve.
+ */
+const findLocalSchema = async (
+	fs: WorkspaceFs,
+	configDir: string,
+): Promise<string> => {
+	let current = configDir;
+	for (;;) {
+		const candidate = path.join(
+			current,
+			'node_modules',
+			LOCAL_SCHEMA_PACKAGE,
+			SCHEMA_FILE_NAME,
+		);
+		if (await fs.exists(candidate)) {
+			return candidate;
+		}
+		const parent = path.dirname(current);
+		if (parent === current) {
+			throw new ConfigError(
+				`local schema not found: no node_modules/${LOCAL_SCHEMA_PACKAGE}/${SCHEMA_FILE_NAME} from ${configDir} upward (install smokehouse or use --schema remote)`,
+			);
+		}
+		current = parent;
+	}
 };
 
 export async function updateConfigSchema(
@@ -48,7 +85,14 @@ export async function updateConfigSchema(
 			`${target}: JSON Schema directive is supported only for YAML configs (.yml)`,
 		);
 	}
-	const url = schemaUrlForVersion(options.version);
+	const configDir = path.resolve(path.dirname(target));
+	const url =
+		options.schema === 'local'
+			? localSchemaDirectiveTarget(
+					configDir,
+					await findLocalSchema(options.fs, configDir),
+				)
+			: schemaUrlForVersion(options.version);
 	const updated = applySchemaDirective(
 		await options.fs.readText(target),
 		url,

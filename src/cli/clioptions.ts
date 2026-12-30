@@ -1,3 +1,15 @@
+import { SCHEMA_SOURCES } from './schemafile';
+
+export const COMPLETION_COMMAND = 'completion' as const;
+
+export const SCHEMA_COMMAND = 'schema' as const;
+
+export const INIT_COMMAND = 'init' as const;
+
+export const UPDATE_SCHEMA_COMMAND = 'update-schema' as const;
+
+export const VALIDATE_COMMAND = 'validate' as const;
+
 export type CliOption = {
 	/** Long flag name without leading dashes. */
 	name: string;
@@ -13,6 +25,10 @@ export type CliOption = {
 	array?: true;
 	/** How completion scripts finish this option's value. */
 	completes?: 'file' | 'directory';
+	/** Accepted values of a string option; completed instead of files/directories. */
+	choices?: readonly string[];
+	/** Command that accepts this option; absent for options valid on every command. */
+	command?: CliCommandName;
 };
 
 export const CLI_OPTIONS: readonly CliOption[] = [
@@ -88,6 +104,15 @@ export const CLI_OPTIONS: readonly CliOption[] = [
 		array: true,
 	},
 	{
+		name: 'schema',
+		placeholder: '<remote|local>',
+		description:
+			'JSON Schema directive target for update-schema: remote (version-pinned unpkg URL) or local (relative node_modules path)',
+		defaultText: 'remote',
+		choices: SCHEMA_SOURCES,
+		command: UPDATE_SCHEMA_COMMAND,
+	},
+	{
 		name: 'version',
 		short: 'v',
 		description: 'Print the smokehouse version',
@@ -98,16 +123,6 @@ export const CLI_OPTIONS: readonly CliOption[] = [
 		description: 'Show this help',
 	},
 ];
-
-export const COMPLETION_COMMAND = 'completion' as const;
-
-export const SCHEMA_COMMAND = 'schema' as const;
-
-export const INIT_COMMAND = 'init' as const;
-
-export const UPDATE_SCHEMA_COMMAND = 'update-schema' as const;
-
-export const VALIDATE_COMMAND = 'validate' as const;
 
 export const COMPLETION_SHELLS = ['bash', 'zsh', 'fish'] as const;
 

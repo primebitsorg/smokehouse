@@ -19,6 +19,7 @@ describe('updateConfigSchema', () => {
 			fs,
 			srcDir: '/src',
 			version: '1.4.0',
+			schema: 'remote',
 		});
 
 		expect(result).toEqual({
@@ -43,6 +44,7 @@ describe('updateConfigSchema', () => {
 			srcDir: '/src',
 			configPath: '/src/custom.yml',
 			version: '1.4.0',
+			schema: 'remote',
 		});
 
 		expect(result.action).toBe('updated');
@@ -66,6 +68,7 @@ describe('updateConfigSchema', () => {
 			fs,
 			srcDir: '/src',
 			version: '1.4.0',
+			schema: 'remote',
 		});
 
 		expect(result.action).toBe('unchanged');
@@ -94,6 +97,7 @@ describe('updateConfigSchema', () => {
 			srcDir: '/src',
 			configPath: '/src/smoke.config.json',
 			version: '1.4.0',
+			schema: 'remote',
 		}).catch((error: unknown) => error);
 
 		expect(caught).toBeInstanceOf(ConfigError);
@@ -113,10 +117,16 @@ describe('updateConfigSchema', () => {
 				srcDir: '/src',
 				configPath: '/src/missing.yml',
 				version: '1.4.0',
+				schema: 'remote',
 			}),
 		).rejects.toThrow('config file not found: /src/missing.yml');
 		await expect(
-			updateConfigSchema({ fs, srcDir: '/src', version: '1.4.0' }),
+			updateConfigSchema({
+				fs,
+				srcDir: '/src',
+				version: '1.4.0',
+				schema: 'remote',
+			}),
 		).rejects.toThrow('no config file found in /src');
 	});
 });
