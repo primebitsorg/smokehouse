@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import * as api from './index.js';
+import * as api from './index';
 
 describe('programmatic API exports', () => {
 	it('exposes the curated runtime surface', () => {

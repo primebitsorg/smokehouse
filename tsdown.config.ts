@@ -24,7 +24,7 @@ export default defineConfig([
 		},
 	},
 	{
-		entry: { cli: 'src/cli.ts' },
+		entry: { cli: 'src/cli/cli.ts' },
 		format: ['esm'],
 		platform: 'node',
 		target: 'node22',
@@ -34,7 +34,7 @@ export default defineConfig([
 		dts: false,
 	},
 	{
-		entry: { reaper: 'src/reaper-entry.ts' },
+		entry: { reaper: 'src/session/reaper-entry.ts' },
 		format: ['esm'],
 		platform: 'node',
 		target: 'node22',

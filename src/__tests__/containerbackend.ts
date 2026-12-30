@@ -1,17 +1,17 @@
-import type { ResolvedPackage } from '../artifacts.js';
+import type { ResolvedPackage } from '../system/artifacts';
 import type {
 	BackendFactoryContext,
 	RunRequest,
-} from '../backend.js';
-import type { CommandResult } from '../command.js';
+} from '../backends/backend';
+import type { CommandResult } from '../system/command';
 import {
 	loadConfig,
 	type Task,
-} from '../config.js';
+} from '../config/config';
 import {
 	ContainerBackend,
 	type BackendFactoryOptions,
-} from '../containerbackend.js';
+} from '../container/containerbackend';
 import type {
 	ContainerCreateSpec,
 	ContainerExecOptions,
@@ -19,24 +19,24 @@ import type {
 	ContainerRuntimeFactory,
 	ContainerRuntimeName,
 	RuntimeProbe,
-} from '../containerruntime.js';
-import { createDebug } from '../debug.js';
-import { createLogger } from '../log.js';
+} from '../container/containerruntime';
+import { createDebug } from '../system/debug';
+import { createLogger } from '../system/log';
 import {
 	resolveNodeVersions,
 	type NodeRelease,
-} from '../nodeversions.js';
-import { createResolvedPackageManager } from '../packagemanagers.js';
+} from '../toolchain/nodeversions';
+import { createResolvedPackageManager } from '../toolchain/packagemanagers';
 import {
 	resolveEffectiveBackend,
 	type EffectiveBackend,
-} from '../policy.js';
-import type { ReaperFactory } from '../reaper.js';
-import { formatRunSlug } from '../runlifecycle.js';
+} from '../backends/policy';
+import type { ReaperFactory } from '../session/reaper';
+import { formatRunSlug } from '../runner/runlifecycle';
 import {
 	createFakeCommandRunner,
 	createMemfsFs,
-} from './fakes.js';
+} from './fakes';
 
 type FakeRuntimeCalls = {
 	probes: ContainerRuntimeName[];

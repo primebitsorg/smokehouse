@@ -1,14 +1,14 @@
-import type { BackendFactory } from '../backend.js';
-import { createBackendFactory } from '../backendfactory.js';
-import type { CommandResult } from '../command.js';
-import type { RunnerDeps } from '../context.js';
-import { createLogger } from '../log.js';
-import type { NodeRelease } from '../nodeversions.js';
+import type { BackendFactory } from '../backends/backend';
+import { createBackendFactory } from '../backends/backendfactory';
+import type { CommandResult } from '../system/command';
+import type { RunnerDeps } from '../runner/context';
+import { createLogger } from '../system/log';
+import type { NodeRelease } from '../toolchain/nodeversions';
 import type {
 	PackageManagerRegistryName,
 	PackageManagerRelease,
-} from '../packagemanagers.js';
-import type { ConfigVariables } from '../variables.js';
+} from '../toolchain/packagemanagers';
+import type { ConfigVariables } from '../config/variables';
 import {
 	createFakeCommandRunner,
 	createFakeNodeReleaseIndex,
@@ -19,8 +19,8 @@ import {
 	type RecordedExec,
 	type RecordedOutputChunk,
 	type RecordedRun,
-} from './fakes.js';
-import { createPackageTarball } from './tarball.js';
+} from './fakes';
+import { createPackageTarball } from './tarball';
 
 export const createDeferred = <T,>() => {
 	let resolve!: (value: T) => void;

@@ -362,7 +362,7 @@ executes each run through a `RunnerBackend` selected per task:
 - Tasks with no backend selection and no overrides are implicit: before any run the runner
   asks the built-in candidates through each backend's `checkAvailability` in
   `DEFAULT_BACKEND_PREFERENCE` order (`host`, then `container` — the constant in
-  `src/backendfactory.ts` is the only knob), and uses the first available candidate for all
+  `src/backends/backendfactory.ts` is the only knob), and uses the first available candidate for all
   implicit tasks, logged once as `backend: <name> (auto-selected)`. Explicit selections skip
   auto-selection. A selected backend that fails later in `prepare`/run never falls back to
   the next candidate. When no candidate is available, the run fails before any task with a
