@@ -1,0 +1,4 @@
+node: 22
+tasks:
+  - name: app
+    run: echo app

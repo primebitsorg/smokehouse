@@ -1,10 +1,12 @@
 import path from 'node:path';
 
 import type { WorkspaceFs } from '../system/fs';
+import { PACKAGE_VERSION } from '../version';
+import { schemaDirectiveForVersion } from './schemafile';
 
 export const MANIFEST_FILE_NAME = 'smoke.config.yml';
 
-export const INIT_MANIFEST = `# smoke.config.yml — clean-room smoke tests against the exact tarball you publish.
+const INIT_MANIFEST_BODY = `# smoke.config.yml — clean-room smoke tests against the exact tarball you publish.
 # Reference: https://github.com/primebitsorg/smokehouse#readme
 
 # Node.js versions to test (a version, "lts" for every active LTS line, or "latest").
@@ -30,12 +32,18 @@ tasks:
           contains: "v"
 `;
 
+export const renderStarterManifest = (version: string): string =>
+	`${schemaDirectiveForVersion(version)}\n${INIT_MANIFEST_BODY}`;
+
+export const INIT_MANIFEST = renderStarterManifest(PACKAGE_VERSION);
+
 export const writeStarterManifest = async (
 	fs: Pick<WorkspaceFs, 'createExclusive' | 'mkdirp'>,
 	target: string,
+	version: string = PACKAGE_VERSION,
 ): Promise<boolean> => {
 	// `dirname` is `.` for a bare file name; recursive mkdir on an existing
 	// directory is a no-op, so this also covers the current directory.
 	await fs.mkdirp(path.dirname(target));
-	return fs.createExclusive(target, INIT_MANIFEST);
+	return fs.createExclusive(target, renderStarterManifest(version));
 };

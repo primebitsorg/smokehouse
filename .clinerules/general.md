@@ -278,9 +278,12 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `--env <name[=value]>` (repeatable;
   no value reads the ambient env), `-v, --version` (package version from the manifest beside the
   module, printed alone), `-h, --help`, and commands `completion <bash|zsh|fish>` (shell completion
-  script), `schema` (draft-07 JSON Schema for `smoke.config.yml` generated via `z.toJSONSchema`)
-  and `init` (writes a starter `smoke.config.yml` — `lts` across npm and pnpm — in cwd,
-  `--config` selects the path, never overwrites; `src/init.ts`);
+  script), `schema` (draft-07 JSON Schema for `smoke.config.yml` generated via `z.toJSONSchema`),
+  `init` (writes a starter `smoke.config.yml` — `lts` across npm and pnpm, with the
+  version-pinned unpkg `yaml-language-server` schema directive — in cwd, `--config` selects the
+  path, never overwrites; `src/cli/init.ts`), `update-schema [file]` (adds or refreshes the
+  schema directive in a YAML config; optional path argument/`--config` or discovery) and
+  `validate [file]` (loads config + env sources/templates without running tasks);
   option/command spec in `src/clioptions.ts` feeds the `yargs` parser and help (`src/cli.ts`) and
   the static completion scripts (`src/completions.ts`; yargs' built-in completion is
   shell-env-bound and dynamic, so `completion <shell>` stays a spec-driven renderer);

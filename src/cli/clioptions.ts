@@ -105,6 +105,10 @@ export const SCHEMA_COMMAND = 'schema' as const;
 
 export const INIT_COMMAND = 'init' as const;
 
+export const UPDATE_SCHEMA_COMMAND = 'update-schema' as const;
+
+export const VALIDATE_COMMAND = 'validate' as const;
+
 export const COMPLETION_SHELLS = ['bash', 'zsh', 'fish'] as const;
 
 export type CompletionShell = (typeof COMPLETION_SHELLS)[number];
@@ -112,13 +116,17 @@ export type CompletionShell = (typeof COMPLETION_SHELLS)[number];
 export type CliCommandName =
 	| typeof COMPLETION_COMMAND
 	| typeof SCHEMA_COMMAND
-	| typeof INIT_COMMAND;
+	| typeof INIT_COMMAND
+	| typeof UPDATE_SCHEMA_COMMAND
+	| typeof VALIDATE_COMMAND;
 
 export type CliCommandSpec = {
 	name: CliCommandName;
 	description: string;
 	/** Positional values this command accepts (e.g. shells for `completion`). */
 	values?: readonly string[];
+	/** Accepts an optional file path as its positional argument. */
+	fileArgument?: true;
 };
 
 export const CLI_COMMANDS: readonly CliCommandSpec[] = [
@@ -135,6 +143,17 @@ export const CLI_COMMANDS: readonly CliCommandSpec[] = [
 		name: SCHEMA_COMMAND,
 		description: 'Print the JSON Schema for smoke.config.yml',
 	},
+	{
+		name: UPDATE_SCHEMA_COMMAND,
+		description:
+			'Add or update the JSON Schema directive in a YAML config file',
+		fileArgument: true,
+	},
+	{
+		name: VALIDATE_COMMAND,
+		description: 'Validate a config file without running tasks',
+		fileArgument: true,
+	},
 ];
 
 /** Long flag token of an option (e.g. `--config`). */
@@ -145,10 +164,14 @@ export const optionShortFlag = (option: CliOption): string | null =>
 	option.short === undefined ? null : `-${option.short}`;
 
 /** Label of a command in usage/help (e.g. `completion <bash|zsh|fish>`). */
-export const commandLabel = (command: CliCommandSpec): string =>
-	command.values === undefined
+export const commandLabel = (command: CliCommandSpec): string => {
+	if (command.fileArgument === true) {
+		return `${command.name} [file]`;
+	}
+	return command.values === undefined
 		? command.name
 		: `${command.name} <${command.values.join('|')}>`;
+};
 
 /** `Commands:` block for the yargs help epilog. */
 export const renderCommandsHelp = (): string => {

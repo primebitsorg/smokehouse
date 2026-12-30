@@ -22,6 +22,8 @@ tasks:
             - contains: "completion <bash|zsh|fish>"
             - contains: "smokehouse init"
             - contains: "smokehouse schema"
+            - contains: "smokehouse update-schema"
+            - contains: "smokehouse validate"
             - contains: "--config"
             - contains: "--src"
             - contains: "--out"
@@ -135,9 +137,13 @@ tasks:
       - command: cat smoke.config.yml
         expect:
           all:
+            - contains: "# yaml-language-server: $schema=https://unpkg.com/smokehouse@"
             - contains: 'node: ["lts"]'
             - contains: "pm: [npm, pnpm]"
             - contains: "tasks:"
+      - command: head -n 1 smoke.config.yml
+        expect:
+          matches: '^# yaml-language-server: \$schema=https://unpkg\.com/smokehouse@'
       - command: smokehouse init
         expect:
           all:
@@ -150,6 +156,9 @@ tasks:
       - command: test -f nested/starter.yml
         expect:
           exitCode: 0
+      - command: head -n 1 nested/starter.yml
+        expect:
+          matches: '^# yaml-language-server: \$schema=https://unpkg\.com/smokehouse@'
       # Validation-only pass over the generated manifest: an invalid manifest
       # would fail loadConfig before the task lookup reports the missing task.
       - command: smokehouse --config smoke.config.yml --src . --out out --runs runs --task missing
@@ -157,6 +166,66 @@ tasks:
           all:
             - exitCode: 1
             - contains: "No task named missing"
+              stream: stderr
+
+  # Config maintenance: `update-schema` adds the JSON Schema directive when missing,
+  # refreshes an existing link to the installed version, stays idempotent and rejects
+  # non-YAML configs.
+  - name: update-schema
+    dir: e2e/cli/fixture/maintain
+    run:
+      - command: smokehouse update-schema --src .
+        expect:
+          all:
+            - contains: "Added schema directive to smoke.config.yml"
+            - matches: 'https://unpkg\.com/smokehouse@[^/\s]+/smokehouse\.schema\.json'
+      - command: head -n 1 smoke.config.yml
+        expect:
+          matches: '^# yaml-language-server: \$schema=https://unpkg\.com/smokehouse@'
+      - command: smokehouse update-schema --src .
+        expect:
+          all:
+            - contains: "Schema directive already up to date in smoke.config.yml"
+      - command: smokehouse update-schema old-schema.yml
+        expect:
+          all:
+            - contains: "Updated schema directive in old-schema.yml"
+            - matches: 'https://unpkg\.com/smokehouse@[^/\s]+/smokehouse\.schema\.json'
+      - command: cat old-schema.yml
+        expect:
+          all:
+            - contains: "# yaml-language-server: $schema=https://unpkg.com/smokehouse@"
+            - notContains: "smokehouse@0.0.0"
+            - contains: "name: legacy"
+      - command: smokehouse update-schema --config not-yaml.json
+        expect:
+          all:
+            - exitCode: 1
+            - contains: "JSON Schema directive is supported only for YAML configs"
+              stream: stderr
+
+  # Config validation: `validate` loads the discovered or explicit config,
+  # resolves env files/templates and exits non-zero on invalid manifests.
+  - name: validate
+    dir: e2e/cli/fixture/maintain
+    run:
+      - command: smokehouse validate --src .
+        expect:
+          contains: "Config valid: smoke.config.yml (1 task)"
+      - command: smokehouse validate --config old-schema.yml
+        expect:
+          contains: "Config valid: old-schema.yml (1 task)"
+      - command: smokehouse validate --config invalid.yml
+        expect:
+          all:
+            - exitCode: 1
+            - contains: "invalid.yml is invalid:"
+              stream: stderr
+      - command: smokehouse validate --config missing.yml
+        expect:
+          all:
+            - exitCode: 1
+            - contains: "config file not found: missing.yml"
               stream: stderr
 
   # Runs the installed CLI against the nested fixture manifest (examples/e2e/cli/fixture),

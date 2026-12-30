@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import path from 'node:path';
+
 import yargs from 'yargs';
 
 import type { CliCommandName, CliOption } from './clioptions';
@@ -9,10 +11,13 @@ import {
 	COMPLETION_COMMAND,
 	INIT_COMMAND,
 	SCHEMA_COMMAND,
+	UPDATE_SCHEMA_COMMAND,
+	VALIDATE_COMMAND,
 	commandLabel,
 	renderCommandsHelp,
 } from './clioptions';
 import { renderCompletion } from './completions';
+import { updateConfigSchema, validateConfigFile } from './configcommands';
 import { isEntrypointPath } from './entrypoint';
 import { runSmokehouse } from '../facade';
 import { createNodeFs } from '../system/fs';
@@ -234,8 +239,19 @@ const readCliOptions = (cli: ConfiguredCli): CliOptions => {
 		if (rest.length > 0) {
 			throw new Error(`Unknown argument: ${String(rest[0])}`);
 		}
-		if (commandArg !== undefined && command.values === undefined) {
-			throw new Error(`Unknown argument: ${commandArg}`);
+		if (commandArg !== undefined) {
+			if (command.values === undefined && command.fileArgument !== true) {
+				throw new Error(`Unknown argument: ${commandArg}`);
+			}
+			if (command.fileArgument === true) {
+				if (options.configSpecified) {
+					throw new Error(
+						'Pass the config file either as an argument or with --config, not both',
+					);
+				}
+				options.configPath = commandArg;
+				options.configSpecified = true;
+			}
 		}
 		options.command = command.name;
 		options.completionShell =
@@ -278,12 +294,57 @@ export async function main(
 			options.configSpecified && options.configPath !== null
 				? options.configPath
 				: MANIFEST_FILE_NAME;
-		const created = await writeStarterManifest(createNodeFs(), target);
+		const created = await writeStarterManifest(
+			createNodeFs(),
+			target,
+			readVersion(),
+		);
 		if (!created) {
 			throw new Error(`${target} already exists`);
 		}
 		console.log(`Created ${target}`);
 		console.log(`Next: edit ${target} and run \`smokehouse\`.`);
+		return 0;
+	}
+	if (options.command === UPDATE_SCHEMA_COMMAND) {
+		const result = await updateConfigSchema({
+			fs: createNodeFs(),
+			srcDir: options.srcDir ?? env.SMOKE_SRC ?? process.cwd(),
+			configPath: options.configPath,
+			version: readVersion(),
+		});
+		if (result.action === 'added') {
+			console.log(
+				`Added schema directive to ${result.path}: ${result.url}`,
+			);
+		} else if (result.action === 'updated') {
+			console.log(
+				`Updated schema directive in ${result.path}: ${result.url}`,
+			);
+		} else {
+			console.log(
+				`Schema directive already up to date in ${result.path}: ${result.url}`,
+			);
+		}
+		return 0;
+	}
+	if (options.command === VALIDATE_COMMAND) {
+		const result = await validateConfigFile({
+			fs: createNodeFs(),
+			srcDir: options.srcDir ?? env.SMOKE_SRC ?? process.cwd(),
+			configPath: options.configPath,
+			env,
+			envFiles: options.envFiles,
+			envAssignments: options.env,
+		});
+		if (result.ignored.length > 0) {
+			console.log(
+				`config: using ${path.posix.basename(result.path)} (ignored: ${result.ignored.join(', ')})`,
+			);
+		}
+		const taskLabel =
+			result.taskCount === 1 ? '1 task' : `${result.taskCount} tasks`;
+		console.log(`Config valid: ${result.path} (${taskLabel})`);
 		return 0;
 	}
 

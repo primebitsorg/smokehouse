@@ -7,6 +7,8 @@ import {
 	COMPLETION_COMMAND,
 	INIT_COMMAND,
 	SCHEMA_COMMAND,
+	UPDATE_SCHEMA_COMMAND,
+	VALIDATE_COMMAND,
 	optionFlag,
 	optionShortFlag,
 } from './clioptions';
@@ -202,6 +204,68 @@ describe('parseCliArgs', () => {
 	it('rejects extra arguments after the init command', () => {
 		expect(() => parseCliArgs([INIT_COMMAND, 'extra'])).toThrowError(
 			'Unknown argument: extra',
+		);
+	});
+
+	it('parses the update-schema and validate commands', () => {
+		expect(parseCliArgs([UPDATE_SCHEMA_COMMAND])).toMatchObject({
+			command: 'update-schema',
+			configSpecified: false,
+		});
+		expect(
+			parseCliArgs([
+				UPDATE_SCHEMA_COMMAND,
+				'--config',
+				'smoke.config.yml',
+			]),
+		).toMatchObject({
+			command: 'update-schema',
+			configPath: 'smoke.config.yml',
+			configSpecified: true,
+		});
+		expect(parseCliArgs([VALIDATE_COMMAND])).toMatchObject({
+			command: 'validate',
+			configSpecified: false,
+		});
+		expect(parseCliArgs([VALIDATE_COMMAND, '--src', '/repo'])).toMatchObject({
+			command: 'validate',
+			srcDir: '/repo',
+		});
+	});
+
+	it('rejects extra arguments after the config-maintenance commands', () => {
+		expect(() =>
+			parseCliArgs([UPDATE_SCHEMA_COMMAND, 'a.yml', 'extra']),
+		).toThrowError('Unknown argument: extra');
+		expect(() =>
+			parseCliArgs([VALIDATE_COMMAND, 'a.yml', 'extra']),
+		).toThrowError('Unknown argument: extra');
+	});
+
+	it('accepts an optional config file argument for config-maintenance commands', () => {
+		expect(
+			parseCliArgs([UPDATE_SCHEMA_COMMAND, 'nested/smoke.config.yml']),
+		).toMatchObject({
+			command: 'update-schema',
+			configPath: 'nested/smoke.config.yml',
+			configSpecified: true,
+		});
+		expect(
+			parseCliArgs([VALIDATE_COMMAND, 'nested/smoke.config.yml']),
+		).toMatchObject({
+			command: 'validate',
+			configPath: 'nested/smoke.config.yml',
+			configSpecified: true,
+		});
+		expect(() =>
+			parseCliArgs([
+				VALIDATE_COMMAND,
+				'--config',
+				'one.yml',
+				'two.yml',
+			]),
+		).toThrowError(
+			'Pass the config file either as an argument or with --config, not both',
 		);
 	});
 

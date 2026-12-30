@@ -154,11 +154,13 @@ Install the CLI and create a starter manifest in your project root:
 
 ```sh
 npm install -g smokehouse     # or: npx smokehouse
-smokehouse init               # writes smoke.config.yml
+smokehouse init               # writes smoke.config.yml with a pinned JSON Schema directive
 ```
 
 `smokehouse init` writes a commented starter manifest — Node.js `lts` across `npm` and `pnpm`,
-with one placeholder task (`node --version`). It never overwrites an existing file; pass
+with one placeholder task (`node --version`) and a `# yaml-language-server: $schema=…`
+directive pinned via unpkg to the installed smokehouse version, so editors validate and
+autocomplete the manifest out of the box. It never overwrites an existing file; pass
 `--config <path>` to write the manifest somewhere else.
 
 Build your package and produce the archive you will publish:
@@ -418,7 +420,8 @@ Wire it with the directive at the top of the manifest:
 # yaml-language-server: $schema=https://unpkg.com/smokehouse@<version>/smokehouse.schema.json
 ```
 
-or in VS Code's `yaml.schemas` setting (`.vscode/settings.json`), which also covers globs:
+Alternatively, use VS Code's `yaml.schemas` setting (`.vscode/settings.json`), which also
+covers globs:
 
 ```json
 {
@@ -430,6 +433,12 @@ or in VS Code's `yaml.schemas` setting (`.vscode/settings.json`), which also cov
   }
 }
 ```
+
+`smokehouse init` writes the directive into the starter manifest. `smokehouse update-schema`
+adds it to an existing YAML config or refreshes its link to the installed version — an optional
+`<file>` argument or `--config <path>` selects the file, otherwise the config is discovered in
+`--src`/cwd. `smokehouse validate [file]` loads and validates a config — including env files and
+templates — without running tasks.
 
 Because the schema is strict (`additionalProperties: false`), keep it paired with the smokehouse
 version you run: an older schema rejects new keys, and a newer schema accepts keys the old CLI

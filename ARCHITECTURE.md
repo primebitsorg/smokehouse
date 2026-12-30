@@ -50,7 +50,10 @@ Without `--config`, smokehouse discovers a config file in `--src` (default cwd, 
 existing wins; other matches are reported as ignored; none found lists the searched names in
 order). The compound basename never collides with the `smokehouse` package specifier under a
 `tsconfig` `baseUrl`. `--config <path>` skips discovery and selects an explicit supported file
-(`.yaml` is rejected with the supported extension list).
+(`.yaml` is rejected with the supported extension list). `smokehouse init` writes a
+version-pinned unpkg schema directive into the starter YAML manifest; `update-schema` adds or
+refreshes it in an existing YAML config, and `validate` loads the config plus env
+sources/templates without running tasks.
 
 YAML keeps the existing parser; JSON is strict `JSON.parse`; JS/TS modules export a config object
 or a sync/async factory `(env) => config` (called once before planning with the process
@@ -673,8 +676,10 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `--env-files <path>`          | —                           | Extra env file forwarded to runs (repeatable, CWD relative) |
 | `--env <name[=value]>`        | —                           | Set a run env var; without `=value` reads the ambient env (repeatable) |
 | `completion <shell>`          | —                           | Print a completion script for `bash`, `zsh` or `fish` |
-| `init`                        | —                           | Write a starter `smoke.config.yml` in cwd (`--config` selects the path, never overwrites) |
+| `init`                        | —                           | Write a starter `smoke.config.yml` with the version-pinned unpkg schema directive (`--config` selects the path, never overwrites) |
 | `schema`                      | —                           | Print a JSON Schema (draft-07) for `smoke.config.yml` |
+| `update-schema [file]`        | —                           | Add or update the `yaml-language-server` schema directive in a YAML config (`[file]`/`--config` selects, otherwise discovered in `--src`) |
+| `validate [file]`             | —                           | Load and validate a config, including env sources/templates, without running tasks |
 | `-v`, `--version`             | —                           | Print the smokehouse version                          |
 | `-h`, `--help`                | —                           | Usage                                                 |
 | `FNM_DIR`                     | fnm's own default on a host; `/var/cache/smokehouse/fnm` in the image | Node runtime cache |
@@ -783,7 +788,9 @@ stay at the root.
 | `clioptions.ts`       | CLI option spec (flags, placeholders, descriptions, array/boolean hints, completion hints), CLI commands and the `Commands:` help block                     |
 | `completions.ts`      | Render bash/zsh/fish completion scripts from the CLI option/command spec                                                                                  |
 | `schema.ts`           | Render the JSON Schema for `smoke.config.yml` from `configSchema` via `z.toJSONSchema`                                                                    |
-| `init.ts`             | Starter `smoke.config.yml` template and exclusive write (never overwrites)                                                                                |
+| `schemafile.ts`       | Version-pinned unpkg schema URL and `yaml-language-server` directive rendering/application                                                                 |
+| `configcommands.ts`   | Config-maintenance commands: `update-schema` directive edit and `validate` loader/env validation                                                          |
+| `init.ts`             | Starter `smoke.config.yml` template (with pinned schema directive) and exclusive write (never overwrites)                                                 |
 | `version.ts`          | Package version imported from `package.json` (inlined at build time; no runtime filesystem access)                                                       |
 | `cli.ts`              | `yargs` setup (option definitions, help, errors), command dispatch, signal handling; delegates runs to `runSmokehouse`                                   |
 | `log.ts`              | `Logger`                                                                                                                                                  |
