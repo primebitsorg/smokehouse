@@ -76,7 +76,7 @@ describe('HostBackend — checkAvailability', () => {
 			available: false,
 			reason: 'fnm was not found on PATH (required to install Node.js versions)',
 			install:
-				'https://github.com/Schniz/fnm#installation — also needs Node.js 22+, bash and tar.',
+				'https://github.com/Schniz/fnm#installation — also needs Node.js 22.12+, bash and tar.',
 		});
 		expect(runner.calls.map((call) => call.command)).toEqual(['fnm']);
 	});
@@ -89,7 +89,7 @@ describe('HostBackend — checkAvailability', () => {
 			available: false,
 			reason: 'bash was not found on PATH (required to run shell steps)',
 			install:
-				'https://github.com/Schniz/fnm#installation — also needs Node.js 22+, bash and tar.',
+				'https://github.com/Schniz/fnm#installation — also needs Node.js 22.12+, bash and tar.',
 		});
 
 		const missingTar = createHarness((command) =>
@@ -100,7 +100,7 @@ describe('HostBackend — checkAvailability', () => {
 			reason:
 				'tar was not found on PATH (required to read stub package tarballs)',
 			install:
-				'https://github.com/Schniz/fnm#installation — also needs Node.js 22+, bash and tar.',
+				'https://github.com/Schniz/fnm#installation — also needs Node.js 22.12+, bash and tar.',
 		});
 	});
 

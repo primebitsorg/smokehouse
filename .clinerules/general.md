@@ -313,7 +313,8 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   layout + context/env + staged-files/step orchestration), `nodeversions.ts` (Node release index +
   node spec resolution), `packagemanagers.ts` (pnpm/Yarn registry index + per-Node version
   resolution + binary paths), `peers.ts` (peer package registry versions + range
-  resolution/combinations + labels/slugs), `envfile.ts` (dotenv parsing + `WorkspaceFs` env-file
+  resolution/combinations + labels/slugs), `registry.ts` (npm registry JSON fetch + packument
+  `versions` validation), `envfile.ts` (dotenv parsing + `WorkspaceFs` env-file
   reads), `variables.ts` (env source loading, precedence into per-task `vars`/`env`, template
   name validation), `template.ts` (shared mustache multi-namespace validation/strict render +
   `$${{` escape), `matrix.ts` (custom matrix combinations +

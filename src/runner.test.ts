@@ -2820,7 +2820,7 @@ describe('runSmoke — automatic default backend selection', () => {
 							reason:
 								'fnm was not found on PATH (required to install Node.js versions)',
 							install:
-								'https://github.com/Schniz/fnm#installation — also needs Node.js 22+, bash and tar.',
+								'https://github.com/Schniz/fnm#installation — also needs Node.js 22.12+, bash and tar.',
 						}
 					: { available: true },
 		});

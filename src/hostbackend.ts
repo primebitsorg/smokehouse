@@ -43,7 +43,7 @@ const HOST_CAPABILITIES: BackendCapabilities = {
 };
 
 const HOST_INSTALL_GUIDE =
-	'https://github.com/Schniz/fnm#installation — also needs Node.js 22+, bash and tar.';
+	'https://github.com/Schniz/fnm#installation — also needs Node.js 22.12+, bash and tar.';
 
 const HOST_REQUIREMENTS: ReadonlyArray<{
 	command: string;

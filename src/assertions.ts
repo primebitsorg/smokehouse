@@ -1,3 +1,5 @@
+import stripAnsi from 'strip-ansi';
+
 import type { ExpectExpr, ExpectStream, RegexSpec } from './config.js';
 import { renderStrictTemplate } from './template.js';
 
@@ -40,12 +42,7 @@ export const createTranscript = (): Transcript => {
 };
 
 export const normalizeOutput = (text: string): string =>
-	text
-		.replace(
-			/\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001B\\)|[@-_])/g,
-			'',
-		)
-		.replace(/\r\n/g, '\n');
+	stripAnsi(text).replace(/\r\n/g, '\n');
 
 const regexPattern = (spec: RegexSpec): string =>
 	typeof spec === 'string' ? spec : spec.pattern;

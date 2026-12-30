@@ -202,7 +202,7 @@ with its duration (config load, index fetches, backend probes, image pull/provis
 create/copy/start/kill/remove, per-run workspace/steps/artifacts) — the `debug: <label> (<n>ms)`
 lines show where time is spent.
 
-The host backend needs Node.js 22+ and `fnm` on `PATH`. The `container` backend additionally
+The host backend needs Node.js 22.12+ and `fnm` on `PATH`. The `container` backend additionally
 needs a host/CI-side rootless Podman (or explicit `runtime: docker`) — see
 [Container backend](#container-backend).
 
@@ -267,7 +267,7 @@ environment), `envFiles`, `envAssignments`, `signal`, `log` (logger or callback;
   indexes) for embedding and hermetic tests. `runSmoke(config, deps)` is the low-level seam
   behind the facade.
 - **Packaging:** bundled ESM + CJS builds from the same package ([Node.js](https://nodejs.org/)
-  >= 22): `import` resolves the ESM bundle + `index.d.ts`, `require` resolves the CJS bundle +
+  >= 22.12): `import` resolves the ESM bundle + `index.d.ts`, `require` resolves the CJS bundle +
   `index.d.cts`, with `main`/`module`/`types` fallbacks for older tooling. The package exports
   only the curated root entry and ships bundled declarations for the public surface; deep
   imports into internal modules are not supported. Programmatic runs share the CLI's trust and

@@ -15,17 +15,16 @@ import { createDebug } from './debug.js';
 import { createNodeFs, type WorkspaceFs } from './fs.js';
 import { createLogger, type Logger } from './log.js';
 import {
-	fetchJson as fetchNodeJson,
 	HttpNodeReleaseIndex,
 	type NodeReleaseIndex,
 } from './nodeversions.js';
 import { FnmNodeVersionManager, type NodeVersionManager } from './nodevm.js';
 import {
-	fetchJson as fetchRegistryJson,
 	HttpPackageManagerVersionIndex,
 	type PackageManagerVersionIndex,
 } from './packagemanagers.js';
 import { HttpPeerVersionIndex, type PeerVersionIndex } from './peers.js';
+import { fetchJson } from './registry.js';
 import { formatSummary, runSmoke, type RunOutcome } from './runner.js';
 import {
 	loadEnvSources,
@@ -230,12 +229,12 @@ export async function runSmokehouse(
 			debug,
 		});
 	const nodeReleases =
-		options.nodeReleases ?? new HttpNodeReleaseIndex(fetchNodeJson, now);
+		options.nodeReleases ?? new HttpNodeReleaseIndex(fetchJson, now);
 	const packageManagerVersions =
 		options.packageManagerVersions ??
-		new HttpPackageManagerVersionIndex(fetchRegistryJson);
+		new HttpPackageManagerVersionIndex(fetchJson);
 	const peerVersions =
-		options.peerVersions ?? new HttpPeerVersionIndex(fetchRegistryJson);
+		options.peerVersions ?? new HttpPeerVersionIndex(fetchJson);
 	const backends =
 		options.backends ??
 		createBackendFactory({

@@ -17,7 +17,7 @@ import { createLogger } from './log.js';
 import { builtinContainerBackendConfig } from './policy.js';
 
 const HOST_INSTALL =
-	'https://github.com/Schniz/fnm#installation — also needs Node.js 22+, bash and tar.';
+	'https://github.com/Schniz/fnm#installation — also needs Node.js 22.12+, bash and tar.';
 const CONTAINER_INSTALL =
 	'rootless Podman (podman, passt, fuse-overlayfs, uidmap) or Docker and rerun.';
 

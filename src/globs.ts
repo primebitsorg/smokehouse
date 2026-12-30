@@ -1,3 +1,7 @@
+import path from 'node:path';
+
+import picomatch from 'picomatch';
+
 export const DEFAULT_COPY_EXCLUDE: readonly string[] = [
 	'node_modules',
 	'.git',
@@ -6,71 +10,29 @@ export const DEFAULT_COPY_EXCLUDE: readonly string[] = [
 	'.smokehouse',
 ];
 
-const REGEX_SPECIAL = new Set([
-	'.',
-	'+',
-	'^',
-	'$',
-	'{',
-	'}',
-	'(',
-	')',
-	'|',
-	'[',
-	']',
-	'\\',
-]);
-
-const segmentToRegex = (segment: string): string => {
-	let regex = '';
-	for (const char of segment) {
-		if (char === '*') {
-			regex += '[^/]*';
-		} else if (char === '?') {
-			regex += '[^/]';
-		} else {
-			regex += REGEX_SPECIAL.has(char) ? `\\${char}` : char;
-		}
-	}
-	return regex;
-};
-
 type CompiledPattern = {
-	regex: RegExp;
 	dirOnly: boolean;
+	matches(relativePath: string): boolean;
 };
 
 const compilePattern = (pattern: string): CompiledPattern => {
 	const dirOnly = pattern.endsWith('/');
 	const body = dirOnly ? pattern.slice(0, -1) : pattern;
-	if (!body.includes('/')) {
-		const regex =
-			body === '**'
-				? /^.*$/
-				: new RegExp(`^(?:[^/]+/)*${segmentToRegex(body)}$`);
-		return { regex, dirOnly };
-	}
-	const parts = body.split('/');
-	let source = '^';
-	parts.forEach((part, index) => {
-		const last = index === parts.length - 1;
-		if (part === '**') {
-			if (last) {
-				if (source.endsWith('/')) {
-					source = source.slice(0, -1);
-				}
-				source += source === '^' ? '.*' : '(?:/.*)?';
-			} else {
-				source += '(?:[^/]+/)*';
-			}
-			return;
+	const isPath = body.includes('/');
+	const matcher = picomatch(body, { dot: true });
+	// A trailing globstar also excludes the directory it starts in (`dist/**` matches `dist`).
+	const stemMatcher = body.endsWith('/**')
+		? picomatch(body.slice(0, -3), { dot: true })
+		: null;
+	const matches = (relativePath: string): boolean => {
+		if (stemMatcher !== null && stemMatcher(relativePath)) {
+			return true;
 		}
-		source += segmentToRegex(part);
-		if (!last) {
-			source += '/';
-		}
-	});
-	return { regex: new RegExp(`${source}$`), dirOnly };
+		return isPath
+			? matcher(relativePath)
+			: matcher(path.posix.basename(relativePath));
+	};
+	return { dirOnly, matches };
 };
 
 export type ExcludeMatcher = (
@@ -93,7 +55,7 @@ export const createExcludeMatcher = (
 	const compiled = patterns.map(compilePattern);
 	return (relativePath, isDirectory) =>
 		compiled.some(
-			({ regex, dirOnly }) =>
-				(!dirOnly || isDirectory) && regex.test(relativePath),
+			({ dirOnly, matches }) =>
+				(!dirOnly || isDirectory) && matches(relativePath),
 		);
 };

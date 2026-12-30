@@ -7,7 +7,7 @@ import {
 	peerSlug,
 	resolvePeerCombinations,
 } from './peers.js';
-import type { JsonFetcher } from './packagemanagers.js';
+import type { JsonFetcher } from './registry.js';
 
 describe('resolvePeerCombinations', () => {
 	const versions = new Map<string, string[]>([

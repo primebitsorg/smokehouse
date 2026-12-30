@@ -1,3 +1,7 @@
+import semver from 'semver';
+
+import type { JsonFetcher } from './registry.js';
+
 export type NodeRelease = {
 	version: string;
 	major: number;
@@ -16,31 +20,22 @@ export interface NodeReleaseIndex {
 	list(): Promise<NodeRelease[]>;
 }
 
-export type JsonFetcher = (url: string) => Promise<unknown>;
-
 export const DIST_INDEX_URL = 'https://nodejs.org/dist/index.json';
 export const RELEASE_SCHEDULE_URL =
 	'https://raw.githubusercontent.com/nodejs/Release/main/schedule.json';
 
-export const fetchJson: JsonFetcher = async (url) => {
-	const response = await fetch(url);
-	if (!response.ok) {
-		throw new Error(`GET ${url} failed with status ${response.status}`);
-	}
-	return response.json();
-};
-
 const parseVersion = (
 	value: string,
-): { version: string; major: number; minor: number; patch: number } | null => {
-	const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(value.trim());
-	if (match === null) {
+): { version: string; major: number } | null => {
+	const parsed = semver.parse(value.trim());
+	if (
+		parsed === null ||
+		parsed.prerelease.length > 0 ||
+		parsed.build.length > 0
+	) {
 		return null;
 	}
-	const major = Number(match[1]);
-	const minor = Number(match[2]);
-	const patch = Number(match[3]);
-	return { version: `${major}.${minor}.${patch}`, major, minor, patch };
+	return { version: parsed.version, major: parsed.major };
 };
 
 const parseDistIndex = (
@@ -143,25 +138,10 @@ export class HttpNodeReleaseIndex implements NodeReleaseIndex {
 	}
 }
 
-const versionParts = (version: string): number[] =>
-	version.split('.').map(Number);
-
-const compareReleases = (a: NodeRelease, b: NodeRelease): number => {
-	const aParts = versionParts(a.version);
-	const bParts = versionParts(b.version);
-	for (let index = 0; index < 3; index += 1) {
-		const difference = (aParts[index] ?? 0) - (bParts[index] ?? 0);
-		if (difference !== 0) {
-			return difference;
-		}
-	}
-	return 0;
-};
-
 const newest = (releases: NodeRelease[]): NodeRelease | undefined =>
 	releases.reduce<NodeRelease | undefined>(
 		(best, candidate) =>
-			best === undefined || compareReleases(candidate, best) > 0
+			best === undefined || semver.gt(candidate.version, best.version)
 				? candidate
 				: best,
 		undefined,
@@ -222,14 +202,14 @@ export function resolveNodeVersions(
 		const minor = match[2] === undefined ? null : Number(match[2]);
 		const patch = match[3] === undefined ? null : Number(match[3]);
 		const candidates = releases.filter((release) => {
-			const [, releaseMinor, releasePatch] = versionParts(release.version);
-			if (release.major !== major) {
+			const parsed = semver.parse(release.version);
+			if (parsed === null || parsed.major !== major) {
 				return false;
 			}
-			if (minor !== null && releaseMinor !== minor) {
+			if (minor !== null && parsed.minor !== minor) {
 				return false;
 			}
-			if (patch !== null && releasePatch !== patch) {
+			if (patch !== null && parsed.patch !== patch) {
 				return false;
 			}
 			return true;

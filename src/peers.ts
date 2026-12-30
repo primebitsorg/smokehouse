@@ -1,7 +1,7 @@
 import semver from 'semver';
 
 import type { PeerSpec } from './config.js';
-import type { JsonFetcher } from './packagemanagers.js';
+import { fetchPackumentVersions, type JsonFetcher } from './registry.js';
 
 export type PeerVersionIndex = {
 	listVersions(packageName: string): Promise<string[]>;
@@ -16,25 +16,7 @@ export class HttpPeerVersionIndex implements PeerVersionIndex {
 	constructor(private readonly fetchJson: JsonFetcher) {}
 
 	public async listVersions(packageName: string): Promise<string[]> {
-		const url = `https://registry.npmjs.org/${packageName.replace('/', '%2F')}`;
-		const payload = await this.fetchJson(url, {
-			accept: 'application/vnd.npm.install-v1+json',
-		});
-		if (
-			typeof payload !== 'object' ||
-			payload === null ||
-			Array.isArray(payload)
-		) {
-			throw new Error(`Unexpected registry metadata format for ${packageName}`);
-		}
-		const versions = (payload as { versions?: unknown }).versions;
-		if (
-			typeof versions !== 'object' ||
-			versions === null ||
-			Array.isArray(versions)
-		) {
-			throw new Error(`Unexpected registry metadata format for ${packageName}`);
-		}
+		const versions = await fetchPackumentVersions(this.fetchJson, packageName);
 		const result = Object.keys(versions).filter(
 			(version) => semver.valid(version) !== null,
 		);

@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execa } from 'execa';
 
 export const CANCELLED_EXIT_CODE = 130;
 
@@ -47,131 +47,91 @@ export interface CommandRunner {
 
 const KILL_GRACE_MS = 1000;
 
-const killGroup = (pid: number | undefined, signal: NodeJS.Signals): void => {
+const descendantKill = (pid: number | undefined): void => {
 	if (pid === undefined) {
 		return;
 	}
 	try {
-		process.kill(-pid, signal);
+		// execa spawns the subprocess in its own process group (killDescendants),
+		// so reaping the group after the command settled catches leftovers.
+		process.kill(-pid, 'SIGKILL');
 	} catch {
 		// The process group is already gone.
 	}
 };
 
+const chunkToText = (chunk: Buffer | string): string =>
+	typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+
 export class SpawnCommandRunner implements CommandRunner {
-	public run(
+	public async run(
 		command: string,
 		args: string[],
 		options: CommandOptions,
 	): Promise<CommandResult> {
-		return new Promise((resolve) => {
-			if (options.signal?.aborted) {
-				resolve({
-					exitCode: CANCELLED_EXIT_CODE,
-					stdout: '',
-					stderr: 'Cancelled',
-				});
-				return;
-			}
-
-			const child = spawn(command, args, {
-				cwd: options.cwd,
-				env: options.env as NodeJS.ProcessEnv,
-				stdio: ['ignore', 'pipe', 'pipe'],
-				detached: true,
-			});
-
-			let stdout = '';
-			let stderr = '';
-			let settled = false;
-			let terminating = false;
-			let timedOut = false;
-			let cancelled = false;
-			let timer: NodeJS.Timeout | undefined;
-			let killTimer: NodeJS.Timeout | undefined;
-
-			const terminate = (): void => {
-				if (terminating) {
-					return;
-				}
-				terminating = true;
-				killGroup(child.pid, 'SIGTERM');
-				killTimer = setTimeout(() => {
-					killGroup(child.pid, 'SIGKILL');
-				}, KILL_GRACE_MS);
+		if (options.signal?.aborted) {
+			return {
+				exitCode: CANCELLED_EXIT_CODE,
+				stdout: '',
+				stderr: 'Cancelled',
 			};
-
-			const onAbort = (): void => {
-				if (settled) {
-					return;
-				}
-				cancelled = true;
-				stderr += '\nCancelled';
-				terminate();
-			};
-			options.signal?.addEventListener('abort', onAbort, { once: true });
-
-			const finish = (exitCode: number): void => {
-				if (settled) {
-					return;
-				}
-				settled = true;
-				options.signal?.removeEventListener('abort', onAbort);
-				if (timer !== undefined) {
-					clearTimeout(timer);
-				}
-				if (killTimer !== undefined) {
-					clearTimeout(killTimer);
-				}
-				resolve({
-					exitCode,
-					stdout,
-					stderr,
-					...(timedOut ? { timedOut: true } : {}),
-				});
-			};
-
-			if (options.timeoutMs !== undefined) {
-				timer = setTimeout(() => {
-					timedOut = true;
-					stderr += `\nTimed out after ${options.timeoutMs}ms`;
-					terminate();
-				}, options.timeoutMs);
-			}
-
-			child.stdout.on('data', (chunk: Buffer) => {
-				const text = chunk.toString('utf8');
-				stdout += text;
-				options.onOutput?.(text, 'stdout');
-			});
-
-			child.stderr.on('data', (chunk: Buffer) => {
-				const text = chunk.toString('utf8');
-				stderr += text;
-				options.onOutput?.(text, 'stderr');
-			});
-
-			child.on('error', (error) => {
-				stderr += String(error);
-				finish(1);
-			});
-
-			child.on('exit', () => {
-				if (!terminating) {
-					// Reap any descendants left in the command's process group.
-					killGroup(child.pid, 'SIGKILL');
-				}
-			});
-
-			child.on('close', (code) =>
-				finish(
-					cancelled
-						? CANCELLED_EXIT_CODE
-						: timedOut
-							? 124
-							: (code ?? 1),
-				),
-			);
+		}
+		const env = Object.fromEntries(
+			Object.entries(options.env).filter(
+				(entry): entry is [string, string] => entry[1] !== undefined,
+			),
+		);
+		const execaOptions = {
+			cwd: options.cwd,
+			env,
+			// The run env is authoritative: never merge the ambient process.env back in.
+			extendEnv: false,
+			stdin: 'ignore',
+			reject: false,
+			timeout: options.timeoutMs,
+			cancelSignal: options.signal,
+			forceKillAfterDelay: KILL_GRACE_MS,
+			killDescendants: true,
+			stripFinalNewline: false,
+			encoding: 'utf8',
+		} as const;
+		const subprocess = execa(command, args, execaOptions);
+		subprocess.stdout?.on('data', (chunk: Buffer | string) => {
+			options.onOutput?.(chunkToText(chunk), 'stdout');
 		});
+		subprocess.stderr?.on('data', (chunk: Buffer | string) => {
+			options.onOutput?.(chunkToText(chunk), 'stderr');
+		});
+		const pid = subprocess.pid;
+		const result = await subprocess;
+		descendantKill(pid);
+		const timedOut = result.timedOut === true;
+		const cancelled = result.isCanceled === true;
+		let stderr = result.stderr ?? '';
+		if (cancelled) {
+			stderr += '\nCancelled';
+		} else if (timedOut) {
+			if (options.timeoutMs !== undefined) {
+				stderr += `\nTimed out after ${options.timeoutMs}ms`;
+			}
+		} else if (
+			result.failed &&
+			result.exitCode === undefined &&
+			result.signal === undefined
+		) {
+			// Spawn-level failure (e.g. ENOENT): keep the cause searchable in stderr.
+			stderr += `\n${typeof result.message === 'string' ? result.message : ''}`;
+		}
+		const exitCode = timedOut
+			? 124
+			: cancelled
+				? CANCELLED_EXIT_CODE
+				: (result.exitCode ?? (result.failed ? 1 : 0));
+		return {
+			exitCode,
+			stdout: result.stdout ?? '',
+			stderr,
+			...(timedOut ? { timedOut: true } : {}),
+		};
 	}
 }

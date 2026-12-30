@@ -63,7 +63,7 @@
 		"README.md"
 	],
 	"engines": {
-		"node": ">=22"
+		"node": ">=22.12"
 	},
 	"publishConfig": {
 		"access": "public"
@@ -78,15 +78,19 @@
 	},
 	"dependencies": {
 		"dotenv": "^18.0.10",
+		"execa": "^10.2.1",
 		"jiti": "^2.7.0",
 		"mustache": "^4.2.0",
+		"picomatch": "^4.0.7",
 		"semver": "^7.8.6",
+		"strip-ansi": "^8.0.0",
 		"yaml": "^2.9.1",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
 		"@types/mustache": "^4.2.6",
 		"@types/node": "^24.19.5",
+		"@types/picomatch": "^4.0.3",
 		"@types/semver": "^7.8.0",
 		"memfs": "^4.80.1",
 		"tsdown": "^0.23.13",
