@@ -330,12 +330,65 @@ docker pull ghcr.io/primebitsorg/smokehouse-worker:0.1.0   # pinned worker image
 
 ## Shell completions
 
-`smokehouse completion <shell>` prints a completion script for `bash`, `zsh` or `fish`:
+`smokehouse completion <shell>` prints a completion script for `bash`, `zsh` or `fish`.
+Generate it with the same CLI version you use (or through `npx` when smokehouse is not
+installed globally):
+
+```sh
+smokehouse completion bash
+# or, without a global install:
+npx --yes smokehouse@<version> completion bash
+```
+
+### Persist completions for your shell
+
+Write the script once and load it from your shell profile so it is available in every new
+shell.
+
+**bash** — save the script and source it from `~/.bashrc`:
+
+```sh
+mkdir -p ~/.local/share
+smokehouse completion bash > ~/.local/share/smokehouse-completion.bash
+echo 'source "$HOME/.local/share/smokehouse-completion.bash"' >> ~/.bashrc
+```
+
+Alternatively, with [bash-completion](https://github.com/scop/bash-completion) installed, drop
+the script into its user completions directory (no profile edit needed):
+
+```sh
+mkdir -p ~/.local/share/bash-completion/completions
+smokehouse completion bash > ~/.local/share/bash-completion/completions/smokehouse
+```
+
+**zsh** — zsh loads completion functions from directories on `$fpath`, so write `_smokehouse`
+to a user directory that is on `$fpath` before `compinit`:
+
+```zsh
+mkdir -p ~/.zsh/completions
+smokehouse completion zsh > ~/.zsh/completions/_smokehouse
+```
+
+and add this to `~/.zshrc` if your setup does not already include it:
+
+```zsh
+fpath=(~/.zsh/completions $fpath)
+autoload -Uz compinit && compinit
+```
+
+**fish** — fish automatically loads command completions from its completions directory:
+
+```sh
+mkdir -p ~/.config/fish/completions
+smokehouse completion fish > ~/.config/fish/completions/smokehouse.fish
+```
+
+Open a new shell (or reload your profile) after installing the script. Regenerate the file
+after upgrading smokehouse so new flags and commands get completed. For a one-off session
+without persistence:
 
 ```sh
 source <(smokehouse completion bash)
-smokehouse completion zsh > "${fpath[1]}/_smokehouse"
-smokehouse completion fish > ~/.config/fish/completions/smokehouse.fish
 ```
 
 The scripts complete the CLI flags, the path values of `--config`, `--src`, `--out` and
