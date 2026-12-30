@@ -1,6 +1,25 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatSummary } from './runner';
+import { formatSummary, type RunOutcome } from './runner';
+
+const outcome = (overrides: Partial<RunOutcome>): RunOutcome => ({
+	taskName: 'a',
+	nodeVersion: '22.20.0',
+	nodeCodename: 'Jod',
+	packageManager: 'npm',
+	packageManagerName: 'npm',
+	packageManagerVersion: '10.9.2',
+	peers: [],
+	matrix: [],
+	ok: true,
+	skipped: false,
+	skipReason: null,
+	durationMs: 1,
+	error: null,
+	failure: null,
+	provenance: null,
+	...overrides,
+});
 
 describe('formatSummary', () => {
 	it('lists failures and counts passes', () => {
@@ -160,5 +179,19 @@ describe('formatSummary', () => {
 				'    transcript: /out/b@node22.20.0-npm/smokehouse.log',
 			].join('\n'),
 		);
+	});
+
+	it('appends the wall duration and the summed run time when runs overlapped', () => {
+		const parallel = formatSummary(
+			[outcome({ durationMs: 1200 }), outcome({ taskName: 'b', durationMs: 1500 })],
+			{ durationMs: 1600 },
+		);
+		expect(parallel).toBe(
+			'Summary: 2 passed, 0 failed (of 2) in 1.6s (2.7s across runs)',
+		);
+		const serial = formatSummary([outcome({ durationMs: 1000 })], {
+			durationMs: 3000,
+		});
+		expect(serial).toBe('Summary: 1 passed, 0 failed (of 1) in 3.0s');
 	});
 });

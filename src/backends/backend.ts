@@ -72,7 +72,11 @@ export type BackendExecuteOptions = {
 	log: Logger;
 	/** Output reporter shared by the invocation; backends build a compact one over `log` when omitted. */
 	reporter?: RunReporter;
-	/** Short run tag used for verbose output when runs execute concurrently. */
+	/**
+	 * Pre-formatted run tag prefix (e.g. `[app@node22.20.0]`, padded to a common
+	 * width) used for run-scoped log lines when runs can overlap; null for
+	 * serial runs.
+	 */
 	runTag?: string | null;
 };
 

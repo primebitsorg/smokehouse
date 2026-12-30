@@ -48,7 +48,7 @@ import { resolveEffectiveBackend, type EffectiveBackend } from '../backends/poli
 import { formatRunSlug } from './runlifecycle';
 import type { ResolvedVariables } from '../config/variables';
 import { formatFailureLocation, formatFailureReason, type RunFailureInfo } from './failure';
-import { createRunReporter, type RunReporter } from './reporter';
+import { createRunReporter, formatTotalDuration, type RunReporter } from './reporter';
 
 export type RunOutcome = {
 	taskName: string;
@@ -130,7 +130,15 @@ const formatRunLabel = (
 	return peers.length === 0 ? base : `${base} · ${formatPeersLabel(peers)}`;
 };
 
-export function formatSummary(outcomes: RunOutcome[]): string {
+export type FormatSummaryOptions = {
+	/** Wall time of the run phase; adds ` in <duration>` to the counts line. */
+	durationMs?: number;
+};
+
+export function formatSummary(
+	outcomes: RunOutcome[],
+	options: FormatSummaryOptions = {},
+): string {
 	const passed = outcomes.filter(
 		(outcome) => outcome.ok && !outcome.skipped,
 	).length;
@@ -140,7 +148,20 @@ export function formatSummary(outcomes: RunOutcome[]): string {
 		skipped.length === 0
 			? `${passed} passed, ${failed.length} failed`
 			: `${passed} passed, ${failed.length} failed, ${skipped.length} skipped`;
-	const lines = [`Summary: ${counts} (of ${outcomes.length})`];
+	let header = `Summary: ${counts} (of ${outcomes.length})`;
+	const durationMs = options.durationMs;
+	if (durationMs !== undefined) {
+		header += ` in ${formatTotalDuration(durationMs)}`;
+		// Overlapping runs make the summed run time exceed the wall clock.
+		const totalRunMs = outcomes.reduce(
+			(total, outcome) => total + outcome.durationMs,
+			0,
+		);
+		if (totalRunMs - durationMs >= 100 && totalRunMs > durationMs * 1.25) {
+			header += ` (${formatTotalDuration(totalRunMs)} across runs)`;
+		}
+	}
+	const lines = [header];
 	if (failed.length > 0) {
 		lines.push('', 'Failed:');
 		for (const outcome of failed) {
@@ -567,6 +588,37 @@ export async function runSmoke(
 		groups.push({ ...group, backend });
 	}
 	await releasePreselected();
+	const groupLimits = new Map<ScheduledGroup, number>();
+	for (const group of groups) {
+		groupLimits.set(
+			group,
+			resolveConcurrency(
+				group.effective,
+				group.items.length,
+				deps.availableParallelism,
+			),
+		);
+	}
+	// Runs can overlap when a group parallelises or when several backend groups
+	// run side by side; only then do run-scoped lines need a tag column.
+	const concurrent =
+		groups.length > 1 ||
+		[...groupLimits.values()].some((limit) => limit > 1);
+	const runTags = new Map<ScheduledItem, string | null>();
+	if (concurrent) {
+		const entries = groups.flatMap((group) =>
+			group.items.map((item) => ({
+				item,
+				tag: `${item.entry.task.name}@node${item.entry.node.version}`,
+			})),
+		);
+		const width = Math.max(0, ...entries.map((entry) => entry.tag.length + 2));
+		for (const entry of entries) {
+			runTags.set(entry.item, `[${entry.tag}]`.padEnd(width));
+		}
+	}
+	const runTagFor = (item: ScheduledItem): string | null =>
+		runTags.get(item) ?? null;
 	const outcomes: Array<RunOutcome | undefined> = new Array(planned.length);
 	const onAbort = (): void => {
 		for (const group of groups) {
@@ -686,15 +738,7 @@ export async function runSmoke(
 			});
 		};
 		const runGroup = async (group: ScheduledGroup): Promise<void> => {
-			const limit = resolveConcurrency(
-				group.effective,
-				group.items.length,
-				deps.availableParallelism,
-			);
-			const runTagFor = (item: ScheduledItem): string | null =>
-				limit <= 1
-					? null
-					: `${item.entry.task.name}@node${item.entry.node.version}`;
+			const limit = groupLimits.get(group) ?? 1;
 			let cursor = 0;
 			const worker = async (): Promise<void> => {
 				while (!deps.signal?.aborted) {

@@ -252,4 +252,65 @@ tasks:
 		expect(fake.records.executed).toEqual([]);
 		expect(fake.records.disposed).toBe(1);
 	});
+
+	it('passes a padded run tag prefix only when runs can overlap', async () => {
+		const serialFake = createFakeBackendFactory();
+		const serialHarness = createHarness({}, { backends: serialFake.factory });
+		const serialConfig = loadConfig(`tasks:
+  - name: plain
+    run: echo hi
+`);
+
+		await runSmoke(serialConfig, serialHarness.deps);
+
+		expect(serialFake.records.runTags).toEqual([null]);
+
+		const concurrentFake = createFakeBackendFactory();
+		const concurrentHarness = createHarness(
+			{},
+			{ backends: concurrentFake.factory },
+		);
+		const concurrentConfig = loadConfig(`backends:
+  containers:
+    type: container
+    concurrency: 2
+tasks:
+  - name: task
+    backend: containers
+    matrix:
+      index: [one, two]
+    run: echo \${{ matrix.index }}
+`);
+
+		await runSmoke(concurrentConfig, concurrentHarness.deps);
+
+		expect(concurrentFake.records.runTags).toEqual([
+			'[task@node22.20.0]',
+			'[task@node22.20.0]',
+		]);
+
+		// Parallel backend groups overlap even at concurrency 1 per group.
+		const groupFake = createFakeBackendFactory();
+		const groupHarness = createHarness({}, { backends: groupFake.factory });
+		const groupConfig = loadConfig(`backends:
+  containers:
+    type: container
+    concurrency: 1
+tasks:
+  - name: host-task
+    run: echo host
+  - name: container-task
+    backend: containers
+    run: echo boxed
+`);
+
+		await runSmoke(groupConfig, groupHarness.deps);
+
+		expect(groupFake.records.runTags).toHaveLength(2);
+		for (const tag of groupFake.records.runTags) {
+			expect(tag).toMatch(
+				/^\[(host-task|container-task)@node22\.20\.0\]\s*$/,
+			);
+		}
+	});
 });

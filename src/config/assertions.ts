@@ -280,3 +280,80 @@ export function evaluateExpect(
 
 export const formatAssertionFailure = (failure: AssertionFailure): string =>
 	`Assertion failed at ${failure.path}: ${failure.message}`;
+
+const describeScope = (stream: ExpectStream): string =>
+	stream === 'combined' ? '' : `${stream} `;
+
+const renderSummaryText = (
+	template: string,
+	view: ExpectTemplateView,
+): string => {
+	try {
+		return renderStrictTemplate(template, view);
+	} catch {
+		// Evaluation reports invalid templates; keep the raw matcher for the summary.
+		return template;
+	}
+};
+
+const describeExpectLeaf = (
+	expr: RuntimeExpectExpr,
+	view: ExpectTemplateView,
+): string => {
+	if ('exitCode' in expr) {
+		return expr.exitCode === 'nonZero'
+			? 'exit non-zero'
+			: `exit ${expr.exitCode}`;
+	}
+	if ('contains' in expr) {
+		const scope = describeScope(expr.stream ?? 'combined');
+		return `${scope}contains ${JSON.stringify(renderSummaryText(expr.contains, view))}`;
+	}
+	if ('notContains' in expr) {
+		const scope = describeScope(expr.stream ?? 'combined');
+		return `${scope}does not contain ${JSON.stringify(renderSummaryText(expr.notContains, view))}`;
+	}
+	if ('matches' in expr) {
+		const scope = describeScope(expr.stream ?? 'combined');
+		const pattern = renderSummaryText(regexPattern(expr.matches), view);
+		return `${scope}matches /${pattern}/${regexFlags(expr.matches)}`;
+	}
+	if ('notMatches' in expr) {
+		const scope = describeScope(expr.stream ?? 'combined');
+		const pattern = renderSummaryText(regexPattern(expr.notMatches), view);
+		return `${scope}does not match /${pattern}/${regexFlags(expr.notMatches)}`;
+	}
+	return '';
+};
+
+const describeExpectExpr = (
+	expr: RuntimeExpectExpr,
+	view: ExpectTemplateView,
+): string => {
+	if ('all' in expr) {
+		return expr.all.map((child) => describeExpectExpr(child, view)).join(' · ');
+	}
+	if ('anyOf' in expr) {
+		return `any(${expr.anyOf.map((child) => describeExpectExpr(child, view)).join(', ')})`;
+	}
+	if ('not' in expr) {
+		return `not(${describeExpectExpr(expr.not, view)})`;
+	}
+	return describeExpectLeaf(expr, view);
+};
+
+/**
+ * Human-readable matcher list for the run log: templates are rendered with the
+ * run's view, `all` groups flatten into separate items, `anyOf`/`not` stay as
+ * one nested item. Evaluation still decides pass/fail.
+ */
+export const summarizeExpect = (
+	expr: RuntimeExpectExpr,
+	view: ExpectTemplateView,
+): string[] => {
+	if ('all' in expr) {
+		return expr.all.flatMap((child) => summarizeExpect(child, view));
+	}
+	const text = describeExpectExpr(expr, view);
+	return text.length === 0 ? [] : [text];
+};

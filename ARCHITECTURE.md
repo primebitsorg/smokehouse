@@ -674,13 +674,20 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 - Every command runs through `fnm exec --using=<resolved version> -- <cmd> ...` with `FNM_DIR`
   and `FNM_LOGLEVEL=error`.
 - Commands run in their own process group; stdout/stderr are captured per stream for `expect`
-  and the transcript. The run log is **compact** by default (`==> <label>` header, `  $ <command>`
-  echo per step, `PASS`/`FAIL <label> (Ns)` result); `--verbose` streams every chunk guttered
-  (`    │ <line>`, line-buffered across chunks, run tag `[<task>@node<version>]` when a group's
-  concurrency > 1); a failed run prints a failure block after its `FAIL` line (config location
+  and the transcript. The run log is **compact** by default: `==> <label>` header, `  $ <command>`
+  echo per step, a bounded preview of the step's output (`    │ <first non-empty line>`, clipped
+  at 160 chars, plus `(+N lines)` when it printed more), the rendered `expect` checks of a
+  passing step (`    ✓ <matchers>`, templates expanded, `all` flattened, `anyOf`/`not` nested,
+  max 3 + `+N more`; task-level `expect` prints `    ✓ task expect: …` after the last step), and
+  the `PASS`/`FAIL <label> (Ns)` result. `--verbose` streams every chunk guttered
+  (`    │ <line>`, line-buffered across chunks) instead of the preview and keeps the checks.
+  When runs can overlap (a group's concurrency > 1 or several backend groups) every run-scoped
+  line (`$`, `│`, `✓`) is prefixed with a padded `[<task>@node<version>]` column; headers,
+  `PASS`/`FAIL`, failure blocks and the summary keep the full label. A failed run prints a
+  failure block after its `FAIL` line instead of the step preview/checks (config location
   `config: <file> — tasks[<name>].run[i]`, `step:`, `assertion:` or `exit code:`, guttered excerpt
-  head 7 + `… N lines omitted` + tail 7, `transcript:` last). Colours (`PASS` green, `FAIL` red,
-  header/step/gutter dim) only for the built-in console logger on a TTY without `NO_COLOR`.
+  head 7 + `… N lines omitted` + tail 7, `transcript:` last). Colours (`PASS`/`✓` green, `FAIL`
+  red, header/step/gutter dim) only for the built-in console logger on a TTY without `NO_COLOR`.
 - No globals are injected into examples: no `smoke.done()`, no page objects, no browser
   contract. Browser tests are the example's own tooling (e.g. Playwright in its
   `devDependencies`, using the browsers baked into the image at `PLAYWRIGHT_BROWSERS_PATH`).
@@ -722,9 +729,10 @@ override instead of a raw `EACCES`; default backend auto-selection logs each ski
 
 Exit code: `0` if every run passed, `1` otherwise (config/usage errors currently also exit `1`;
 a distinct `2` is planned, see #24). Logging: compact per-run output rendered by the run reporter
-(header, step echoes, `PASS`/`FAIL` line, failure block), then a summary
-(`Summary: N passed, M failed (of T)`) followed, when anything failed, by a `Failed:` index with
-each run's location, reason and transcript path.
+(header, step echoes, bounded preview, `✓` checks, `PASS`/`FAIL` line, failure block), then a
+summary (`Summary: N passed, M failed (of T) in <wall time>`, plus `(<sum> across runs)` when
+runs overlapped) followed, when anything failed, by a `Failed:` index with each run's location,
+reason and transcript path.
 
 The manifest JSON Schema is generated from the validator's Zod schema and versioned by the
 package version: `prepack` runs `npm run build && npm run schema` on every pack and publish.

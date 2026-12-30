@@ -88,7 +88,10 @@ tasks:
 		assert.equal(result.ok, true);
 		assert.equal(result.outcomes.length, 1);
 		assert.equal(result.outcomes[0]?.ok, true);
-		assert.equal(result.summary, 'Summary: 1 passed, 0 failed (of 1)');
+		assert.ok(
+			result.summary.startsWith('Summary: 1 passed, 0 failed (of 1) in '),
+			result.summary,
+		);
 		assert.ok(
 			printed.some((line) => line.startsWith('PASS api @ node v22.20.0')),
 		);

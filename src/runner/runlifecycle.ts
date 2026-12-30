@@ -6,6 +6,7 @@ import {
 	evaluateExpect,
 	formatAssertionFailure,
 	normalizeOutput,
+	summarizeExpect,
 	type ExpectTarget,
 	type ExpectTemplateView,
 	type OutputBuffers,
@@ -84,7 +85,7 @@ export type RunContextOptions = {
 	log: Logger;
 	/** Output reporter shared by every run of an invocation. */
 	reporter?: RunReporter;
-	/** Short run tag for verbose output when runs execute concurrently. */
+	/** Pre-formatted run tag prefix when runs can overlap; null for serial runs. */
 	runTag?: string | null;
 };
 
@@ -221,12 +222,28 @@ export async function runSteps(
 		const execution = await runStep(ctx, step, location);
 		appendOutput(execution.output);
 		evaluateStepExpect(step, execution, expectView(ctx), location);
+		ctx.reporter.stepResult({
+			output: execution.output,
+			checks:
+				step.expect === null
+					? []
+					: summarizeExpect(step.expect, expectView(ctx)),
+			tag: ctx.runTag,
+		});
 	}
 	for (const [index, step] of request.run.entries()) {
 		const location: StepLocation = { kind: 'run', index };
 		const execution = await runStep(ctx, step, location);
 		appendOutput(execution.output);
 		evaluateStepExpect(step, execution, expectView(ctx), location);
+		ctx.reporter.stepResult({
+			output: execution.output,
+			checks:
+				step.expect === null
+					? []
+					: summarizeExpect(step.expect, expectView(ctx)),
+			tag: ctx.runTag,
+		});
 	}
 	if (ctx.task.expect !== null) {
 		const assertion = evaluateExpect(
@@ -245,6 +262,10 @@ export async function runSteps(
 				reason: assertion.message,
 			});
 		}
+		ctx.reporter.taskResult(
+			summarizeExpect(ctx.task.expect, expectView(ctx)),
+			ctx.runTag,
+		);
 	}
 }
 

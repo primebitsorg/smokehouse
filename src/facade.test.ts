@@ -118,7 +118,7 @@ describe('runSmokehouse', () => {
 		});
 
 		expect(result.ok).toBe(true);
-		expect(result.summary).toBe('Summary: 1 passed, 0 failed (of 1)');
+		expect(result.summary).toBe('Summary: 1 passed, 0 failed (of 1) in 3.0s');
 		expect(result.outcomes).toHaveLength(1);
 		expect(result.outcomes[0]).toMatchObject({
 			taskName: 'app',
@@ -272,7 +272,7 @@ tasks:
 
 		expect(result.outcomes).toEqual([]);
 		expect(result.ok).toBe(false);
-		expect(result.summary).toBe('Summary: 0 passed, 0 failed (of 0)');
+		expect(result.summary).toBe('Summary: 0 passed, 0 failed (of 0) in 1.0s');
 	});
 
 	it('uses an injected backend factory and accepts a log callback', async () => {
@@ -582,10 +582,10 @@ tasks:
 		).toBe(true);
 	});
 
-	it('hides step output by default and streams it when verbose is enabled', async () => {
+	it('previews step output by default and streams all of it when verbose is enabled', async () => {
 		const output = (call: RecordedExec): RecordedOutputChunk[] =>
 			call.command === 'bash'
-				? [{ stream: 'stdout', text: 'hi from step\n' }]
+				? [{ stream: 'stdout', text: 'line one\nline two\nline three\nline four\n' }]
 				: [];
 		const compact = createOptions({}, { output });
 		const compactResult = await runSmokehouse({
@@ -594,8 +594,8 @@ tasks:
 		});
 		expect(compactResult.ok).toBe(true);
 		expect(compact.lines).toContain('  $ echo hi');
-		expect(compact.lines).not.toContain('    │ hi from step');
-		expect(compact.lines).not.toContain('hi from step');
+		expect(compact.lines).toContain('    │ line one (+3 lines)');
+		expect(compact.lines).not.toContain('    │ line four');
 
 		const verbose = createOptions({}, { output });
 		const verboseResult = await runSmokehouse({
@@ -604,7 +604,8 @@ tasks:
 			verbose: true,
 		});
 		expect(verboseResult.ok).toBe(true);
-		expect(verbose.lines).toContain('    │ hi from step');
+		expect(verbose.lines).toContain('    │ line one');
+		expect(verbose.lines).toContain('    │ line four');
 	});
 
 	it('fails with an actionable ConfigError when the output directory cannot be created', async () => {

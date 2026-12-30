@@ -78,8 +78,9 @@ the example's own scripts must work in its directory without smokehouse.
   of `&& echo <marker>`. Manifests must read like specifications.
 - **Nested smokehouse output is compact by default.** A self-test that asserts the *printed step
   output* of a nested `smokehouse` invocation passes `--verbose` to that invocation (the guttered
-  `    │ <line>` form); assertions on the compact shape (step echoes, `PASS`/`FAIL` lines, failure
-  block fields, `Failed:` index) run without the flag.
+  `    │ <line>` form for every line); assertions on the compact shape (step echoes, the bounded
+  `    │ <first line>` preview, `    ✓ <matchers>` checks, `PASS`/`FAIL` lines, failure block
+  fields, `Summary: … in <time>`, `Failed:` index) run without the flag.
 
 ## Runner constraints that shape examples
 

@@ -110,8 +110,9 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   progress suppressed; `--progress` is a global compose option), prints a `▶ examples/<rel>`
   marker (never `==>`), tees each config's combined output to `out/logs/<mode>/<rel>.log`
   (host-owned, removed by `make clean`), never fails fast, and ends with
-  `Configs: N passed, M failed (of K)` plus the failing configs with their summary line and log
-  path (exit `1`, exit-code and `^Summary: N passed, M failed` both consulted).
+  `Configs: N passed, M failed (of K) in <loop wall time>` plus the failing configs with their
+  summary line and log path (exit `1`, exit-code and `^Summary: N passed, M failed` both
+  consulted; each config's own `Summary:` carries its run-phase duration).
 
 ## Runner mechanics
 
@@ -195,15 +196,22 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   (no truncation, independent of `--keep`); `timeoutMs` default 120000; `node` default `22`.
   No task types, no `setup`, no page/browser contract (`ARCHITECTURE.md` is the normative spec).
 - Output contract (`src/runner/reporter.ts`, `failure.ts`, `src/system/color.ts`): the run log is
-  compact by default — `==> <label>` header, `  $ <command>` step echo, `PASS`/`FAIL <label> (Ns)`
-  — and step output is captured but not printed; `--verbose` streams it guttered (`    │ <line>`,
-  buffered across chunks, `[<task>@node<version>]` tag when a group's concurrency > 1). A failed
-  run prints a failure block after `FAIL` (config location, step, assertion or exit code, guttered
-  excerpt head 7 + `… N lines omitted` + tail 7, `transcript: <path>` last) rendered from
-  `RunFailureInfo` (`RunStepFailure` thrown by `runSteps`/step helpers → `RunResult.failure` →
-  `RunOutcome.failure`, `error` kept); the summary keeps `Summary: …` and lists failures in a
-  `Failed:` index. `Logger.line` stays one line per call (the reporter splits output); colours
-  only for the built-in console logger on a TTY without `NO_COLOR`.
+  compact by default — `==> <label>` header, `  $ <command>` step echo, a bounded preview of the
+  step output (`    │ <first non-empty line>` + `(+N lines)`, clipped at 160 chars), the rendered
+  `expect` checks of a passing step (`    ✓ <matchers>`, templates expanded via
+  `summarizeExpect`, `all` flattened, `anyOf`/`not` nested, max 3 + `+N more`; task-level
+  `expect` → `    ✓ task expect: …` after the last step), `PASS`/`FAIL <label> (Ns)` — and
+  `--verbose` streams the full output guttered (`    │ <line>`, buffered across chunks) instead
+  of the preview. When runs can overlap (group concurrency > 1 or several backend groups) every
+  run-scoped line carries a padded `[<task>@node<version>]` prefix (computed once in `runSmoke`,
+  passed as `BackendExecuteOptions.runTag`); headers, results and blocks keep full labels. A
+  failed run prints a failure block after `FAIL` (config location, step, assertion or exit code,
+  guttered excerpt head 7 + `… N lines omitted` + tail 7, `transcript: <path>` last) rendered
+  from `RunFailureInfo` (`RunStepFailure` thrown by `runSteps`/step helpers →
+  `RunResult.failure` → `RunOutcome.failure`, `error` kept); the summary is
+  `Summary: … (of T) in <wall time>` (`(<sum> across runs)` when runs overlapped) and lists
+  failures in a `Failed:` index. `Logger.line` stays one line per call (the reporter splits
+  output); colours only for the built-in console logger on a TTY without `NO_COLOR`.
 - Environment variables (`env:`, `envFile:`; `src/envfile.ts`, `src/variables.ts`):
   `envFile:` (string or list, resolved relative to the **manifest directory**; task entries
   appended) and CLI `--env-files <path>` (repeatable, CWD relative) merge env files parsed with

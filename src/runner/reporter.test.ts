@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import { createLogger } from '../system/log';
 import type { RunFailureInfo } from './failure';
-import { createRunReporter, excerptLines } from './reporter';
+import {
+	createRunReporter,
+	excerptLines,
+	formatTotalDuration,
+} from './reporter';
 
 const createReporter = (options: { verbose?: boolean; color?: boolean } = {}) => {
 	const lines: string[] = [];
@@ -229,21 +233,21 @@ describe('createRunReporter', () => {
 	it('keeps stdout and stderr carries independent and tags concurrent runs', () => {
 		const { lines, reporter } = createReporter({ verbose: true });
 
-		reporter.output('a', 'stdout', 'app@node22.20.0');
-		reporter.output('out\n', 'stdout', 'app@node22.20.0');
-		reporter.output('err', 'stderr', 'app@node22.20.0');
-		reporter.output('other\n', 'stdout', 'other@node22.20.0');
+		reporter.output('a', 'stdout', '[app@node22.20.0]');
+		reporter.output('out\n', 'stdout', '[app@node22.20.0]');
+		reporter.output('err', 'stderr', '[app@node22.20.0]');
+		reporter.output('other\n', 'stdout', '[other@node22.20.0]');
 		reporter.runEnd({
 			label: 'app',
 			ok: true,
 			durationMs: 0,
-			tag: 'app@node22.20.0',
+			tag: '[app@node22.20.0]',
 		});
 		reporter.runEnd({
 			label: 'other',
 			ok: true,
 			durationMs: 0,
-			tag: 'other@node22.20.0',
+			tag: '[other@node22.20.0]',
 		});
 
 		expect(lines).toEqual([
@@ -253,5 +257,108 @@ describe('createRunReporter', () => {
 			'PASS app (0.0s)',
 			'PASS other (0.0s)',
 		]);
+	});
+
+	it('prints a bounded output preview and the step checks in compact mode', () => {
+		const { lines, reporter } = createReporter();
+
+		reporter.step('node --version');
+		reporter.stepResult({
+			output: { stdout: 'v22.20.0\n', stderr: '', combined: 'v22.20.0\n' },
+			checks: ['contains "v22.20.0"'],
+		});
+		reporter.step('npm run build');
+		reporter.stepResult({
+			output: {
+				stdout: '\n  added 45 packages\nline two\nline three\n',
+				stderr: '',
+				combined: '\n  added 45 packages\nline two\nline three\n',
+			},
+			checks: [],
+		});
+		reporter.step('true');
+		reporter.stepResult({
+			output: { stdout: '', stderr: '', combined: '' },
+			checks: [],
+		});
+
+		expect(lines).toEqual([
+			'  $ node --version',
+			'    │ v22.20.0',
+			'    ✓ contains "v22.20.0"',
+			'  $ npm run build',
+			'    │ added 45 packages (+2 lines)',
+			'  $ true',
+		]);
+	});
+
+	it('caps long previews and matcher lists', () => {
+		const { lines, reporter } = createReporter();
+		const longLine = 'x'.repeat(200);
+
+		reporter.stepResult({
+			output: { stdout: `${longLine}\n`, stderr: '', combined: `${longLine}\n` },
+			checks: ['a', 'b', 'c', 'd', 'e'],
+		});
+
+		expect(lines[0]).toBe(`    │ ${'x'.repeat(159)}…`);
+		expect(lines[1]).toBe('    ✓ a · b · c · +2 more');
+	});
+
+	it('skips the preview in verbose mode but keeps the checks', () => {
+		const { lines, reporter } = createReporter({ verbose: true });
+
+		reporter.stepResult({
+			output: { stdout: 'ok\n', stderr: '', combined: 'ok\n' },
+			checks: ['contains "ok"'],
+		});
+
+		expect(lines).toEqual(['    ✓ contains "ok"']);
+	});
+
+	it('prints task-level checks after the steps', () => {
+		const { lines, reporter } = createReporter();
+
+		reporter.taskResult(['contains "from-script"', 'exit 1']);
+
+		expect(lines).toEqual([
+			'    ✓ task expect: contains "from-script" · exit 1',
+		]);
+	});
+
+	it('tags step echoes, previews and checks when runs execute concurrently', () => {
+		const { lines, reporter } = createReporter();
+
+		reporter.step('npm install', '[app@node22.20.0]');
+		reporter.stepResult({
+			output: {
+				stdout: 'added 45 packages in 742ms\n',
+				stderr: '',
+				combined: 'added 45 packages in 742ms\n',
+			},
+			checks: [],
+			tag: '[app@node22.20.0]',
+		});
+		reporter.stepResult({
+			output: { stdout: 'v24.12.0\n', stderr: '', combined: 'v24.12.0\n' },
+			checks: ['contains "v24.12.0"'],
+			tag: '[app@node24.12.0]',
+		});
+
+		expect(lines).toEqual([
+			'[app@node22.20.0] $ npm install',
+			'[app@node22.20.0] │ added 45 packages in 742ms',
+			'[app@node24.12.0] │ v24.12.0',
+			'[app@node24.12.0] ✓ contains "v24.12.0"',
+		]);
+	});
+});
+
+describe('formatTotalDuration', () => {
+	it('formats seconds, minutes and hours', () => {
+		expect(formatTotalDuration(0)).toBe('0.0s');
+		expect(formatTotalDuration(41_200)).toBe('41.2s');
+		expect(formatTotalDuration(221_000)).toBe('3m41s');
+		expect(formatTotalDuration(3_900_000)).toBe('1h05m');
 	});
 });

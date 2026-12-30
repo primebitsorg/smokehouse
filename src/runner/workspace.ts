@@ -185,6 +185,7 @@ export async function runNpm(
 			output,
 		});
 	}
+	ctx.reporter.stepResult({ output, checks: [], tag: ctx.runTag });
 	return output.combined;
 }
 
@@ -217,6 +218,7 @@ export async function runTool(
 			output,
 		});
 	}
+	ctx.reporter.stepResult({ output, checks: [], tag: ctx.runTag });
 	return output.combined;
 }
 
@@ -426,7 +428,7 @@ export async function installGlobalPackages(
 		async () => {
 			for (const [index, pkg] of globalPackages.entries()) {
 				const command = `npm install -g ${pkg.name}`;
-				ctx.reporter.step(command);
+				ctx.reporter.step(command, ctx.runTag);
 				const args = ['install', '-g', '--no-audit', '--no-fund'];
 				if (ctx.packageManager.ignoreScripts) {
 					args.push('--ignore-scripts');
@@ -458,7 +460,7 @@ export async function installDependencies(ctx: RunContext): Promise<void> {
 		async () => {
 			const pm = ctx.packageManager;
 			const command = `${pm.name} install`;
-			ctx.reporter.step(command);
+			ctx.reporter.step(command, ctx.runTag);
 			const args = ['install'];
 			if (pm.name === 'npm') {
 				args.push('--no-audit', '--no-fund');
@@ -506,7 +508,7 @@ export async function runStep(
 	let command: string;
 	if (step.kind === 'script') {
 		command = `${ctx.packageManager.name} run ${value}`;
-		ctx.reporter.step(command);
+		ctx.reporter.step(command, ctx.runTag);
 		result = await debug.step(
 			`${runDebugLabel(ctx)}: step ${command}`,
 			() =>
@@ -526,7 +528,7 @@ export async function runStep(
 		failureMessage = `${command} failed (exit code ${result.exitCode})`;
 	} else {
 		command = value;
-		ctx.reporter.step(command);
+		ctx.reporter.step(command, ctx.runTag);
 		result = await debug.step(`${runDebugLabel(ctx)}: step ${value}`, () =>
 			ctx.deps.nodevm.exec(ctx.nodeVersion, 'bash', ['-c', value], {
 				cwd: ctx.paths.exec.workDir,

@@ -44,7 +44,42 @@ describe('runSmoke — output streaming and log contract', () => {
 			'==> stream @ node v22.20.0 (Jod) · npm@10.9.2',
 			'  $ npm install',
 			'  $ echo hi',
+			'    │ first line (+3 lines)',
 			'PASS stream @ node v22.20.0 (Jod) · npm@10.9.2 (1.0s)',
+		]);
+	});
+
+	it('prints a bounded preview and the rendered expectation for passing steps', async () => {
+		const { deps, lines } = createHarness(
+			{},
+			{
+				output: (call) =>
+					call.command === 'bash'
+						? [{ stream: 'stdout', text: 'v22.20.0\n' }]
+						: [],
+			},
+		);
+		const config = loadConfig(`tasks:
+  - name: tools
+    expect:
+      contains: 'v\${{ env.SMOKE_NODE_VERSION }}'
+    run:
+      - command: node --version
+        expect:
+          contains: 'v\${{ env.SMOKE_NODE_VERSION }}'
+`);
+
+		await runSmoke(config, deps);
+
+		expect(lines).toEqual([
+			'backend: host (auto-selected)',
+			'',
+			'==> tools @ node v22.20.0 (Jod) · npm@10.9.2',
+			'  $ node --version',
+			'    │ v22.20.0',
+			'    ✓ contains "v22.20.0"',
+			'    ✓ task expect: contains "v22.20.0"',
+			'PASS tools @ node v22.20.0 (Jod) · npm@10.9.2 (1.0s)',
 		]);
 	});
 

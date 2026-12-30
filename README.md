@@ -705,20 +705,35 @@ into nested Podman (`docker save ... | podman load`).
 ```
 backend: host (auto-selected)
 
-==> cli @ node v22.20.0 (Jod) · npm@10.9.2
-  $ prettier --check input.md
-PASS cli @ node v22.20.0 (Jod) · npm@10.9.2 (0.4s)
+==> tools @ node v22.20.0 (Jod) · npm@10.9.2
+  $ node --version
+    │ v22.20.0
+    ✓ contains "v22.20.0"
+  $ command -v "$SMOKE_PM"
+    │ /tmp/smokehouse/tools@node22.20.0-npm/global/bin/npm
+PASS tools @ node v22.20.0 (Jod) · npm@10.9.2 (0.2s)
+
+Summary: 1 passed, 0 failed (of 1) in 0.4s
 ```
 
-The default log is **compact**: one `==> <label>` header per run, a `  $ <command>` echo per
-step and one `PASS`/`FAIL` result line. Command output is still captured for `expect`
-assertions and the failure transcript — it is just not printed. Pass `--verbose` to stream
-every step's output guttered (`    │ <line>`); with `concurrency > 1` those lines carry a run
-tag (`[<task>@node<version>] │ …`) so interleaved runs stay attributable.
+The default log is **compact**, one block per run:
 
-A failed run prints a failure block under its `FAIL` line: the manifest location, the step
+- `==> <label>` header, a `  $ <command>` echo per step and one `PASS`/`FAIL` result line;
+- `    │ <line>` — a bounded preview of the step's output: the first non-empty line (bullets are
+  clipped at 160 chars) plus `(+N lines)` when it printed more, so a step that succeeded on exit
+  code still shows what it observed;
+- `    ✓ <matchers>` — the step's rendered `expect` tree (templates expanded to the run's
+  values): `contains`, `does not contain`, `matches`, `does not match`, `exit`, with `stdout`/
+  `stderr` scope only when the matcher declares one; `all` groups flatten into ` · `-joined
+  items, `anyOf`/`not` stay as `any(…)`/`not(…)`, up to three matchers then `+N more`. A step
+  without `expect` prints no `✓` line (its implied check is exit 0); a task-level `expect`
+  prints one `    ✓ task expect: …` line after the last step.
+
+Pass `--verbose` to stream every step's output in full instead of the preview (`✓` lines stay).
+A failed run prints a failure block under its `FAIL` line — the manifest location, the step
 command, the failing assertion (or the exit code), an excerpt of the relevant stream (head 7,
-`… N lines omitted`, tail 7) and the transcript path:
+`… N lines omitted`, tail 7) and the transcript path — the step preview and `✓` line are not
+printed for it:
 
 ```
 FAIL react @ node v22.20.0 (Jod) · pnpm@12.31.0 (30.0s)
@@ -732,11 +747,11 @@ FAIL react @ node v22.20.0 (Jod) · pnpm@12.31.0 (30.0s)
 ```
 
 The excerpt is truncated; the full normalized transcript stays in `smokehouse.log` (run
-workspace `logs/` dir and `$SMOKE_OUT/<slug>/`). The final summary keeps its counts line and
-lists failures once after it:
+workspace `logs/` dir and `$SMOKE_OUT/<slug>/`). `Summary:` carries the wall time of the run
+phase (and the summed run time in parentheses when runs overlapped), then lists failures once:
 
 ```
-Summary: 11 passed, 1 failed (of 12)
+Summary: 11 passed, 1 failed (of 12) in 2m18s
 
 Failed:
   update-schema-local @ node v22.24.0 (Jod) · npm@10.9.5
@@ -744,9 +759,30 @@ Failed:
     transcript: /mnt/smokehouse/out/update-schema-local@node22.24.0-npm/smokehouse.log
 ```
 
-`PASS` is printed green, `FAIL` red, and the header/step echo/gutter dim — only when stdout is
-a TTY and `NO_COLOR` is unset; non-TTY output and custom `log` sinks stay plain text. Exit code
-is `1` when any run failed, `0` otherwise. A failed run never stops the remaining runs.
+Concurrent runs (`concurrency > 1`, or several backend groups in one invocation) prefix every
+run-scoped line — `$`, `│`, `✓` — with a padded `[<task>@node<version>]` column so interleaved
+steps stay attributable; headers, `PASS`/`FAIL`, failure blocks and the summary keep the full
+label, and serial invocations stay untagged:
+
+```
+==> app @ node v22.20.0 (Jod) · npm@10.9.2
+==> app @ node v24.12.0 (Krypton) · npm@11.4.0
+[app@node22.20.0]  $ node check.mjs
+[app@node24.12.0]  $ node check.mjs
+[app@node22.20.0]  │ ok v22.20.0
+[app@node22.20.0]  ✓ contains "ok v22.20.0"
+[app@node24.12.0]  │ ok v24.12.0
+[app@node24.12.0]  ✓ contains "ok v24.12.0"
+PASS app @ node v22.20.0 (Jod) · npm@10.9.2 (1.2s)
+PASS app @ node v24.12.0 (Krypton) · npm@11.4.0 (1.5s)
+
+Summary: 2 passed, 0 failed (of 2) in 1.6s (2.7s across runs)
+```
+
+`PASS` and `✓` are printed green, `FAIL` red, and the header/step echo/gutter dim — only when
+stdout is a TTY and `NO_COLOR` is unset; non-TTY output and custom `log` sinks stay plain text.
+Exit code is `1` when any run failed, `0` otherwise. A failed run never stops the remaining
+runs.
 
 ## Caching
 

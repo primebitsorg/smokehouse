@@ -277,6 +277,7 @@ export async function runSmokehouse(
 				options.flushCache ?? options.backendOptions?.flushCache ?? false,
 		});
 
+	const started = now();
 	const outcomes = await runSmoke(runConfig, {
 		fs,
 		runner,
@@ -313,7 +314,7 @@ export async function runSmokehouse(
 
 	return {
 		outcomes,
-		summary: formatSummary(outcomes),
+		summary: formatSummary(outcomes, { durationMs: now() - started }),
 		ok:
 			options.signal?.aborted !== true &&
 			outcomes.every((outcome) => outcome.ok),

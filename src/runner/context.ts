@@ -87,7 +87,7 @@ export type RunContext = {
 	variables: ResolvedVariables;
 	log: Logger;
 	reporter: RunReporter;
-	/** Short run tag used for verbose output when runs execute concurrently. */
+	/** Pre-formatted run tag prefix (`[task@node22.20.0]`, padded) when runs can overlap; null for serial runs. */
 	runTag: string | null;
 	packages: ResolvedPackage[];
 };

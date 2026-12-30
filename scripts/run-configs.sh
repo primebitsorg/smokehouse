@@ -53,6 +53,22 @@ summary_line() {
 	grep -E '^Summary: [0-9]+ passed, [0-9]+ failed' "$1" | tail -n 1 || true
 }
 
+now_ms() {
+	date +%s%3N
+}
+
+# Format milliseconds like the runner's aggregate durations (`41.2s`, `3m41s`, `1h05m`).
+format_duration() {
+	local ms="$1"
+	if [ "$ms" -lt 60000 ]; then
+		printf '%d.%ds' $((ms / 1000)) $(((ms % 1000) / 100))
+	elif [ "$ms" -lt 3600000 ]; then
+		printf '%dm%02ds' $((ms / 60000)) $(((ms % 60000) / 1000))
+	else
+		printf '%dh%02dm' $((ms / 3600000)) $(((ms % 3600000) / 60000))
+	fi
+}
+
 # Failed count reported by a `Summary: N passed, M failed` line (0 when absent).
 reported_failures() {
 	if [[ "$1" =~ ^Summary:[[:space:]][0-9]+[[:space:]]passed,[[:space:]]([0-9]+)[[:space:]]failed ]]; then
@@ -108,6 +124,7 @@ fi
 
 service="$(service_for_mode "$mode")"
 failures=()
+loop_start="$(now_ms)"
 for rel in "${configs[@]}"; do
 	container_config="/mnt/smokehouse/src/$rel"
 	log_path="$logs_dir/$rel.log"
@@ -138,7 +155,9 @@ done
 total="${#configs[@]}"
 failed="${#failures[@]}"
 passed=$((total - failed))
-printf '\nConfigs: %d passed, %d failed (of %d)\n' "$passed" "$failed" "$total"
+loop_end="$(now_ms)"
+loop_ms=$((loop_end - loop_start))
+printf '\nConfigs: %d passed, %d failed (of %d) in %s\n' "$passed" "$failed" "$total" "$(format_duration "$loop_ms")"
 if [ "$failed" -gt 0 ]; then
 	printf '\nFailed configs:\n'
 	for rel in "${failures[@]}"; do
