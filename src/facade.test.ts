@@ -13,16 +13,16 @@ import {
 	createMemfsFs,
 	type RecordedExec,
 	type RecordedOutputChunk,
-} from './__tests__/fakes.js';
-import type { CommandResult } from './command.js';
-import { loadConfig } from './config.js';
-import { ConfigError } from './errors.js';
+} from './__tests__/fakes';
+import type { CommandResult } from './system/command';
+import { loadConfig } from './config/config';
+import { ConfigError } from './system/errors';
 import {
 	runSmokehouse,
 	type RunSmokehouseCommonOptions,
 	type RunSmokehouseOptions,
-} from './facade.js';
-import { createLogger } from './log.js';
+} from './facade';
+import { createLogger } from './system/log';
 
 const RELEASES = [
 	{

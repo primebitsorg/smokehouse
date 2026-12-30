@@ -1,35 +1,35 @@
 import { availableParallelism as osAvailableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { createBackendFactory } from './backendfactory.js';
-import type { BackendFactory } from './backend.js';
-import { SpawnCommandRunner, type CommandRunner } from './command.js';
-import { loadConfig, type SmokeConfig } from './config.js';
+import type { BackendFactory } from './backends/backend';
+import { createBackendFactory } from './backends/backendfactory';
+import { SpawnCommandRunner, type CommandRunner } from './system/command';
+import { loadConfig, type SmokeConfig } from './config/config';
 import {
 	loadSmokehouseConfig,
 	type ConfigModuleLoader,
-} from './configloader.js';
-import type { BackendFactoryOptions } from './containerbackend.js';
-import { ConfigError } from './errors.js';
-import { createDebug } from './debug.js';
-import { createNodeFs, type WorkspaceFs } from './fs.js';
-import { createLogger, type Logger } from './log.js';
+} from './config/configloader';
+import type { BackendFactoryOptions } from './container/containerbackend';
+import { ConfigError } from './system/errors';
+import { createDebug } from './system/debug';
+import { createNodeFs, type WorkspaceFs } from './system/fs';
+import { createLogger, type Logger } from './system/log';
 import {
 	HttpNodeReleaseIndex,
 	type NodeReleaseIndex,
-} from './nodeversions.js';
-import { FnmNodeVersionManager, type NodeVersionManager } from './nodevm.js';
+} from './toolchain/nodeversions';
+import { FnmNodeVersionManager, type NodeVersionManager } from './toolchain/nodevm';
 import {
 	HttpPackageManagerVersionIndex,
 	type PackageManagerVersionIndex,
-} from './packagemanagers.js';
-import { HttpPeerVersionIndex, type PeerVersionIndex } from './peers.js';
-import { fetchJson } from './registry.js';
-import { formatSummary, runSmoke, type RunOutcome } from './runner.js';
+} from './toolchain/packagemanagers';
+import { HttpPeerVersionIndex, type PeerVersionIndex } from './toolchain/peers';
+import { fetchJson } from './toolchain/registry';
+import { formatSummary, runSmoke, type RunOutcome } from './runner/runner';
 import {
 	loadEnvSources,
 	resolveConfigVariables,
-} from './variables.js';
+} from './config/variables';
 
 export type EnvAssignment = {
 	name: string;

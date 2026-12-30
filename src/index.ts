@@ -10,7 +10,7 @@ export {
 	type RunSmokehouseLog,
 	type RunSmokehouseOptions,
 	type RunSmokehouseResult,
-} from './facade.js';
+} from './facade';
 
 export {
 	DEFAULT_CONTAINER_IMAGE,
@@ -46,19 +46,19 @@ export {
 	type SmokeConfigInput,
 	type StepSpec,
 	type Task,
-} from './config.js';
-export type { ContainerRuntime as ContainerRuntimePreference } from './config.js';
-export type { ConfigModuleLoader, ConfigFormat } from './configloader.js';
+} from './config/config';
+export type { ContainerRuntime as ContainerRuntimePreference } from './config/config';
+export type { ConfigModuleLoader, ConfigFormat } from './config/configloader';
 
-export { ConfigError } from './errors.js';
+export { ConfigError } from './system/errors';
 
-export { formatSummary, runSmoke, type RunOutcome } from './runner.js';
+export { formatSummary, runSmoke, type RunOutcome } from './runner/runner';
 
 export {
 	createBackendFactory,
 	DEFAULT_BACKEND_PREFERENCE,
-} from './backendfactory.js';
-export type { BackendFactoryOptions } from './containerbackend.js';
+} from './backends/backendfactory';
+export type { BackendFactoryOptions } from './container/containerbackend';
 export type {
 	BackendAvailability,
 	BackendCapabilities,
@@ -72,7 +72,7 @@ export type {
 	RunRequest,
 	RunResult,
 	RunnerBackend,
-} from './backend.js';
+} from './backends/backend';
 export type {
 	ContainerBuildSpec,
 	ContainerCreateSpec,
@@ -84,73 +84,73 @@ export type {
 	ContainerRuntimeName,
 	ImageInfo,
 	RuntimeProbe,
-} from './containerruntime.js';
+} from './container/containerruntime';
 
-export { SpawnCommandRunner } from './command.js';
+export { SpawnCommandRunner } from './system/command';
 export type {
 	CommandOptions,
 	CommandResult,
 	CommandRunner,
 	OutputHandler,
 	OutputStream,
-} from './command.js';
-export { createNodeFs } from './fs.js';
+} from './system/command';
+export { createNodeFs } from './system/fs';
 export type {
 	DirEntry,
 	FileStat,
 	MkdirOptions,
 	WorkspaceFs,
-} from './fs.js';
-export { createLogger } from './log.js';
-export type { Logger } from './log.js';
+} from './system/fs';
+export { createLogger } from './system/log';
+export type { Logger } from './system/log';
 
 export type {
 	RunDeps,
 	RunnerDeps,
 	RunnerPaths,
-} from './context.js';
-export type { ConfigVariables, ResolvedVariables } from './variables.js';
+} from './runner/context';
+export type { ConfigVariables, ResolvedVariables } from './config/variables';
 
-export { FnmNodeVersionManager } from './nodevm.js';
+export { FnmNodeVersionManager } from './toolchain/nodevm';
 export type {
 	EnsureOptions,
 	NodeVersionManager,
-} from './nodevm.js';
-export { HttpNodeReleaseIndex } from './nodeversions.js';
+} from './toolchain/nodevm';
+export { HttpNodeReleaseIndex } from './toolchain/nodeversions';
 export type {
 	NodeRelease,
 	NodeReleaseIndex,
 	ResolvedNodeVersion,
-} from './nodeversions.js';
-export { HttpPackageManagerVersionIndex } from './packagemanagers.js';
+} from './toolchain/nodeversions';
+export { HttpPackageManagerVersionIndex } from './toolchain/packagemanagers';
 export type {
 	PackageManagerRegistryName,
 	PackageManagerRelease,
 	PackageManagerVersionIndex,
 	ResolvedPackageManager,
-} from './packagemanagers.js';
-export { HttpPeerVersionIndex } from './peers.js';
-export type { PeerVersionIndex, ResolvedPeer } from './peers.js';
-export type { MatrixValue } from './matrix.js';
+} from './toolchain/packagemanagers';
+export { HttpPeerVersionIndex } from './toolchain/peers';
+export type { PeerVersionIndex, ResolvedPeer } from './toolchain/peers';
+export type { MatrixValue } from './config/matrix';
 
 export {
 	createTranscript,
 	evaluateExpect,
 	normalizeOutput,
-} from './assertions.js';
+} from './config/assertions';
 export type {
 	AssertionFailure,
 	ExpectTarget,
 	ExpectTemplateView,
 	OutputBuffers,
 	Transcript,
-} from './assertions.js';
+} from './config/assertions';
 
 export {
 	mergeStubs,
 	readPackageIdentity,
 	resolvePackages,
-} from './artifacts.js';
-export type { PackageIdentity, ResolvedPackage } from './artifacts.js';
+} from './system/artifacts';
+export type { PackageIdentity, ResolvedPackage } from './system/artifacts';
 
-export { renderConfigSchema } from './schema.js';
+export { renderConfigSchema } from './cli/schema';

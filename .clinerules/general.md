@@ -297,8 +297,14 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `WorkspaceFs` (fs), `CommandRunner` (spawn), `NodeVersionManager`, `BackendFactory`,
   `availableParallelism`, `Logger`, `now`, `paths`, `baseEnv`, `keepRuns`. Real
   implementations: `createNodeFs` (`src/fs.ts`), `SpawnCommandRunner` (`src/command.ts`),
-  `FnmNodeVersionManager` (`src/nodevm.ts`).
-- Modules: `facade.ts` (`runSmokehouse` facade + real `RunnerDeps` wiring), `index.ts` (curated
+  `FnmNodeVersionManager` (`src/toolchain/nodevm.ts`).
+- Source layout: entity directories under `src/` (`config/`, `runner/`, `container/`,
+  `backends/`, `toolchain/`, `session/`, `system/`, `cli/`) hold each module with its tests;
+  the root keeps `facade.ts`, `index.ts`, `version.ts`, `__tests__/` and the Dockerfiles.
+  Relative imports are extensionless (no `.js` suffix; `tsconfig.json` uses `module: ESNext`
+  + `moduleResolution: Bundler`), JSON imports keep `.json`. Build entries: `src/index.ts`,
+  `src/cli/cli.ts`, `src/session/reaper-entry.ts`.
+- Modules (inside those directories): `facade.ts` (`runSmokehouse` facade + real `RunnerDeps` wiring), `index.ts` (curated
   public API exports), `errors.ts` (`ConfigError`), `config.ts` (schema+normalize incl.
   backends/policy/overrides; `validateConfig`, `defineConfig`, config input types),
   `configloader.ts` (ordered config discovery, explicit `--config`, YAML/JSON parse, lazy jiti
@@ -330,8 +336,16 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   write), `version.ts` (package version from an inlined `package.json` import),
   `cli.ts` (yargs setup + command dispatch + signal/exit wrapper over the facade). `tasks.ts`,
   `browser.ts`, `http.ts` are removed.
-- Unit tests live beside sources as `src/*.test.ts` (vitest; shared fakes in
-  `src/__tests__/fakes.ts`). Rules:
+- Unit tests live beside their source module inside its entity directory (vitest;
+  `vitest.config.ts` includes `src/**/*.test.ts`; shared fakes/harnesses in
+  `src/__tests__/{fakes,runner,containerbackend,tarball}.ts`). Rules:
+  - Test files stay small and scannable: split by concern into meaningfully named files
+    (`<module>.<concern>.test.ts`, e.g. `runner.nodeMatrix.test.ts`,
+    `config.backends.test.ts`), one focused `describe` per file; split files past ~500-600
+    lines. Never create an "everything" test file.
+  - No generic test helpers/fixtures unless critically needed: keep each test self-contained;
+    put setup in `src/__tests__/` only when multiple test files need the same harness (move
+    the existing harness there instead of rewriting it).
   - **Never touch the real filesystem** in unit tests — use `memfs` via `createMemfsFs`;
   - **Never spawn real commands** — fake `CommandRunner` / `NodeVersionManager` / backends /
     `ContainerRuntime` recording calls and returning scripted results; no real Podman/

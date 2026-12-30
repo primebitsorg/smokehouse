@@ -6,22 +6,22 @@ import type {
 	BackendProvenance,
 	RunRequest,
 	RunnerBackend,
-} from '../backend.js';
-import type { WorkspaceFs } from '../fs.js';
+} from '../backends/backend';
+import type { WorkspaceFs } from '../system/fs';
 import type {
 	PackageManagerRegistryName,
 	PackageManagerRelease,
 	PackageManagerVersionIndex,
-} from '../packagemanagers.js';
-import type { PeerVersionIndex } from '../peers.js';
-import type { NodeRelease, NodeReleaseIndex } from '../nodeversions.js';
-import type { NodeVersionManager } from '../nodevm.js';
-import type { EffectiveBackend } from '../policy.js';
+} from '../toolchain/packagemanagers';
+import type { PeerVersionIndex } from '../toolchain/peers';
+import type { NodeRelease, NodeReleaseIndex } from '../toolchain/nodeversions';
+import type { NodeVersionManager } from '../toolchain/nodevm';
+import type { EffectiveBackend } from '../backends/policy';
 import type {
 	CommandResult,
 	CommandOptions,
 	CommandRunner,
-} from '../command.js';
+} from '../system/command';
 
 export function createFakeNodeReleaseIndex(
 	releases: NodeRelease[],

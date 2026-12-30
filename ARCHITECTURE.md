@@ -362,7 +362,7 @@ executes each run through a `RunnerBackend` selected per task:
 - Tasks with no backend selection and no overrides are implicit: before any run the runner
   asks the built-in candidates through each backend's `checkAvailability` in
   `DEFAULT_BACKEND_PREFERENCE` order (`host`, then `container` — the constant in
-  `src/backendfactory.ts` is the only knob), and uses the first available candidate for all
+  `src/backends/backendfactory.ts` is the only knob), and uses the first available candidate for all
   implicit tasks, logged once as `backend: <name> (auto-selected)`. Explicit selections skip
   auto-selection. A selected backend that fails later in `prepare`/run never falls back to
   the next candidate. When no candidate is available, the run fails before any task with a
@@ -680,7 +680,7 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `SMOKE_PM_DIR`                | `${XDG_CACHE_HOME:-$HOME/.cache}/smokehouse/pm` on a host; `/var/cache/smokehouse/pm` in the image | pnpm/Yarn prefixes |
 
 Path defaults are host-neutral and resolved in `src/facade.ts` (`SMOKE_*` env → defaults);
-`src/cli.ts` embeds no filesystem locations and only forwards explicit flags. The Docker image
+`src/cli/cli.ts` embeds no filesystem locations and only forwards explicit flags. The Docker image
 exports `SMOKE_SRC=/mnt/smokehouse/src`, `SMOKE_OUT=/mnt/smokehouse/out` and
 `SMOKE_RUNS=/tmp/smokehouse` for its mounts (compose `smoke`/`nested`). Creating `outDir` or
 `runsDir` fails before planning with a `ConfigError` naming the path and its `--flag`/`SMOKE_*`
@@ -694,7 +694,7 @@ a summary (`N passed, M failed (of T)`).
 The manifest JSON Schema is generated from the validator's Zod schema and versioned by the
 package version: `prepack` runs `npm run build && npm run schema` on every pack and publish.
 `npm run schema` runs `tsx scripts/write-schema.ts`, which imports `renderConfigSchema` from
-`src/schema.ts` directly (no build artifact required) and writes `smokehouse.schema.json`, so the
+`src/cli/schema.ts` directly (no build artifact required) and writes `smokehouse.schema.json`, so the
 npm tarball (`files`) always ships a schema matching the CLI it
 ships with; the committed copy at the repo root serves the `main` raw URL. The schema carries no
 `$id` — it is self-contained, so its version identity is the URL it is served from (npm CDN with
@@ -737,6 +737,11 @@ Node's `require(esm)` namespace differs from bundler ESM-to-CJS interop.
   resolution (`check.ts`/`check.cts`) and `moduleResolution: bundler` typechecking.
 
 ## Module map
+
+Modules live in entity directories under `src/` (`config/`, `runner/`, `container/`,
+`backends/`, `toolchain/`, `session/`, `system/`, `cli/`), with each module's tests beside it;
+the entries `facade.ts`, `index.ts` and `version.ts` (plus shared test helpers in `__tests__/`)
+stay at the root.
 
 | Module                | Responsibility                                                                                                                                            |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
