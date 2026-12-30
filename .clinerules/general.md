@@ -18,10 +18,13 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   moving `X.Y`/`X`; `dev` = newest published image of any kind (including PR previews, do not
   pin); PR previews are `pr-<number>` and `pr-<number>-<sha>`. Releases are driven by the
   `package.json` version on `main` (idempotent when the version tag already exists; each image
-  is checked and published independently). Both GHCR packages must stay **public**:
-  `release-image.yml` makes each package public after push (packages REST API with
-  `GHCR_PACKAGES_TOKEN || GITHUB_TOKEN`), has a fresh-runner `verify` job doing anonymous
-  `docker pull` of `latest` + version for both images, and an `end-user` shell job on a
+  is checked and published independently). Both GHCR packages must stay **public**: they
+  were made public once in the organization package settings — the workflow cannot do it
+  (`GITHUB_TOKEN` can publish, install, delete and restore packages of the workflow
+  repository but has no package-admin rights on org packages; the org packages API answers
+  404 for it, and no PAT secret is configured). A fresh-runner `verify` job does anonymous
+  `docker pull` of `latest` + version for both images (the guard that packages stay public),
+  and an `end-user` shell job on a
   runner without `fnm` that installs the packed CLI globally, then runs `smokehouse init` and
   `smokehouse` in a temp project (default paths, auto-selected container backend, public
   worker image, artifact dirs under `<project>/.smokehouse/out`); the GitHub release job

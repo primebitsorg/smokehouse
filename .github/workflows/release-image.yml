@@ -93,18 +93,6 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.scope }}
           cache-to: type=gha,mode=max,scope=${{ matrix.scope }}
 
-      - name: Make GHCR package public
-        env:
-          GH_TOKEN: ${{ secrets.GHCR_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
-        run: |
-          package="${{ matrix.name == 'cli' && 'smokehouse' || 'smokehouse-worker' }}"
-          if ! gh api --method PATCH -H "Accept: application/vnd.github+json" \
-            "/orgs/primebitsorg/packages/container/${package}" \
-            -f visibility=public >/dev/null; then
-            echo "::error::Could not set visibility=public for GHCR package ${package}. Grant package-admin rights via the GHCR_PACKAGES_TOKEN secret or make the package public in the organization package settings." >&2
-            exit 1
-          fi
-
   verify:
     name: verify public images
     needs: publish
