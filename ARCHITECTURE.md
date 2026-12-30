@@ -1,7 +1,7 @@
 # smokehouse runner architecture
 
 Status: pre-1.0 specification. This file is the normative contract of the runner and its
-manifest (`smokehouse.yml`). The user-facing introduction lives in `README.md`.
+manifest (`smoke.config.yml`). The user-facing introduction lives in `README.md`.
 
 ## Purpose
 
@@ -18,7 +18,7 @@ Consequences of that thesis:
 - An example is an ordinary, self-contained project: `npm install && npm run build && npm test`
   works in its directory without smokehouse. Everything about _how_ to build/test/serve/drive a
   browser lives in the example (`package.json`, `playwright.config.ts`, …).
-- `smokehouse.yml` only says **where** the example is, **what to patch**, **what to run**, and
+- `smoke.config.yml` only says **where** the example is, **what to patch**, **what to run**, and
   **what output to keep**. There are no task types, no page/browser contract, no injected page
   globals, no manifest DSL for processes or services.
 - Smokehouse is not a test framework, not a CI system, not a container orchestrator. Docker
@@ -41,15 +41,16 @@ Consequences of that thesis:
 | **Output artifacts** | Files the example writes (test results, reports, coverage), copied to `$SMOKE_OUT`                                                   |
 | **Matrix**           | All runs expanded from tasks × matrix × Node versions × pm targets × peer combinations, in declaration order                         |
 
-## Config file (`smokehouse.*`)
+## Config file (`smoke.config.*`)
 
 Without `--config`, smokehouse discovers a config file in `--src` (default cwd, or
 `SMOKE_SRC`) probing extensions in exact order: TypeScript
-`smokehouse.mts` → `smokehouse.ts` → `smokehouse.cts`, JavaScript `smokehouse.mjs` →
-`smokehouse.js` → `smokehouse.cjs`, YAML `smokehouse.yml`, JSON `smokehouse.json` (first existing
-wins; other matches are reported as ignored; none found lists the searched names in order).
-`--config <path>` skips discovery and selects an explicit supported file (`.yaml` is rejected
-with the supported extension list).
+`smoke.config.mts` → `smoke.config.ts` → `smoke.config.cts`, JavaScript `smoke.config.mjs` →
+`smoke.config.js` → `smoke.config.cjs`, YAML `smoke.config.yml`, JSON `smoke.config.json` (first
+existing wins; other matches are reported as ignored; none found lists the searched names in
+order). The compound basename never collides with the `smokehouse` package specifier under a
+`tsconfig` `baseUrl`. `--config <path>` skips discovery and selects an explicit supported file
+(`.yaml` is rejected with the supported extension list).
 
 YAML keeps the existing parser; JSON is strict `JSON.parse`; JS/TS modules export a config object
 or a sync/async factory `(env) => config` (called once before planning with the process
@@ -672,8 +673,8 @@ SIGTERM'd, then SIGKILL'd after a grace period, and the run fails.
 | `--env-files <path>`          | —                           | Extra env file forwarded to runs (repeatable, CWD relative) |
 | `--env <name[=value]>`        | —                           | Set a run env var; without `=value` reads the ambient env (repeatable) |
 | `completion <shell>`          | —                           | Print a completion script for `bash`, `zsh` or `fish` |
-| `init`                        | —                           | Write a starter `smokehouse.yml` in cwd (`--config` selects the path, never overwrites) |
-| `schema`                      | —                           | Print a JSON Schema (draft-07) for `smokehouse.yml`   |
+| `init`                        | —                           | Write a starter `smoke.config.yml` in cwd (`--config` selects the path, never overwrites) |
+| `schema`                      | —                           | Print a JSON Schema (draft-07) for `smoke.config.yml` |
 | `-v`, `--version`             | —                           | Print the smokehouse version                          |
 | `-h`, `--help`                | —                           | Usage                                                 |
 | `FNM_DIR`                     | fnm's own default on a host; `/var/cache/smokehouse/fnm` in the image | Node runtime cache |
@@ -734,7 +735,8 @@ Node's `require(esm)` namespace differs from bundler ESM-to-CJS interop.
   bundling never triggers the reaper inside the library or CLI.
 - The `examples/e2e/cli/cli.yml` `api` task installs the packed tarball as a local stub and checks
   ESM `import` + `runSmokehouse`, CJS `require` + `runSmokehouse`, NodeNext ESM/CJS declaration
-  resolution (`check.ts`/`check.cts`) and `moduleResolution: bundler` typechecking.
+  resolution (`check.ts`/`check.cts`) and `moduleResolution: bundler` typechecking, including a
+  `smoke.config.ts` with `baseUrl: "."` (issue #84 filename/declaration regression).
 
 ## Module map
 
@@ -748,7 +750,7 @@ stay at the root.
 | `errors.ts`           | `ConfigError`                                                                                                                                             |
 | `paths.ts`            | Host directory guard: `ensureCreatableDir` wraps `mkdirp` failures into an actionable `ConfigError` naming the path and its `--flag`/`SMOKE_*` override |
 | `config.ts`           | Parse YAML, validate/normalize with zod (incl. `backends`/`policy`/task backend+overrides, `env`/`envFile`; structural template checks); `defineConfig`, `SmokeConfigInput`/factory types |
-| `configloader.ts`     | Config discovery order (`mts→ts→cts→mjs→js→cjs→yml→json`), explicit `--config`, YAML/JSON parsing, jiti JS/TS module/factory loading, ignored-candidate reporting |
+| `configloader.ts`     | Config discovery order for `smoke.config.*` (`mts→ts→cts→mjs→js→cjs→yml→json`), explicit `--config`, YAML/JSON parsing, jiti JS/TS module/factory loading, ignored-candidate reporting |
 | `containerdefaults.ts`| Default container image and cache paths shared by `config.ts` and the built-in container backend                          |
 | `envfile.ts`          | Dotenv content parsing (path/line errors) and env-file reading through `WorkspaceFs`                                                                      |
 | `variables.ts`        | Env source loading (`envFile`/`--env-files`/`.env`/ambient/`--env`), precedence resolution into per-task `vars`/`env`, template-name validation           |
@@ -780,8 +782,8 @@ stay at the root.
 | `index.ts`            | Curated public API exports for the npm package root entry                                                                                                 |
 | `clioptions.ts`       | CLI option spec (flags, placeholders, descriptions, array/boolean hints, completion hints), CLI commands and the `Commands:` help block                     |
 | `completions.ts`      | Render bash/zsh/fish completion scripts from the CLI option/command spec                                                                                  |
-| `schema.ts`           | Render the JSON Schema for `smokehouse.yml` from `configSchema` via `z.toJSONSchema`                                                                      |
-| `init.ts`             | Starter `smokehouse.yml` template and exclusive write (never overwrites)                                                                                  |
+| `schema.ts`           | Render the JSON Schema for `smoke.config.yml` from `configSchema` via `z.toJSONSchema`                                                                    |
+| `init.ts`             | Starter `smoke.config.yml` template and exclusive write (never overwrites)                                                                                |
 | `version.ts`          | Package version imported from `package.json` (inlined at build time; no runtime filesystem access)                                                       |
 | `cli.ts`              | `yargs` setup (option definitions, help, errors), command dispatch, signal handling; delegates runs to `runSmokehouse`                                   |
 | `log.ts`              | `Logger`                                                                                                                                                  |
@@ -823,7 +825,7 @@ keeps the browsers for examples).
 - Unit tests beside sources (`src/*.test.ts`, Vitest): `memfs` filesystem, fake command runner
   and node version manager, scripted outputs — no real FS, no real spawns.
 - End-to-end: the compose stack runs every example inside Docker. `make e2e` runs the
-  showcase (`examples/smokehouse.yml`) in the `smoke` service; `make e2e-features` loops the
+  showcase (`examples/smoke.config.yml`) in the `smoke` service; `make e2e-features` loops the
   one-feature manifests under `examples/e2e/features/` (single: `make e2e-config
   CONFIG=...`); `make e2e-container-backend` loads the worker image into nested Podman and
   loops `examples/e2e/container-backend/*.yml` in the `nested` service (single:

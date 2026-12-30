@@ -2,9 +2,9 @@ import path from 'node:path';
 
 import type { WorkspaceFs } from '../system/fs';
 
-export const MANIFEST_FILE_NAME = 'smokehouse.yml';
+export const MANIFEST_FILE_NAME = 'smoke.config.yml';
 
-export const INIT_MANIFEST = `# smokehouse.yml — clean-room smoke tests against the exact tarball you publish.
+export const INIT_MANIFEST = `# smoke.config.yml — clean-room smoke tests against the exact tarball you publish.
 # Reference: https://github.com/primebitsorg/smokehouse#readme
 
 # Node.js versions to test (a version, "lts" for every active LTS line, or "latest").

@@ -681,7 +681,7 @@ export const configSchema = z
 			.describe('Default backend selection and container overrides'),
 		tasks: z.array(taskSchema).min(1).describe('Tasks to run; at least one'),
 	})
-	.describe('smokehouse manifest (smokehouse.yml)');
+	.describe('smokehouse manifest (smoke.config.yml)');
 
 export type SmokeConfigInput = z.input<typeof configSchema>;
 
@@ -1326,7 +1326,7 @@ const normalizeBackendOverride = (
 
 export function parseYamlConfig(
 	source: string,
-	sourceLabel = 'smokehouse.yml',
+	sourceLabel = 'smoke.config.yml',
 ): unknown {
 	try {
 		return parseYaml(source);
@@ -1339,7 +1339,7 @@ export function parseYamlConfig(
 
 export function validateConfig(
 	value: unknown,
-	sourceLabel = 'smokehouse.yml',
+	sourceLabel = 'smoke.config.yml',
 ): SmokeConfig {
 	const parsed = configSchema.safeParse(value);
 	if (!parsed.success) {
@@ -1490,5 +1490,5 @@ export function validateConfig(
 }
 
 export function loadConfig(source: string): SmokeConfig {
-	return validateConfig(parseYamlConfig(source), 'smokehouse.yml');
+	return validateConfig(parseYamlConfig(source), 'smoke.config.yml');
 }

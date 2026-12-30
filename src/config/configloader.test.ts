@@ -57,7 +57,7 @@ describe('discoverConfigFile', () => {
 			'.yml',
 			'.json',
 		]);
-		expect(discovered.path).toBe('/src/smokehouse.mts');
+		expect(discovered.path).toBe('/src/smoke.config.mts');
 		expect(discovered.ignored).toEqual(
 			CONFIG_CANDIDATE_NAMES.slice(1),
 		);
@@ -66,34 +66,34 @@ describe('discoverConfigFile', () => {
 	it('prefers TS over JS over YAML over JSON and keeps order within groups', async () => {
 		const cases: Array<[string[], string, string[]]> = [
 			[
-				['smokehouse.json', 'smokehouse.cjs'],
-				'/src/smokehouse.cjs',
-				['smokehouse.json'],
+				['smoke.config.json', 'smoke.config.cjs'],
+				'/src/smoke.config.cjs',
+				['smoke.config.json'],
 			],
 			[
-				['smokehouse.yml', 'smokehouse.ts'],
-				'/src/smokehouse.ts',
-				['smokehouse.yml'],
+				['smoke.config.yml', 'smoke.config.ts'],
+				'/src/smoke.config.ts',
+				['smoke.config.yml'],
 			],
 			[
-				['smokehouse.cts', 'smokehouse.mts'],
-				'/src/smokehouse.mts',
-				['smokehouse.cts'],
+				['smoke.config.cts', 'smoke.config.mts'],
+				'/src/smoke.config.mts',
+				['smoke.config.cts'],
 			],
 			[
-				['smokehouse.ts', 'smokehouse.cts'],
-				'/src/smokehouse.ts',
-				['smokehouse.cts'],
+				['smoke.config.ts', 'smoke.config.cts'],
+				'/src/smoke.config.ts',
+				['smoke.config.cts'],
 			],
 			[
-				['smokehouse.cjs', 'smokehouse.js', 'smokehouse.mjs'],
-				'/src/smokehouse.mjs',
-				['smokehouse.js', 'smokehouse.cjs'],
+				['smoke.config.cjs', 'smoke.config.js', 'smoke.config.mjs'],
+				'/src/smoke.config.mjs',
+				['smoke.config.js', 'smoke.config.cjs'],
 			],
 			[
-				['smokehouse.js', 'smokehouse.cjs'],
-				'/src/smokehouse.js',
-				['smokehouse.cjs'],
+				['smoke.config.js', 'smoke.config.cjs'],
+				'/src/smoke.config.js',
+				['smoke.config.cjs'],
 			],
 		];
 		for (const [present, selected, ignored] of cases) {
@@ -133,17 +133,17 @@ describe('discoverConfigFile', () => {
 describe('loadSmokehouseConfig — YAML, JSON and explicit paths', () => {
 	it('loads explicit JSON and YAML files, bypassing discovery and reporting no ignored files', async () => {
 		const { fs } = createMemfsFs({
-			'/src/smokehouse.yml': YAML_MANIFEST,
-			'/src/smokehouse.json': JSON_MANIFEST,
+			'/src/smoke.config.yml': YAML_MANIFEST,
+			'/src/smoke.config.json': JSON_MANIFEST,
 			'/other/custom.yml': YAML_MANIFEST,
 		});
 		const json = await loadSmokehouseConfig({
 			fs,
 			srcDir: '/src',
-			configPath: '/src/smokehouse.json',
+			configPath: '/src/smoke.config.json',
 		});
 		expect(json.format).toBe('json');
-		expect(json.path).toBe('/src/smokehouse.json');
+		expect(json.path).toBe('/src/smoke.config.json');
 		expect(json.ignored).toEqual([]);
 		expect(json.config.tasks.map((task) => task.name)).toEqual(['json']);
 		const yaml = await loadSmokehouseConfig({
@@ -158,26 +158,26 @@ describe('loadSmokehouseConfig — YAML, JSON and explicit paths', () => {
 
 	it('discovers the first candidate and returns ignored names', async () => {
 		const { fs } = createMemfsFs({
-			'/src/smokehouse.json': JSON_MANIFEST,
-			'/src/smokehouse.yml': YAML_MANIFEST,
+			'/src/smoke.config.json': JSON_MANIFEST,
+			'/src/smoke.config.yml': YAML_MANIFEST,
 		});
 
 		const loaded = await loadSmokehouseConfig({ fs, srcDir: '/src' });
 
-		expect(loaded.path).toBe('/src/smokehouse.yml');
+		expect(loaded.path).toBe('/src/smoke.config.yml');
 		expect(loaded.format).toBe('yaml');
-		expect(loaded.ignored).toEqual(['smokehouse.json']);
+		expect(loaded.ignored).toEqual(['smoke.config.json']);
 		expect(loaded.config.tasks.map((task) => task.name)).toEqual(['yaml']);
 	});
 
 	it('rejects unsupported or missing explicit config files', async () => {
 		const { fs } = createMemfsFs({
-			'/src/smokehouse.yaml': YAML_MANIFEST,
+			'/src/smoke.config.yaml': YAML_MANIFEST,
 		});
 		const unsupported = await loadSmokehouseConfig({
 			fs,
 			srcDir: '/src',
-			configPath: '/src/smokehouse.yaml',
+			configPath: '/src/smoke.config.yaml',
 		}).catch((error: unknown) => error);
 		expect(unsupported).toBeInstanceOf(ConfigError);
 		const unsupportedMessage =
@@ -188,28 +188,28 @@ describe('loadSmokehouseConfig — YAML, JSON and explicit paths', () => {
 		const missing = await loadSmokehouseConfig({
 			fs,
 			srcDir: '/src',
-			configPath: '/src/smokehouse.ts',
+			configPath: '/src/smoke.config.ts',
 		}).catch((error: unknown) => error);
 		expect(missing).toBeInstanceOf(ConfigError);
 		expect(missing instanceof Error ? missing.message : '').toBe(
-			'config file not found: /src/smokehouse.ts',
+			'config file not found: /src/smoke.config.ts',
 		);
 	});
 
 	it('reports JSON and YAML parse/validation errors with the file path', async () => {
 		const { fs } = createMemfsFs({
-			'/src/smokehouse.json': '{ not json',
+			'/src/smoke.config.json': '{ not json',
 			'/src/bad.json': JSON.stringify({ tasks: [] }),
 			'/src/bad.yml': 'tasks: [\n',
 		});
 		const badJson = await loadSmokehouseConfig({
 			fs,
 			srcDir: '/src',
-			configPath: '/src/smokehouse.json',
+			configPath: '/src/smoke.config.json',
 		}).catch((error: unknown) => error);
 		expect(badJson).toBeInstanceOf(ConfigError);
 		expect(badJson instanceof Error ? badJson.message : '').toContain(
-			'/src/smokehouse.json is not valid JSON',
+			'/src/smoke.config.json is not valid JSON',
 		);
 
 		const invalid = await loadSmokehouseConfig({
@@ -239,12 +239,12 @@ describe('loadSmokehouseConfig — JS/TS modules and factories', () => {
 		const calls: string[] = [];
 		const loader = createFakeLoader(TASK_CONFIG, calls);
 		for (const [file, format] of [
-			['/src/smokehouse.ts', 'ts'],
-			['/src/smokehouse.mts', 'ts'],
-			['/src/smokehouse.cts', 'ts'],
-			['/src/smokehouse.mjs', 'js'],
-			['/src/smokehouse.js', 'js'],
-			['/src/smokehouse.cjs', 'js'],
+			['/src/smoke.config.ts', 'ts'],
+			['/src/smoke.config.mts', 'ts'],
+			['/src/smoke.config.cts', 'ts'],
+			['/src/smoke.config.mjs', 'js'],
+			['/src/smoke.config.js', 'js'],
+			['/src/smoke.config.cjs', 'js'],
 		] as const) {
 			const { fs } = createMemfsFs({ [file]: '' });
 			const loaded = await loadSmokehouseConfig({
@@ -260,26 +260,26 @@ describe('loadSmokehouseConfig — JS/TS modules and factories', () => {
 			]);
 		}
 		expect(calls).toEqual([
-			'/src/smokehouse.ts',
-			'/src/smokehouse.mts',
-			'/src/smokehouse.cts',
-			'/src/smokehouse.mjs',
-			'/src/smokehouse.js',
-			'/src/smokehouse.cjs',
+			'/src/smoke.config.ts',
+			'/src/smoke.config.mts',
+			'/src/smoke.config.cts',
+			'/src/smoke.config.mjs',
+			'/src/smoke.config.js',
+			'/src/smoke.config.cjs',
 		]);
 	});
 
 	it('calls sync and async config factories once with the provided environment', async () => {
 		const { fs } = createMemfsFs({
-			'/src/smokehouse.js': '',
-			'/src/smokehouse.mjs': '',
+			'/src/smoke.config.js': '',
+			'/src/smoke.config.mjs': '',
 		});
 		let syncCalls = 0;
 		let received: Record<string, string | undefined> = {};
 		const sync = await loadSmokehouseConfig({
 			fs,
 			srcDir: '/src',
-			configPath: '/src/smokehouse.js',
+			configPath: '/src/smoke.config.js',
 			env: { CONFIG_TARGET: 'sync' },
 			loadModule: createFakeLoader(
 				(env: Record<string, string | undefined>) => {
@@ -305,7 +305,7 @@ describe('loadSmokehouseConfig — JS/TS modules and factories', () => {
 		const asyncFactory = await loadSmokehouseConfig({
 			fs,
 			srcDir: '/src',
-			configPath: '/src/smokehouse.mjs',
+			configPath: '/src/smoke.config.mjs',
 			env: { CONFIG_TARGET: 'async' },
 			loadModule: createFakeLoader(
 				async (env: Record<string, string | undefined>) => ({
@@ -325,13 +325,13 @@ describe('loadSmokehouseConfig — JS/TS modules and factories', () => {
 
 	it('wraps loader/factory errors and rejects non-object results', async () => {
 		const { fs } = createMemfsFs({
-			'/src/smokehouse.ts': '',
-			'/src/smokehouse.js': '',
+			'/src/smoke.config.ts': '',
+			'/src/smoke.config.js': '',
 		});
 		const failedToLoad = await loadSmokehouseConfig({
 			fs,
 			srcDir: '/src',
-			configPath: '/src/smokehouse.ts',
+			configPath: '/src/smoke.config.ts',
 			loadModule: async () => {
 				throw new Error('boom');
 			},
@@ -339,12 +339,12 @@ describe('loadSmokehouseConfig — JS/TS modules and factories', () => {
 		expect(failedToLoad).toBeInstanceOf(ConfigError);
 		expect(
 			failedToLoad instanceof Error ? failedToLoad.message : '',
-		).toBe('/src/smokehouse.ts: failed to load config: boom');
+		).toBe('/src/smoke.config.ts: failed to load config: boom');
 
 		const factoryThrows = await loadSmokehouseConfig({
 			fs,
 			srcDir: '/src',
-			configPath: '/src/smokehouse.js',
+			configPath: '/src/smoke.config.js',
 			loadModule: createFakeLoader(() => {
 				throw new Error('factory boom');
 			}),
@@ -352,26 +352,26 @@ describe('loadSmokehouseConfig — JS/TS modules and factories', () => {
 		expect(factoryThrows).toBeInstanceOf(ConfigError);
 		expect(
 			factoryThrows instanceof Error ? factoryThrows.message : '',
-		).toBe('/src/smokehouse.js: config factory failed: factory boom');
+		).toBe('/src/smoke.config.js: config factory failed: factory boom');
 
 		for (const result of [null, [], 'nope', 42]) {
 			const nonObject = await loadSmokehouseConfig({
 				fs,
 				srcDir: '/src',
-				configPath: '/src/smokehouse.js',
+				configPath: '/src/smoke.config.js',
 				loadModule: createFakeLoader(result),
 			}).catch((error: unknown) => error);
 			expect(nonObject).toBeInstanceOf(ConfigError);
 			expect(
 				nonObject instanceof Error ? nonObject.message : '',
-			).toBe('/src/smokehouse.js: config must export an object or a factory function');
+			).toBe('/src/smoke.config.js: config must export an object or a factory function');
 		}
 
 		for (const result of [null, [], 'nope']) {
 			const nonObjectFactory = await loadSmokehouseConfig({
 				fs,
 				srcDir: '/src',
-				configPath: '/src/smokehouse.js',
+				configPath: '/src/smoke.config.js',
 				loadModule: createFakeLoader(async () => result),
 			}).catch((error: unknown) => error);
 			expect(nonObjectFactory).toBeInstanceOf(ConfigError);
@@ -379,17 +379,17 @@ describe('loadSmokehouseConfig — JS/TS modules and factories', () => {
 				nonObjectFactory instanceof Error
 					? nonObjectFactory.message
 					: '',
-			).toBe('/src/smokehouse.js: config factory must return an object');
+			).toBe('/src/smoke.config.js: config factory must return an object');
 		}
 	});
 
 	it('applies shared validation to JS/TS config objects', async () => {
-		const { fs } = createMemfsFs({ '/src/smokehouse.ts': '' });
+		const { fs } = createMemfsFs({ '/src/smoke.config.ts': '' });
 
 		const caught = await loadSmokehouseConfig({
 			fs,
 			srcDir: '/src',
-			configPath: '/src/smokehouse.ts',
+			configPath: '/src/smoke.config.ts',
 			loadModule: createFakeLoader({
 				tasks: [{ name: 'app', run: 'echo hi', unexpected: true }],
 			}),
@@ -397,7 +397,7 @@ describe('loadSmokehouseConfig — JS/TS modules and factories', () => {
 
 		expect(caught).toBeInstanceOf(ConfigError);
 		expect(caught instanceof Error ? caught.message : '').toContain(
-			'/src/smokehouse.ts is invalid:',
+			'/src/smoke.config.ts is invalid:',
 		);
 	});
 });

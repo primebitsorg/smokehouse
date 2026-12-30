@@ -25,7 +25,7 @@ the example's own scripts must work in its directory without smokehouse.
   manifests by meaning: `examples/e2e/cli/`, `examples/e2e/features/`,
   `examples/e2e/container-backend/`. Run one config with `make e2e-config CONFIG=<path>` or
   `make e2e-container-config CONFIG=<path>`.
-- **Layout.** The user-facing showcase lives in `examples/smokehouse.yml` with standalone
+- **Layout.** The user-facing showcase lives in `examples/smoke.config.yml` with standalone
   projects under `examples/smoke/<name>/`. Runner self-tests live under `examples/e2e/` with
   their fixtures beside the manifest that uses them. At least one showcase example calls the
   real `anylang` translation API (`smoke/modules`); matrix/concurrency configs use offline
@@ -89,7 +89,7 @@ context (`containerfile.yml`).
 
 1. Showcase project: create `examples/smoke/<name>/` with `package.json` (`"private": true`,
    `"type": "module"`), real source and real tests, and add the task in
-   `examples/smokehouse.yml` (`dir: smoke/<name>`, `packages:` stub tarball, ordered
+   `examples/smoke.config.yml` (`dir: smoke/<name>`, `packages:` stub tarball, ordered
    `scripts:`, `artifacts:`, `timeoutMs` when needed). Keep directory, task name and comments
    aligned with what the example demonstrates.
 2. Runner self-test: add one manifest per feature in the matching `examples/e2e/<group>/`

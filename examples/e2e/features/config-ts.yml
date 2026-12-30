@@ -1,12 +1,12 @@
-# TypeScript config: `smokehouse --config ...` loads a `.ts` config that
-# imports `defineConfig` from the running package (no local node_modules) and a
-# local TS helper, without compiling the config first.
+# TypeScript config: discovery finds `smoke.config.ts` and loads it with jiti;
+# the config imports `defineConfig` from the running package (no local
+# node_modules) and a local TS helper, without compiling the config first.
 node: 22
 
 tasks:
   - name: ts-config
     run:
-      - command: smokehouse --config "$SMOKE_SRC/e2e/features/fixtures/config-ts/smokehouse.ts" --src "$SMOKE_SRC/e2e/features/fixtures/config-ts" --out "$SMOKE_WORK/config-out" --runs "$SMOKE_WORK/config-runs"
+      - command: smokehouse --src "$SMOKE_SRC/e2e/features/fixtures/config-ts" --out "$SMOKE_WORK/config-out" --runs "$SMOKE_WORK/config-runs"
         expect:
           all:
             - contains: "config-ts-ok"

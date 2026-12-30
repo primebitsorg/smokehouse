@@ -187,10 +187,10 @@ describe('parseCliArgs', () => {
 			configSpecified: false,
 		});
 		expect(
-			parseCliArgs([INIT_COMMAND, '--config', 'nested/smokehouse.yml']),
+			parseCliArgs([INIT_COMMAND, '--config', 'nested/smoke.config.yml']),
 		).toMatchObject({
 			command: 'init',
-			configPath: 'nested/smokehouse.yml',
+			configPath: 'nested/smoke.config.yml',
 			configSpecified: true,
 		});
 		expect(parseCliArgs([INIT_COMMAND, '--help'])).toMatchObject({

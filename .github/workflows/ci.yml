@@ -65,7 +65,7 @@ jobs:
           path: |
             .ci-cache
             examples/artifacts
-          key: smokehouse-cache-${{ hashFiles('Makefile', 'examples/*.yml', 'examples/**/smokehouse.yml', 'examples/**/package.json', 'src/config.ts') }}
+          key: smokehouse-cache-${{ hashFiles('Makefile', 'examples/*.yml', 'examples/**/smoke.config.yml', 'examples/**/package.json', 'src/config.ts') }}
           restore-keys: smokehouse-cache-
 
       - uses: docker/setup-buildx-action@v4

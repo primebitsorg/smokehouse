@@ -42,9 +42,9 @@ pack: node_modules
 cli-test: pack
 	bash scripts/run-configs.sh unprivileged e2e/cli/cli.yml
 
-# User-facing showcase (examples/smokehouse.yml) in the CLI container.
+# User-facing showcase (examples/smoke.config.yml) in the CLI container.
 e2e: deps
-	bash scripts/run-configs.sh host smokehouse.yml
+	bash scripts/run-configs.sh host smoke.config.yml
 
 # One host-backend manifest, e.g. CONFIG=e2e/features/expect.yml.
 e2e-config: deps

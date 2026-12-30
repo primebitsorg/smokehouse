@@ -188,7 +188,7 @@ tasks:
   - name: a
     run: echo hi
 `,
-				'smokehouse.yml is invalid',
+				'smoke.config.yml is invalid',
 			],
 			[
 				`policy:
@@ -321,7 +321,7 @@ tasks:
   - name: a
     run: echo hi
 `,
-				'smokehouse.yml is invalid',
+				'smoke.config.yml is invalid',
 			],
 			[
 				`backends:
@@ -333,7 +333,7 @@ tasks:
   - name: a
     run: echo hi
 `,
-				'smokehouse.yml is invalid',
+				'smoke.config.yml is invalid',
 			],
 			[
 				`backends:
@@ -344,7 +344,7 @@ tasks:
   - name: a
     run: echo hi
 `,
-				'smokehouse.yml is invalid',
+				'smoke.config.yml is invalid',
 			],
 			[
 				`tasks:
@@ -353,7 +353,7 @@ tasks:
       type: host
     run: echo hi
 `,
-				'smokehouse.yml is invalid',
+				'smoke.config.yml is invalid',
 			],
 		];
 		for (const [source, message] of invalidSources) {

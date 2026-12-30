@@ -284,7 +284,7 @@ describe('loadConfig — expect expressions', () => {
         expect: { contains: hi }
         unexpected: true
 `,
-				'smokehouse.yml is invalid',
+				'smoke.config.yml is invalid',
 			],
 			[
 				`tasks:

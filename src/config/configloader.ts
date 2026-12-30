@@ -11,7 +11,7 @@ import {
 import { ConfigError } from '../system/errors';
 import type { WorkspaceFs } from '../system/fs';
 
-export const CONFIG_BASENAME = 'smokehouse';
+export const CONFIG_BASENAME = 'smoke.config';
 
 export const CONFIG_EXTENSIONS = [
 	'.mts',

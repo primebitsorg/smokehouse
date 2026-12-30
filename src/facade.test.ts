@@ -99,7 +99,7 @@ tasks:
 describe('runSmokehouse', () => {
 	it('loads a manifest file, runs tasks and returns a JSON-serializable result', async () => {
 		const { options, lines } = createOptions(
-			{ '/src/smokehouse.yml': APP_MANIFEST },
+			{ '/src/smoke.config.yml': APP_MANIFEST },
 			{
 				output: (call) =>
 					call.command === 'bash'
@@ -114,7 +114,7 @@ describe('runSmokehouse', () => {
 
 		const result = await runSmokehouse({
 			...options,
-			configPath: '/src/smokehouse.yml',
+			configPath: '/src/smoke.config.yml',
 		});
 
 		expect(result.ok).toBe(true);
@@ -192,7 +192,7 @@ tasks:
     run: echo env
 `;
 		const { options, nodevm } = createOptions({
-			'/src/smokehouse.yml': manifest,
+			'/src/smoke.config.yml': manifest,
 			'/src/smoke.env':
 				'API_URL=http://file\nOVERRIDE=from-file\nFROM_AMBIENT=from-file\n',
 			'/cwd/extra.env': 'CLI_FILE=from-extra-file\n',
@@ -200,7 +200,7 @@ tasks:
 
 		const result = await runSmokehouse({
 			...options,
-			configPath: '/src/smokehouse.yml',
+			configPath: '/src/smoke.config.yml',
 			env: {
 				PATH: '/usr/bin',
 				HOME: '/home/test',
@@ -299,16 +299,16 @@ tasks:
 
 		expect(caught).toBeInstanceOf(ConfigError);
 		expect(caught instanceof Error ? caught.message : '').toContain(
-			'smokehouse.yml is invalid',
+			'smoke.config.yml is invalid',
 		);
 	});
 
 	it('discovers config candidates and logs ignored files', async () => {
 		const { options, lines } = createOptions({
-			'/src/smokehouse.json': JSON.stringify({
+			'/src/smoke.config.json': JSON.stringify({
 				tasks: [{ name: 'json', run: 'echo json' }],
 			}),
-			'/src/smokehouse.cjs': '',
+			'/src/smoke.config.cjs': '',
 		});
 		const calls: string[] = [];
 
@@ -322,17 +322,17 @@ tasks:
 			},
 		});
 
-		expect(calls).toEqual(['/src/smokehouse.cjs']);
+		expect(calls).toEqual(['/src/smoke.config.cjs']);
 		expect(result.outcomes.map((outcome) => outcome.taskName)).toEqual([
 			'cjs',
 		]);
 		expect(lines).toContain(
-			'config: using smokehouse.cjs (ignored: smokehouse.json)',
+			'config: using smoke.config.cjs (ignored: smoke.config.json)',
 		);
 	});
 
 	it('passes env to JS config factories through the facade', async () => {
-		const { options } = createOptions({ '/src/smokehouse.mjs': '' });
+		const { options } = createOptions({ '/src/smoke.config.mjs': '' });
 
 		const result = await runSmokehouse({
 			...options,

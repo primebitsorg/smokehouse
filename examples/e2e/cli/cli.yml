@@ -102,14 +102,14 @@ tasks:
             - contains: "Unknown shell: powershell"
               stream: stderr
 
-  # JSON Schema for smokehouse.yml: emitted draft-07 document, validity and shape.
+  # JSON Schema for smoke.config.yml: emitted draft-07 document, validity and shape.
   - name: schema
     run:
       - command: smokehouse schema
         expect:
           all:
             - contains: '"$schema": "http://json-schema.org/draft-07/schema#"'
-            - contains: '"title": "smokehouse smokehouse.yml"'
+            - contains: '"title": "smokehouse smoke.config.yml"'
             - contains: '"tasks"'
             - contains: '"additionalProperties": false'
             - contains: '"podman"'
@@ -130,9 +130,9 @@ tasks:
       - command: smokehouse init
         expect:
           all:
-            - contains: "Created smokehouse.yml"
-            - contains: "Next: edit smokehouse.yml and run `smokehouse`."
-      - command: cat smokehouse.yml
+            - contains: "Created smoke.config.yml"
+            - contains: "Next: edit smoke.config.yml and run `smokehouse`."
+      - command: cat smoke.config.yml
         expect:
           all:
             - contains: 'node: ["lts"]'
@@ -142,7 +142,7 @@ tasks:
         expect:
           all:
             - exitCode: 1
-            - contains: "smokehouse.yml already exists"
+            - contains: "smoke.config.yml already exists"
               stream: stderr
       - command: smokehouse init --config nested/starter.yml
         expect:
@@ -152,7 +152,7 @@ tasks:
           exitCode: 0
       # Validation-only pass over the generated manifest: an invalid manifest
       # would fail loadConfig before the task lookup reports the missing task.
-      - command: smokehouse --config smokehouse.yml --src . --out out --runs runs --task missing
+      - command: smokehouse --config smoke.config.yml --src . --out out --runs runs --task missing
         expect:
           all:
             - exitCode: 1
@@ -164,7 +164,7 @@ tasks:
   - name: nested
     dir: e2e/cli/fixture
     run:
-      - command: smokehouse --config smokehouse.yml --src . --out out --runs runs
+      - command: smokehouse --config smoke.config.yml --src . --out out --runs runs
         expect:
           all:
             - contains: "backend: host (auto-selected)"
@@ -173,7 +173,7 @@ tasks:
             - contains: "PASS echo @ node v22"
             - contains: "PASS second @ node v22"
             - contains: "Summary: 2 passed, 0 failed (of 2)"
-      - command: smokehouse --config smokehouse.yml --src . --out out --runs runs --task echo --keep --no-cache --flush-cache
+      - command: smokehouse --config smoke.config.yml --src . --out out --runs runs --task echo --keep --no-cache --flush-cache
         expect:
           all:
             - contains: "PASS echo @ node v22"
@@ -181,7 +181,7 @@ tasks:
       - command: ls runs
         expect:
           contains: "echo@node"
-      - command: smokehouse --config smokehouse.yml --src . --out out --runs runs --task missing
+      - command: smokehouse --config smoke.config.yml --src . --out out --runs runs --task missing
         expect:
           all:
             - exitCode: 1
@@ -239,11 +239,11 @@ tasks:
           contains: ".smokehouse/out/"
       # Deterministic unwritable target: the parent is a regular file (ENOTDIR),
       # independent of user permissions.
-      - command: smokehouse --config smokehouse.yml --out smokehouse.yml/out
+      - command: smokehouse --config smoke.config.yml --out smoke.config.yml/out
         expect:
           all:
             - exitCode: 1
-            - contains: "cannot create output directory smokehouse.yml/out"
+            - contains: "cannot create output directory smoke.config.yml/out"
               stream: stderr
             - contains: "(set --out or SMOKE_OUT)"
               stream: stderr
@@ -271,7 +271,8 @@ tasks:
   # Programmatic API from the packed tarball: a local stub install makes
   # `smokehouse` importable; the fixture exercises ESM `import` and CJS
   # `require` runtime paths plus NodeNext ESM/CJS and bundler typechecking of
-  # the shipped declarations.
+  # the shipped declarations. The bundler typecheck includes `smoke.config.ts`
+  # with `baseUrl: "."` so the config filename never shadows the package (#84).
   - name: api
     dir: e2e/cli/fixture/api
     timeoutMs: 240000

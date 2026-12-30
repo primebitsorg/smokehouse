@@ -129,11 +129,11 @@ export const CLI_COMMANDS: readonly CliCommandSpec[] = [
 	},
 	{
 		name: INIT_COMMAND,
-		description: 'Create a starter smokehouse.yml',
+		description: 'Create a starter smoke.config.yml',
 	},
 	{
 		name: SCHEMA_COMMAND,
-		description: 'Print the JSON Schema for smokehouse.yml',
+		description: 'Print the JSON Schema for smoke.config.yml',
 	},
 ];
 

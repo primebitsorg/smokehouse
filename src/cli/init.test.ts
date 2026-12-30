@@ -42,9 +42,9 @@ describe('writeStarterManifest', () => {
 		const { fs, exists } = createMemfsFs({});
 		const created = await writeStarterManifest(
 			fs,
-			'nested/dir/smokehouse.yml',
+			'nested/dir/smoke.config.yml',
 		);
 		expect(created).toBe(true);
-		expect(exists('nested/dir/smokehouse.yml')).toBe(true);
+		expect(exists('nested/dir/smoke.config.yml')).toBe(true);
 	});
 });
