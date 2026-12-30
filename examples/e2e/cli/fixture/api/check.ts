@@ -90,10 +90,45 @@ const definedFactory: SmokeConfigFactory = defineConfig(
 		tasks: [{ name: `task-${env.FLAG ?? 'none'}`, run: 'echo hi' }],
 	}),
 );
+const expectConfig: SmokeConfigInput = {
+	tasks: [
+		{
+			name: 'typed-expect',
+			expect: {
+				all: [
+					{ contains: 'ok', stream: 'stdout' },
+					{ matches: { pattern: '^ok$', flags: 'im' } },
+					{ not: { notContains: 'bad' } },
+				],
+			},
+			run: [
+				{
+					command: 'echo ok',
+					expect: {
+						anyOf: [{ exitCode: 0 }, { exitCode: 'nonZero' }],
+					},
+				},
+			],
+		},
+	],
+};
+// @ts-expect-error unknown assertion key must be rejected in SmokeConfigInput
+const badExpectKey: SmokeConfigInput = { tasks: [{ name: 'bad', expect: { contain: 'x' }, run: 'echo x' }] };
+// @ts-expect-error invalid stream value must be rejected in SmokeConfigInput
+const badExpectStream: SmokeConfigInput = { tasks: [{ name: 'bad', expect: { contains: 'x', stream: 'both' }, run: 'echo x' }] };
+// @ts-expect-error exitCode is step-only and not allowed at task level
+const badTaskExitCode: SmokeConfigInput = { tasks: [{ name: 'bad', expect: { exitCode: 0 }, run: 'echo x' }] };
+// @ts-expect-error defineConfig must reject unknown expectation keys
+const badDefineConfig = defineConfig({ tasks: [{ name: 'bad', expect: { contain: 'x' }, run: 'echo x' }] });
 
 void [
 	definedConfig,
 	definedFactory,
+	expectConfig,
+	badExpectKey,
+	badExpectStream,
+	badTaskExitCode,
+	badDefineConfig,
 	assertion,
 	run,
 	log,

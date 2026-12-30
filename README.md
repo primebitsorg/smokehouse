@@ -105,6 +105,8 @@ self-tests for the runner in `examples/e2e/` (one feature per manifest, grouped 
   step-only `exitCode` leaf — exact code or `nonZero`) assert against captured output without
   shell `grep` plumbing. Output matchers take an optional `stream` modifier (`stdout`,
   `stderr` or `combined`, the default) and trees without `exitCode` still require exit `0`.
+  The expression tree is fully typed in `SmokeConfigInput`/`defineConfig` and described by the
+  generated JSON Schema, so editors/typecheck catch typos and invalid values before a run.
   Matcher strings support `${{ env.SMOKE_NODE_VERSION }}`-style templates; failed runs
   preserve the complete normalized output in `$SMOKE_OUT/<run>/smokehouse.log`.
 - **Environment variables from files and literals.** `envFile:` (manifest, relative to the

@@ -141,15 +141,24 @@ export type ExpectStream = 'stdout' | 'stderr' | 'combined';
 
 export type ExitCodeExpectation = number | 'nonZero';
 
+export type ExpectLeaf =
+	| { contains: string; stream?: ExpectStream }
+	| { notContains: string; stream?: ExpectStream }
+	| { matches: RegexSpec; stream?: ExpectStream }
+	| { notMatches: RegexSpec; stream?: ExpectStream };
+
 export type ExpectExpr =
 	| { all: ExpectExpr[] }
 	| { anyOf: ExpectExpr[] }
 	| { not: ExpectExpr }
-	| { contains: string; stream?: ExpectStream }
-	| { notContains: string; stream?: ExpectStream }
-	| { matches: RegexSpec; stream?: ExpectStream }
-	| { notMatches: RegexSpec; stream?: ExpectStream }
+	| ExpectLeaf
 	| { exitCode: ExitCodeExpectation };
+
+export type TaskExpectExpr =
+	| { all: TaskExpectExpr[] }
+	| { anyOf: TaskExpectExpr[] }
+	| { not: TaskExpectExpr }
+	| ExpectLeaf;
 
 export type StepSpec = {
 	kind: 'script' | 'command';
@@ -232,11 +241,139 @@ const relativePathSchema = z
 const artifactPathSchema = relativePathSchema
 	.refine((value) => value !== '.', { message: 'must not be "."' })
 	.describe('Relative path to collect as an artifact');
+
+const expectStreamSchema = z
+	.enum(['stdout', 'stderr', 'combined'])
+	.describe(
+		'Captured stream to match: stdout, stderr or combined (default: combined)',
+	);
+
+const regexSpecSchema = z
+	.union([
+		z.string().describe('Regular expression pattern without flags'),
+		z
+			.strictObject({
+				pattern: z.string().describe('Regular expression pattern'),
+				flags: z
+					.string()
+					.optional()
+					.describe('Regex flags: i, m, s, u, v (no duplicates)'),
+			})
+			.describe('Regular expression with optional flags'),
+	])
+	.describe('Regex string or { pattern, flags? } object');
+
+const createExpectSchema = <T extends ExpectExpr | TaskExpectExpr>(
+	allowExitCode: boolean,
+): z.ZodType<T, T> => {
+	let unionSchema: z.ZodType | undefined;
+	const schema: z.ZodType<T, T> = z.lazy(() => {
+		if (unionSchema !== undefined) {
+			return unionSchema;
+		}
+		const branches: z.ZodType[] = [
+			z
+				.strictObject({
+					all: z
+						.array(schema)
+						.min(1)
+						.describe(
+							'Non-empty list of expectations that must all match',
+						),
+				})
+				.describe('Match every child expectation'),
+			z
+				.strictObject({
+					anyOf: z
+						.array(schema)
+						.min(1)
+						.describe(
+							'Non-empty list of expectations; at least one must match',
+						),
+				})
+				.describe('Match at least one child expectation'),
+			z
+				.strictObject({
+					not: schema,
+				})
+				.describe('Match when the child expectation does not'),
+			z
+				.strictObject({
+					contains: z
+						.string()
+						.describe(
+							'Literal substring the output must contain',
+						),
+					stream: expectStreamSchema.optional(),
+				})
+				.describe(
+					'Assert the captured output contains a literal substring',
+				),
+			z
+				.strictObject({
+					notContains: z
+						.string()
+						.describe(
+							'Literal substring the output must not contain',
+						),
+					stream: expectStreamSchema.optional(),
+				})
+				.describe(
+					'Assert the captured output does not contain a substring',
+				),
+			z
+				.strictObject({
+					matches: regexSpecSchema,
+					stream: expectStreamSchema.optional(),
+				})
+				.describe(
+					'Assert the captured output matches a regular expression',
+				),
+			z
+				.strictObject({
+					notMatches: regexSpecSchema,
+					stream: expectStreamSchema.optional(),
+				})
+				.describe(
+					'Assert the captured output does not match a regular expression',
+				),
+		];
+		if (allowExitCode) {
+			branches.push(
+				z
+					.strictObject({
+						exitCode: z
+							.union([
+								z.number().int().nonnegative(),
+								z.literal('nonZero'),
+							])
+							.describe(
+								'Expected exit status: a non-negative integer or "nonZero"',
+							),
+					})
+					.describe(
+						'Assert the process exit status (step-level only)',
+					),
+			);
+		}
+		unionSchema = z.union(
+			branches as unknown as [z.ZodType, ...z.ZodType[]],
+		);
+		return unionSchema;
+	}) as unknown as z.ZodType<T, T>;
+	return schema;
+};
+
+const stepExpectSchema = createExpectSchema<ExpectExpr>(true);
+const taskExpectSchema = createExpectSchema<TaskExpectExpr>(false);
+
 const scriptStepSchema = z.union([
 	z.string().min(1).describe('Script name passed to npm run'),
 	z.strictObject({
 		script: z.string().min(1).describe('Script name passed to npm run'),
-		expect: z.unknown().optional().describe('Output assertion evaluated after this step'),
+		expect: stepExpectSchema
+			.optional()
+			.describe('Output assertion evaluated after this step'),
 	}),
 ]);
 const scriptStepListSchema = z.union([
@@ -247,7 +384,9 @@ const commandStepSchema = z.union([
 	z.string().min(1).describe('Command line run with bash -c'),
 	z.strictObject({
 		command: z.string().min(1).describe('Command line run with bash -c'),
-		expect: z.unknown().optional().describe('Output assertion evaluated after this step'),
+		expect: stepExpectSchema
+			.optional()
+			.describe('Output assertion evaluated after this step'),
 	}),
 ]);
 const commandStepListSchema = z.union([
@@ -589,8 +728,7 @@ const taskSchema = z
 			.describe(
 				'Exclusions for this task dir copy; replaces the global copy.exclude list',
 			),
-		expect: z
-			.unknown()
+		expect: taskExpectSchema
 			.optional()
 			.describe('Task-level output assertion evaluated after all steps'),
 		scripts: scriptStepListSchema
@@ -691,6 +829,8 @@ export type SmokeConfigFactory = (
 	env: ConfigEnvironment,
 ) => SmokeConfigInput | Promise<SmokeConfigInput>;
 
+export function defineConfig(config: SmokeConfigInput): SmokeConfigInput;
+export function defineConfig(config: SmokeConfigFactory): SmokeConfigFactory;
 export function defineConfig<T extends SmokeConfigInput | SmokeConfigFactory>(
 	config: T,
 ): T {
@@ -1043,6 +1183,76 @@ const normalizeExpect = (
 type RawScriptStep = string | { script: string; expect?: unknown };
 type RawCommandStep = string | { command: string; expect?: unknown };
 
+const normalizeRawStepExpectations = (
+	value: unknown,
+	stepKey: 'scripts' | 'run',
+	taskName: string,
+): unknown => {
+	if (value === undefined) {
+		return value;
+	}
+	const isArray = Array.isArray(value);
+	const entries: unknown[] = isArray ? value : [value];
+	const normalized = entries.map((entry, index) => {
+		if (
+			!isPlainRecord(entry) ||
+			!Object.hasOwn(entry, 'expect') ||
+			entry.expect === undefined
+		) {
+			return entry;
+		}
+		return {
+			...entry,
+			expect: normalizeExpect(
+				entry.expect,
+				`${stepKey}[${index}].expect`,
+				taskName,
+				{ allowExitCode: true },
+			),
+		};
+	});
+	return isArray ? normalized : normalized[0];
+};
+
+const preNormalizeExpectations = (value: unknown): unknown => {
+	if (!isPlainRecord(value) || !Array.isArray(value.tasks)) {
+		return value;
+	}
+	const tasks = value.tasks as unknown[];
+	return {
+		...value,
+		tasks: tasks.map((task) => {
+			if (!isPlainRecord(task) || typeof task.name !== 'string') {
+				return task;
+			}
+			const normalized: Record<string, unknown> = { ...task };
+			if (Object.hasOwn(task, 'expect') && task.expect !== undefined) {
+				normalized.expect = normalizeExpect(
+					task.expect,
+					'expect',
+					task.name,
+					{ allowExitCode: false },
+				);
+			}
+			if (Object.hasOwn(task, 'scripts') && task.scripts !== undefined) {
+				normalized.scripts = normalizeRawStepExpectations(
+					task.scripts,
+					'scripts',
+					task.name,
+				);
+			}
+			if (Object.hasOwn(task, 'run') && task.run !== undefined) {
+				normalized.run = normalizeRawStepExpectations(
+					task.run,
+					'run',
+					task.name,
+				);
+			}
+			return normalized;
+		}),
+	};
+};
+
 const stepTemplateError = (
 	value: string,
 	matrixNames: ReadonlySet<string>,
@@ -1341,7 +1551,7 @@ export function validateConfig(
 	value: unknown,
 	sourceLabel = 'smoke.config.yml',
 ): SmokeConfig {
-	const parsed = configSchema.safeParse(value);
+	const parsed = configSchema.safeParse(preNormalizeExpectations(value));
 	if (!parsed.success) {
 		const issues = parsed.error.issues
 			.map(
