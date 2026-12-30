@@ -5,8 +5,7 @@ import {
 	matrixEnv,
 	matrixPathSuffix,
 	matrixSlug,
-	matrixTemplateError,
-	renderMatrixTemplate,
+	matrixView,
 	resolveMatrixCombinations,
 	type MatrixValue,
 } from './matrix';
@@ -48,96 +47,10 @@ describe('resolveMatrixCombinations', () => {
 	});
 });
 
-describe('matrixTemplateError', () => {
-	const names = new Set(['bundler']);
-
-	it('accepts templates with valid placeholders and escaped literals', () => {
-		expect(matrixTemplateError('echo plain', names)).toBeNull();
-		expect(
-			matrixTemplateError('npx ${{ matrix.bundler }} build', names),
-		).toBeNull();
-		expect(
-			matrixTemplateError('npx ${{matrix.bundler}} build', names),
-		).toBeNull();
-		expect(
-			matrixTemplateError('echo $${{ matrix.missing }}', names),
-		).toBeNull();
-		expect(
-			matrixTemplateError('echo {{ matrix.missing }}', names),
-		).toBeNull();
-	});
-
-	it('rejects unknown matrix variables', () => {
-		expect(matrixTemplateError('${{ matrix.missing }}', names)).toContain(
-			'unknown matrix variable "missing"',
-		);
-		expect(
-			matrixTemplateError('${{ matrix.missing }}', new Set()),
-		).toContain('no matrix dimensions are declared');
-	});
-
-	it('rejects non-matrix names and unsupported tag types', () => {
-		expect(matrixTemplateError('${{ env.FOO }}', names)).toContain(
-			'matrix.<name>',
-		);
-		expect(
-			matrixTemplateError('${{ matrix.bundler.name }}', names),
-		).toContain('matrix.<name>');
-		expect(
-			matrixTemplateError(
-				'${{#matrix.bundler}}x${{/matrix.bundler}}',
-				names,
-			),
-		).toContain('unsupported template tag');
-		expect(matrixTemplateError('${{! comment }}', names)).toContain(
-			'unsupported template tag',
-		);
-		expect(matrixTemplateError('${{& matrix.bundler }}', names)).toContain(
-			'unsupported template tag',
-		);
-		expect(matrixTemplateError('${{{ matrix.bundler }}}', names)).toContain(
-			'unsupported template tag',
-		);
-	});
-
-	it('reports malformed templates', () => {
-		expect(matrixTemplateError('echo ${{ matrix.bundler', names)).toContain(
-			'invalid template',
-		);
-	});
-});
-
-describe('renderMatrixTemplate', () => {
-	it('substitutes placeholders and keeps plain text untouched', () => {
-		expect(
-			renderMatrixTemplate('npx ${{ matrix.bundler }} build', VALUES),
-		).toBe('npx vite build');
-		expect(
-			renderMatrixTemplate('${{matrix.bundler}}/${{ matrix.db }}', VALUES),
-		).toBe('vite/sqlite');
-		expect(
-			renderMatrixTemplate('echo {{ matrix.bundler }}', VALUES),
-		).toBe('echo {{ matrix.bundler }}');
-	});
-
-	it('renders values without HTML escaping', () => {
-		expect(
-			renderMatrixTemplate('echo ${{ matrix.value }}', [
-				{ name: 'value', value: 'a&b<c>"d"' },
-			]),
-		).toBe('echo a&b<c>"d"');
-	});
-
-	it('restores escaped literal placeholders', () => {
-		expect(
-			renderMatrixTemplate('echo $${{ matrix.bundler }}', VALUES),
-		).toBe('echo ${{ matrix.bundler }}');
-	});
-
-	it('throws on unknown variables', () => {
-		expect(() =>
-			renderMatrixTemplate('${{ matrix.missing }}', VALUES),
-		).toThrow('unknown matrix variable "missing"');
+describe('matrixView', () => {
+	it('maps dimension names to their values', () => {
+		expect(matrixView(VALUES)).toEqual({ bundler: 'vite', db: 'sqlite' });
+		expect(matrixView([])).toEqual({});
 	});
 });
 

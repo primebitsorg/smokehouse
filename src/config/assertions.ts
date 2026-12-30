@@ -10,6 +10,7 @@ import { renderStrictTemplate } from './template';
 export type ExpectTemplateView = {
 	env: Record<string, string | undefined>;
 	vars?: Record<string, string>;
+	matrix?: Record<string, string>;
 };
 
 export type OutputBuffers = {

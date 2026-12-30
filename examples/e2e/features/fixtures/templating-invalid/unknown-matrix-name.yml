@@ -1,0 +1,6 @@
+tasks:
+  - name: app
+    matrix:
+      flavor: [alpha]
+    run:
+      - 'echo ${{ matrix.missing }}'

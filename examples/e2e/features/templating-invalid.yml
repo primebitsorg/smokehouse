@@ -1,0 +1,49 @@
+# Template namespace diagnostics (#93): `matrix:` values are literal strings
+# and `env:` literals cannot reference other `env:` literals; unknown names
+# report the namespace, the known names and the task/field path. The installed
+# `smokehouse` binary validates the fixtures (runtime config checks), so no
+# tasks run; the valid fixture proves the three namespaces are accepted in
+# every template slot by `validate` too.
+# Run alone with `make e2e-config CONFIG=e2e/features/templating-invalid.yml`.
+node: 22
+
+packages:
+  - file: artifacts/smokehouse.tgz
+
+tasks:
+  - name: invalid-templates
+    dir: e2e/features/fixtures/templating-invalid
+    run:
+      # A template tag in a matrix value is rejected at load, naming the value.
+      - command: smokehouse validate --config matrix-template.yml
+        expect:
+          all:
+            - exitCode: 1
+            - contains: 'matrix.flavor: value "$${{ matrix.other }}" may not use templates; matrix values are literal strings'
+              stream: stderr
+
+      # env: literals cannot reference other env: literals; the error points at
+      # the literal and explains the restriction.
+      - command: smokehouse validate --config env-literal-ref.yml
+        expect:
+          all:
+            - exitCode: 1
+            - contains: 'task "app": env: B: unknown vars variable "A"'
+              stream: stderr
+            - contains: 'it is an env: literal: env: values cannot reference other env: literals'
+              stream: stderr
+
+      # Unknown matrix names are validated per task with the declared names.
+      - command: smokehouse validate --config unknown-matrix-name.yml
+        expect:
+          all:
+            - exitCode: 1
+            - contains: 'task "app": run[0]: unknown matrix variable "missing" (declared: flavor)'
+              stream: stderr
+
+      # The same namespaces are accepted in every template slot.
+      - command: smokehouse validate --config valid.yml
+        expect:
+          all:
+            - exitCode: 0
+            - contains: 'Config valid: valid.yml (1 task)'

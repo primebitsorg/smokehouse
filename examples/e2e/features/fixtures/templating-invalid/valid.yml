@@ -1,0 +1,17 @@
+envFile: base.env
+env:
+  GLOBAL: 'g-${{ matrix.flavor }}-${{ vars.BASE }}-${{ env.SMOKE_OUT }}'
+matrix:
+  flavor: [alpha]
+tasks:
+  - name: app
+    env:
+      TASK: '${{ matrix.flavor }}-${{ env.SMOKE_NODE_VERSION }}'
+    expect:
+      contains: 'f=${{ matrix.flavor }}'
+    run:
+      - command: 'echo ${{ matrix.flavor }} ${{ vars.GLOBAL }} ${{ env.TASK }}'
+        expect:
+          all:
+            - contains: '${{ matrix.flavor }}'
+            - matches: 'alpha|beta'

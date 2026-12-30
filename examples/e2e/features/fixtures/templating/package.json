@@ -1,0 +1,9 @@
+{
+	"name": "templating-fixture",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"alpha": "node show.mjs alpha",
+		"beta": "node show.mjs beta"
+	}
+}

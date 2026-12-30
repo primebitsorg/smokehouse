@@ -1,0 +1,6 @@
+env:
+  A: literal-a
+  B: '${{ vars.A }}'
+tasks:
+  - name: app
+    run: echo hi

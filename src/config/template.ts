@@ -15,7 +15,13 @@ export type TemplateInspection = {
 	variables: TemplateVariable[];
 };
 
-export type TemplateNamespace = 'env' | 'vars' | 'matrix';
+/**
+ * Template namespaces allowed in every template slot. `matrix:` values are the
+ * single exception: they are literal strings (see `normalizeMatrix`).
+ */
+export const TEMPLATE_NAMESPACES = ['matrix', 'env', 'vars'] as const;
+
+export type TemplateNamespace = (typeof TEMPLATE_NAMESPACES)[number];
 
 export type TemplateNameSets = Partial<
 	Record<TemplateNamespace, ReadonlySet<string>>
@@ -25,7 +31,9 @@ export type TemplateCheckOptions = {
 	allowed: readonly TemplateNamespace[];
 	/** Per-namespace known names; omit a namespace to skip name-existence checks. */
 	names?: TemplateNameSets;
-	/** Add env <-> vars cross-namespace hints to unknown-variable errors. */
+	/** Names declared by `env:` literals: unreachable from another `env:` literal. */
+	literals?: ReadonlySet<string>;
+	/** Add cross-namespace hints to unknown-variable errors. */
 	hints?: boolean;
 };
 
@@ -64,6 +72,45 @@ const knownSuffix = (
 		: `known: ${available.join(', ')}`;
 };
 
+const crossNamespaceHints = (
+	namespace: TemplateNamespace,
+	name: string,
+	options: TemplateCheckOptions,
+): string[] => {
+	const names = options.names;
+	if (names === undefined) {
+		return [];
+	}
+	const hints: string[] = [];
+	if (namespace === 'env') {
+		if (names.vars?.has(name) === true) {
+			hints.push(
+				`it is available in vars: use \${{ vars.${name} }} or forward it via envFile:, env: or --env`,
+			);
+		}
+		if (names.matrix?.has(name) === true) {
+			hints.push(`it is a matrix value: use \${{ matrix.${name} }}`);
+		}
+	}
+	if (namespace === 'vars') {
+		if (names.env?.has(name) === true) {
+			hints.push(`it is available in env: use \${{ env.${name} }}`);
+		}
+		if (names.matrix?.has(name) === true) {
+			hints.push(`it is a matrix value: use \${{ matrix.${name} }}`);
+		}
+	}
+	if (namespace === 'matrix') {
+		if (names.env?.has(name) === true) {
+			hints.push(`it is available in env: use \${{ env.${name} }}`);
+		}
+		if (names.vars?.has(name) === true) {
+			hints.push(`it is available in vars: use \${{ vars.${name} }}`);
+		}
+	}
+	return hints;
+};
+
 const unknownVariableMessage = (
 	namespace: TemplateNamespace,
 	name: string,
@@ -75,20 +122,11 @@ const unknownVariableMessage = (
 	if (options.hints !== true) {
 		return base;
 	}
-	if (namespace === 'env') {
-		const vars = options.names?.vars;
-		if (vars !== undefined && vars.has(name)) {
-			return `${base}; it is available in vars: use \${{ vars.${name} }} or forward it via envFile:, env: or --env`;
-		}
-		return base;
+	if (options.literals?.has(name) === true) {
+		return `${base}; it is an env: literal: env: values cannot reference other env: literals`;
 	}
-	if (namespace === 'vars') {
-		const env = options.names?.env;
-		if (env !== undefined && env.has(name)) {
-			return `${base}; it is available in env: use \${{ env.${name} }}`;
-		}
-	}
-	return base;
+	const hints = crossNamespaceHints(namespace, name, options);
+	return hints.length === 0 ? base : `${base}; ${hints.join('; ')}`;
 };
 
 export function templateError(
@@ -122,6 +160,19 @@ export function templateHasVariables(template: string): boolean {
 	return inspectTemplate(template).variables.length > 0;
 }
 
+/** Namespace roots referenced by a template (empty for plain text). */
+export function templateRoots(template: string): TemplateNamespace[] {
+	const inspected = inspectTemplate(template);
+	if (inspected.issue !== null) {
+		return [];
+	}
+	const roots = new Set<TemplateNamespace>();
+	for (const variable of inspected.variables) {
+		roots.add(variable.root as TemplateNamespace);
+	}
+	return [...roots];
+}
+
 export function renderStrictTemplate(
 	template: string,
 	view: Partial<
@@ -132,7 +183,7 @@ export function renderStrictTemplate(
 	if (inspected.issue !== null) {
 		throw new Error(
 			templateError(template, {
-				allowed: ['env', 'vars', 'matrix'],
+				allowed: TEMPLATE_NAMESPACES,
 			}) ?? 'invalid template',
 		);
 	}
@@ -198,25 +249,4 @@ export function renderTemplate(
 		escape: (value: unknown) => String(value),
 	});
 	return restoreEscapes(rendered);
-}
-
-export function envTemplateError(
-	template: string,
-	envNames: ReadonlySet<string>,
-): string | null {
-	return templateError(template, {
-		allowed: ['env'],
-		names: { env: envNames },
-	});
-}
-
-export function envTemplateHasVariables(template: string): boolean {
-	return templateHasVariables(template);
-}
-
-export function renderEnvTemplate(
-	template: string,
-	env: Record<string, string | undefined>,
-): string {
-	return renderStrictTemplate(template, { env });
 }
