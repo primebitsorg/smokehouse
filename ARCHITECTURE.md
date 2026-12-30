@@ -773,12 +773,12 @@ Node's `require(esm)` namespace differs from bundler ESM-to-CJS interop.
 | `runner.ts`           | Orchestration: resolve stubs, resolve effective backends, group/prepare/schedule runs with concurrency, collect outcomes, provenance, summary             |
 | `facade.ts`           | `runSmokehouse(options)`: config discovery/loading (YAML/JSON/JS/TS), env/variable loading, task filter, real `RunnerDeps` wiring, `{ outcomes, summary, ok }` result |
 | `index.ts`            | Curated public API exports for the npm package root entry                                                                                                 |
-| `clioptions.ts`       | CLI option spec (flags, placeholders, descriptions, completion hints), CLI commands, and `--help` rendering                                               |
+| `clioptions.ts`       | CLI option spec (flags, placeholders, descriptions, array/boolean hints, completion hints), CLI commands and the `Commands:` help block                     |
 | `completions.ts`      | Render bash/zsh/fish completion scripts from the CLI option/command spec                                                                                  |
 | `schema.ts`           | Render the JSON Schema for `smokehouse.yml` from `configSchema` via `z.toJSONSchema`                                                                      |
 | `init.ts`             | Starter `smokehouse.yml` template and exclusive write (never overwrites)                                                                                  |
 | `version.ts`          | Package version read from the `package.json` beside the module (`src/` and bundled `dist/` are both one level under the package root)                    |
-| `cli.ts`              | Argument parsing, command dispatch, signal handling; delegates runs to `runSmokehouse`                                                                   |
+| `cli.ts`              | `yargs` setup (option definitions, help, errors), command dispatch, signal handling; delegates runs to `runSmokehouse`                                   |
 | `log.ts`              | `Logger`                                                                                                                                                  |
 
 All external effects are injected through `RunnerDeps`: `WorkspaceFs`, `CommandRunner`,

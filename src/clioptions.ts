@@ -9,6 +9,8 @@ export type CliOption = {
 	description: string;
 	/** Default value text shown in help as `(default: …)`. */
 	defaultText?: string;
+	/** Repeatable option: parsed as a string array. */
+	array?: true;
 	/** How completion scripts finish this option's value. */
 	completes?: 'file' | 'directory';
 };
@@ -75,6 +77,7 @@ export const CLI_OPTIONS: readonly CliOption[] = [
 		name: 'env-files',
 		placeholder: '<path>',
 		description: 'Extra env file forwarded to runs (repeatable)',
+		array: true,
 		completes: 'file',
 	},
 	{
@@ -82,6 +85,7 @@ export const CLI_OPTIONS: readonly CliOption[] = [
 		placeholder: '<name[=value]>',
 		description:
 			'Set a run env variable; without "=value" reads the environment (repeatable)',
+		array: true,
 	},
 	{
 		name: 'version',
@@ -140,53 +144,21 @@ export const optionFlag = (option: CliOption): string => `--${option.name}`;
 export const optionShortFlag = (option: CliOption): string | null =>
 	option.short === undefined ? null : `-${option.short}`;
 
-/** Label shown in the help table (e.g. `--config <path>` or `-h, --help`). */
-export const optionLabel = (option: CliOption): string => {
-	const long = option.placeholder
-		? `${optionFlag(option)} ${option.placeholder}`
-		: optionFlag(option);
-	return option.short === undefined ? long : `-${option.short}, ${long}`;
-};
-
-const labelColumn = 18;
-const descriptionColumn = 26;
-
-const pad = (text: string, width: number): string =>
-	text.length >= width ? `${text} ` : text.padEnd(width);
-
-const formatOptionLine = (option: CliOption): string => {
-	const description =
-		option.defaultText === undefined
-			? option.description
-			: `${pad(option.description, descriptionColumn)}(default: ${option.defaultText})`;
-	return `  ${pad(optionLabel(option), labelColumn)}${description}`;
-};
-
-const commandLabel = (command: CliCommandSpec): string =>
+/** Label of a command in usage/help (e.g. `completion <bash|zsh|fish>`). */
+export const commandLabel = (command: CliCommandSpec): string =>
 	command.values === undefined
 		? command.name
 		: `${command.name} <${command.values.join('|')}>`;
 
-const renderCommandLines = (): string[] => {
-	const width =
-		Math.max(...CLI_COMMANDS.map((command) => commandLabel(command).length)) +
-		2;
-	return CLI_COMMANDS.map(
-		(command) =>
-			`  ${commandLabel(command).padEnd(width)}${command.description}`,
-	);
-};
-
-export const renderHelp = (): string =>
-	[
-		'smokehouse — clean-room smoke tests for npm packages',
-		'',
-		'Usage: smokehouse [options]',
-		...CLI_COMMANDS.map((command) => `       smokehouse ${commandLabel(command)}`),
-		'',
+/** `Commands:` block for the yargs help epilog. */
+export const renderCommandsHelp = (): string => {
+	const labels = CLI_COMMANDS.map(commandLabel);
+	const width = Math.max(...labels.map((label) => label.length)) + 2;
+	return [
 		'Commands:',
-		...renderCommandLines(),
-		'',
-		'Options:',
-		...CLI_OPTIONS.map(formatOptionLine),
+		...CLI_COMMANDS.map(
+			(command, index) =>
+				`  ${labels[index].padEnd(width)}${command.description}`,
+		),
 	].join('\n');
+};

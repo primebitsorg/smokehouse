@@ -280,8 +280,10 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   script), `schema` (draft-07 JSON Schema for `smokehouse.yml` generated via `z.toJSONSchema`)
   and `init` (writes a starter `smokehouse.yml` — `lts` across npm and pnpm — in cwd,
   `--config` selects the path, never overwrites; `src/init.ts`);
-  option spec, command list, help text and completion scripts all render from
-  `src/clioptions.ts` (`src/completions.ts` renders the scripts, `src/schema.ts` the schema);
+  option/command spec in `src/clioptions.ts` feeds the `yargs` parser and help (`src/cli.ts`) and
+  the static completion scripts (`src/completions.ts`; yargs' built-in completion is
+  shell-env-bound and dynamic, so `completion <shell>` stays a spec-driven renderer);
+  `src/schema.ts` renders the schema;
   env `SMOKE_SRC`, `SMOKE_OUT`, `SMOKE_RUNS`, `FNM_DIR`. Exit 0 only if every run passed; one
   failed run never stops the remaining runs.
 - Manifest JSON Schema: `smokehouse.schema.json` at the repo root for the `main` raw URL, shipped
@@ -323,10 +325,10 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   `fs.ts` (fs adapter + `copyDir`), `workspace.ts` (example copy, stub materialization/pin
   injection per manager, install/script/command helpers, failure log, artifact collection,
   cleanup), `log.ts`, `runner.ts` (matrix + backend scheduling + summary), `clioptions.ts` (CLI
-  option/command spec + help render), `completions.ts` (bash/zsh/fish script renderers),
+  option/command spec + commands help block), `completions.ts` (bash/zsh/fish script renderers),
   `schema.ts` (`configSchema` → JSON Schema), `init.ts` (starter manifest template + exclusive
   write), `version.ts` (package version read from the `package.json` beside the module),
-  `cli.ts` (args + command dispatch + signal/exit wrapper over the facade). `tasks.ts`,
+  `cli.ts` (yargs setup + command dispatch + signal/exit wrapper over the facade). `tasks.ts`,
   `browser.ts`, `http.ts` are removed.
 - Unit tests live beside sources as `src/*.test.ts` (vitest; shared fakes in
   `src/__tests__/fakes.ts`). Rules:

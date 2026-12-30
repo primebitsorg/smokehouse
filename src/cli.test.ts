@@ -2,13 +2,13 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { main, parseCliArgs } from './cli.js';
 import {
+	CLI_COMMANDS,
 	CLI_OPTIONS,
 	COMPLETION_COMMAND,
 	INIT_COMMAND,
 	SCHEMA_COMMAND,
 	optionFlag,
 	optionShortFlag,
-	renderHelp,
 } from './clioptions.js';
 
 describe('parseCliArgs', () => {
@@ -227,10 +227,23 @@ describe('parseCliArgs', () => {
 		}
 	});
 
-	it('embeds no container image paths in defaults or help text', () => {
-		expect(renderHelp()).not.toContain('/mnt/smokehouse');
+	it('renders help with every option and command and no container image paths', async () => {
+		const lines: string[] = [];
+		const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => {
+			lines.push(String(line));
+		});
+		onTestFinished(() => log.mockRestore());
+		await main(['--help'], {});
+		const help = lines.join('\n');
+		expect(help).toContain('Usage: smokehouse [options]');
+		expect(help).toContain('Commands:');
+		expect(help).not.toContain('/mnt/smokehouse');
 		for (const option of CLI_OPTIONS) {
+			expect(help).toContain(optionFlag(option));
 			expect(option.defaultText ?? '').not.toContain('/mnt/smokehouse');
+		}
+		for (const command of CLI_COMMANDS) {
+			expect(help).toContain(`smokehouse ${command.name}`);
 		}
 	});
 });
