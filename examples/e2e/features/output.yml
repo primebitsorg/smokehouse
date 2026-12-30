@@ -1,8 +1,9 @@
 # Output contract: the compact default prints a bounded output preview and the
-# rendered `expect` checks per step, `--verbose` streams the full output, the
-# summary carries the run-phase duration, and a failing run prints a structured
-# failure block with the config location, step, exit code, excerpt and the
-# transcript path after the failure.
+# rendered `expect` checks per step, `--verbose` streams the full output (closing
+# each step's pending line so a step without a trailing newline never bleeds
+# into the next step), the summary carries the run-phase duration, and a failing
+# run prints a structured failure block with the config location, step, exit
+# code, excerpt and the transcript path after the failure.
 node: 22
 
 tasks:
@@ -23,6 +24,13 @@ tasks:
             - contains: "  $ printf '%s%s\\n' output- marker"
             - contains: "    │ output-marker"
             - contains: '    ✓ contains "output-marker"'
+            - matches:
+                pattern: '^    │ alpha$'
+                flags: m
+            - matches:
+                pattern: '^    │ beta$'
+                flags: m
+            - notContains: alphabeta
             - contains: "PASS output @ node v22"
 
   - name: failure-block

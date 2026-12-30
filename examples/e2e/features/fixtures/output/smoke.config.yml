@@ -1,6 +1,9 @@
 # Output-contract fixture: the step prints `output-marker` while its command
 # echo stays `output- marker`, so a compact run can assert that the printed
-# output is hidden (and a `--verbose` run that it streams guttered).
+# output is hidden (and a `--verbose` run that it streams guttered). The last
+# two steps print without a trailing newline, so a verbose run asserts that
+# each step's pending line is closed before the next step starts (never
+# glued into `alphabeta`).
 node: 22
 
 tasks:
@@ -9,3 +12,9 @@ tasks:
       - command: printf '%s%s\n' output- marker
         expect:
           contains: output-marker
+      - command: printf alpha
+        expect:
+          contains: alpha
+      - command: printf 'beta\n'
+        expect:
+          contains: beta

@@ -233,6 +233,104 @@ describe('createRunReporter', () => {
 		]);
 	});
 
+	it('closes a step’s unterminated last line before the next step starts', () => {
+		const { lines, reporter } = createReporter();
+
+		reporter.runStart('app');
+		reporter.step('cat ru.json', { level: 'verbose' });
+		reporter.output('{\n  "a": 1\n}', 'stdout', { level: 'verbose' });
+		reporter.stepResult({
+			output: {
+				stdout: '{\n  "a": 1\n}',
+				stderr: '',
+				combined: '{\n  "a": 1\n}',
+			},
+			checks: ['contains "a"'],
+			level: 'verbose',
+		});
+		reporter.step('cat fr.json', { level: 'verbose' });
+		reporter.output('{\n  "b": 2\n}', 'stdout', { level: 'verbose' });
+		reporter.stepResult({
+			output: {
+				stdout: '{\n  "b": 2\n}',
+				stderr: '',
+				combined: '{\n  "b": 2\n}',
+			},
+			checks: ['contains "b"'],
+			level: 'verbose',
+		});
+		reporter.info('artifacts: locales saved to /out/locales');
+		reporter.runEnd({ label: 'app', ok: true, durationMs: 1000 });
+
+		expect(lines).toEqual([
+			'',
+			'==> app',
+			'  $ cat ru.json',
+			'    │ {',
+			'    │   "a": 1',
+			'    │ }',
+			'    ✓ contains "a"',
+			'  $ cat fr.json',
+			'    │ {',
+			'    │   "b": 2',
+			'    │ }',
+			'    ✓ contains "b"',
+			'artifacts: locales saved to /out/locales',
+			'PASS app (1.0s)',
+		]);
+	});
+
+	it('closes the previous step’s line at the next step echo', () => {
+		const { lines, reporter } = createReporter();
+
+		reporter.step('cat a.txt', { level: 'verbose' });
+		reporter.output('tail without newline', 'stdout', { level: 'verbose' });
+		reporter.step('cat b.txt', { level: 'verbose' });
+		reporter.runEnd({ label: 'app', ok: true, durationMs: 0 });
+
+		expect(lines).toEqual([
+			'  $ cat a.txt',
+			'    │ tail without newline',
+			'  $ cat b.txt',
+			'PASS app (0.0s)',
+		]);
+	});
+
+	it('flushes only the tagged run’s carries at its step boundary', () => {
+		const { lines, reporter } = createReporter();
+
+		reporter.output('a', 'stdout', { tag: '[app@node22.20.0]', level: 'verbose' });
+		reporter.output('b', 'stdout', {
+			tag: '[other@node22.20.0]',
+			level: 'verbose',
+		});
+		reporter.stepResult({
+			output: { stdout: 'a', stderr: '', combined: 'a' },
+			checks: [],
+			tag: '[app@node22.20.0]',
+			level: 'verbose',
+		});
+		reporter.runEnd({
+			label: 'app',
+			ok: true,
+			durationMs: 0,
+			tag: '[app@node22.20.0]',
+		});
+		reporter.runEnd({
+			label: 'other',
+			ok: true,
+			durationMs: 0,
+			tag: '[other@node22.20.0]',
+		});
+
+		expect(lines).toEqual([
+			'[app@node22.20.0] │ a',
+			'PASS app (0.0s)',
+			'[other@node22.20.0] │ b',
+			'PASS other (0.0s)',
+		]);
+	});
+
 	it('keeps stdout and stderr carries independent and tags concurrent runs', () => {
 		const { lines, reporter } = createReporter();
 

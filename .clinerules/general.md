@@ -208,7 +208,8 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   160 chars), the rendered `expect` checks of a passing step (`    ✓ <matchers>`, templates
   expanded via `summarizeExpect`, `all` flattened, `anyOf`/`not` nested, max 3 + `+N more`;
   task-level `expect` → `    ✓ task expect: …` after the last step), `PASS`/`FAIL <label> (Ns)`),
-  `verbose` (streams the full output guttered `    │ <line>`, buffered across chunks, keeps the
+  `verbose` (streams the full output guttered `    │ <line>`, buffered across chunks with the
+  pending line flushed at each step boundary, keeps the
   checks) and `quiet` (no per-run output; only `Summary:` + `Failed:` index; warnings and
   `--debug` still print). Levels resolve per scope: CLI/`SMOKE_LOG` → step `log:` → task `log:` →
   global `log:` → `compact` (facade `logLevel`/`quiet`/`verbose` → `RunnerDeps.logLevel` +
