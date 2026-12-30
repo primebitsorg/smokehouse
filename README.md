@@ -782,15 +782,26 @@ cached volume — so `playwright install` costs a download only once.
   `mounts.yml`, `network-none.yml` — container features plus the express + React matrix over
   LTS × package managers × peers in concurrent rootless Podman containers).
 
+Self-test manifests are declarative specifications, not shell scripts: declare what a run
+installs and checks with manifest fields (`packages:`, `dir:`, `expect:`), never by discovering
+host/container layout in `run:` commands (`readlink`, `dirname`, `ln -s`, environment probing).
+When a task needs the package under test (its CLI, import or type declarations), declare its
+tarball in `packages:` (top-level or a task override): the runner injects it into the fresh
+workspace, so the bin is on `PATH` and the package resolves from `node_modules` exactly like a
+consumer install. Put non-trivial setup in the fixture project/scripts, and keep every step
+reading as a scenario with a self-documenting `expect:`.
+
 Every example runs smokehouse inside Docker: host-backend manifests in the `smoke` compose
 service and container-backend manifests in `nested`; nothing from `examples/` is executed on
 the host. `make deps` downloads the tarballs into `examples/artifacts/` (gitignored), `make
-test` runs the unit tests, `make cli-test` runs the CLI self-test, `make e2e` runs the
-showcase, `make e2e-features` runs every quick feature manifest (`make e2e-config
-CONFIG=e2e/features/<name>.yml` runs one), and `make e2e-container-backend` runs every
-container-backend manifest (`make e2e-container-config
-CONFIG=e2e/container-backend/<name>.yml` runs one). (`anylang` is a temporary stand-in for
-`transly`, whose 2.0.0 ESM entry is broken; see `examples/smoke.config.yml`.)
+pack` builds and packs the smokehouse tarball for the CLI self-test and self-tests that install
+it via `packages:`, `make test` runs the unit tests, `make cli-test` runs the CLI self-test,
+`make e2e` runs the showcase, `make e2e-features` runs every quick feature manifest (`make
+e2e-config CONFIG=e2e/features/<name>.yml` runs one; both pack the smokehouse tarball first),
+and `make e2e-container-backend` runs every container-backend manifest
+(`make e2e-container-config CONFIG=e2e/container-backend/<name>.yml` runs one). (`anylang` is a
+temporary stand-in for `transly`, whose 2.0.0 ESM entry is broken; see
+`examples/smoke.config.yml`.)
 
 ## Releasing
 

@@ -34,6 +34,12 @@ the example's own scripts must work in its directory without smokehouse.
   for config discovery/formats put fixture configs beside the manifest under
   `examples/e2e/features/fixtures/config-*/` and invoke the installed `smokehouse` binary inside
   a task (nested CLI) so `--config`/discovery runs without a local `smokehouse` install.
+  Invalid-config self-tests emulate the editor instead of running smokehouse's own validation
+  against them: a bad YAML is validated only against the installed package's generated JSON
+  Schema ([Ajv](https://ajv.js.org/), draft-07) and a bad TS config is typechecked with
+  [TypeScript](https://www.typescriptlang.org/) against the installed package's declarations.
+  Expectations pin the concrete schema/type diagnostics (offending property, paths, values),
+  never generic "it failed" markers.
 
 ## Non-negotiable: real execution, no simulation
 
@@ -55,6 +61,13 @@ the example's own scripts must work in its directory without smokehouse.
   run.
 - **Stub package**: the example must import and execute the task's `packages:` tarball at
   runtime; it must be genuinely used, not optional and not reimplemented.
+- **Manifests stay declarative.** A self-test manifest is a specification, not a shell script:
+  declare what a run installs and asserts with manifest fields (`packages:`, `dir:`, `expect:`).
+  To make the package under test available (CLI on `PATH`, importable, type-resolvable), put
+  its tarball in `packages:` — top-level or a task override — so the runner installs it into
+  the fresh workspace. Never discover container/host layout in `run:` commands (`readlink`,
+  `dirname`, `ln -s`, path/env probing). Put non-trivial setup in the fixture project/scripts
+  and keep `expect:` self-documenting (also documented in README `Examples`).
 - **Self-tests declare expectations, not shell pass/fail markers.** A step's command prints the
   observed state it asserts (actual values, with an explicit sentinel such as `<unset>` for
   missing variables) and its `expect:` states the expected output. Never assert with

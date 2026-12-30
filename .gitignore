@@ -6,3 +6,4 @@ smokehouse.schema.json
 
 # We can create this file in root for debugging
 /smoke.config.*
+/*.tgz

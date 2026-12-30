@@ -847,6 +847,14 @@ keeps the browsers for examples).
   smokehouse container, installs that tarball as a global stub, and asserts the installed
   binary's help, flags, nested run lifecycle, task filtering, `--keep`, error/exit-code
   behavior and the failure transcript with `expect`. It runs in CI before publish.
+- Editor-surface self-test: `examples/e2e/features/config-invalid-expects.yml` never lets
+  smokehouse load its invalid fixtures. A task `packages:` override installs the packed
+  `smokehouse` tarball into the workspace (so the nested CLI and `tsc` resolve the installed
+  package declaratively — no shell path discovery; `make e2e-features`/`make e2e-config` depend
+  on `pack` for this), then validates a bad `smoke.config.yml` only against the generated JSON
+  Schema (`smokehouse schema` + [Ajv](https://ajv.js.org/), draft-07) and typechecks a bad
+  `smoke.config.ts` with [TypeScript](https://www.typescriptlang.org/) against the installed
+  declarations, asserting the concrete diagnostics for wrong `expect:` values.
 
 ## Out of scope / planned
 

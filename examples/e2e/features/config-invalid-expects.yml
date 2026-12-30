@@ -1,0 +1,41 @@
+# Invalid configs are rejected by the same surfaces an editor uses, without
+# smokehouse loading them. The task `packages:` override installs the packed
+# smokehouse tarball into the workspace, so the nested CLI (`smokehouse schema`)
+# and `tsc` resolve the installed package like a consumer install:
+# - the YAML config is checked against the generated JSON Schema
+#   ([Ajv](https://ajv.js.org/), draft-07, which supports the schema's
+#   ECMA-262 regex patterns);
+# - the TypeScript config is typechecked against the package's declarations.
+node: 22
+
+tasks:
+  - name: invalid-expects
+    dir: e2e/features/fixtures/config-invalid-expects
+    packages:
+      - file: artifacts/smokehouse.tgz
+    timeoutMs: 240000
+    run:
+      # Write the JSON Schema of the installed smokehouse package; the YAML
+      # config points its yaml-language-server directive at this file.
+      - command: smokehouse schema > smokehouse.schema.json
+        expect:
+          exitCode: 0
+
+      - command: node validate-schema.mjs smokehouse.schema.json smoke.config.yml
+        expect:
+          all:
+            - exitCode: 1
+            - contains: "/tasks/0/run/0/expect: must match exactly one schema in oneOf"
+            - contains: "/tasks/0/run/0/expect: must NOT have additional properties (contain)"
+            - contains: "/tasks/0/run/0/expect: must have required property 'contains'"
+            - contains: "/tasks/1/run/0/expect/stream: must be equal to one of the allowed values (stdout, stderr, combined)"
+            - contains: "/tasks/2/run/0/expect/all: must NOT have fewer than 1 items"
+            - contains: "/tasks/3/expect: must NOT have additional properties (exitCode)"
+
+      - command: tsc --noEmit
+        expect:
+          all:
+            # tsc exits 2 when it reports diagnostics.
+            - exitCode: 2
+            - contains: "Object literal may only specify known properties"
+            - contains: "'contain' does not exist in type"
