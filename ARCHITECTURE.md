@@ -1,5 +1,18 @@
 # smokehouse runner architecture
 
+> **Moved.** This document is superseded by the contributor docs:
+> - [Architecture overview](docs/contributing/architecture/index.md)
+> - [Run lifecycle](docs/contributing/architecture/run-lifecycle.md)
+> - [Config and matrix pipeline](docs/contributing/architecture/config-and-matrix.md)
+> - [Backends and containers](docs/contributing/architecture/backends-and-containers.md)
+> - [Packaging and API](docs/contributing/architecture/packaging-and-api.md)
+> - [Module map](docs/contributing/module-map.md), [Testing](docs/contributing/testing.md),
+>   [Release](docs/contributing/release.md)
+>
+> User-facing documentation: [docs/index.md](docs/index.md).
+> The content below is kept only until this file is deleted (`git rm ARCHITECTURE.md`); do not edit
+> it — update the docs pages instead.
+
 Status: pre-1.0 specification. This file is the normative contract of the runner and its
 manifest (`smoke.config.yml`). The user-facing introduction lives in `README.md`.
 

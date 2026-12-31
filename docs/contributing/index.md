@@ -1,0 +1,67 @@
+# Contributing
+
+This tree documents how smokehouse itself is built. User documentation lives one level up in
+`docs/` and is the published site; `docs/contributing/` is excluded from the site build. Agent-facing
+process rules live in `.clinerules/`.
+
+## Where knowledge belongs
+
+- **User-visible behavior and semantics** (manifest fields, CLI flags, env precedence, expect
+  grammar) live in the user docs — [Manifest](../reference/manifest.md),
+  [CLI](../reference/cli.md), [Environment](../reference/environment.md),
+  [Expect](../reference/expect.md), [Concepts](../concepts.md).
+- **Why the implementation is shaped this way** (resolution order, invariants, lifecycle,
+  container internals, packaging) belongs here. Contributing pages link to `../reference/*` instead
+  of restating field lists, flags or precedence tables.
+- **Repo workflow** (setup, unit/self-tests, examples rules, release process) is in this folder.
+- **Agent process rules** (tooling prohibitions, communication, memory maintenance) are in
+  `.clinerules/`.
+
+## Setup
+
+Prerequisites: Node.js 22.12+ (the CLI runtime), npm, and Docker — every example and self-test runs
+in the compose stack, never on the host. `tsdown` (the bundler) is a devDependency and wants a
+build-time Node of `^22.18 || ^24.11 || >=26`.
+
+```sh
+npm ci
+npm run typecheck    # tsc --noEmit
+npm test             # vitest run (unit tests, memfs, no real spawns)
+npm run build        # tsdown bundles dist/
+npm run schema       # regenerate smokehouse.schema.json
+```
+
+`make` targets (shell orchestration lives in `scripts/run-configs.sh`; the Makefile is a thin
+menu):
+
+| Target | What it runs |
+| --- | --- |
+| `make deps` | Download example tarballs into `examples/artifacts/` (gitignored) |
+| `make pack` | Build and pack the smokehouse tarball into `examples/artifacts/smokehouse.tgz` |
+| `make test` | Unit tests |
+| `make build` | Build the compose images (`smoke`, `nested`, `worker`) |
+| `make cli-test` | CLI self-test (`examples/e2e/cli/cli.yml`) in the `unprivileged` service |
+| `make e2e` | User-facing showcase (`examples/smoke.config.yml`) in the `smoke` service |
+| `make e2e-features` | Every `examples/e2e/features/*.yml` (single: `make e2e-config CONFIG=...`) |
+| `make e2e-container-backend` | Every `examples/e2e/container-backend/*.yml` in `nested` (single: `make e2e-container-config CONFIG=...`) |
+| `make clean` | Remove `examples/artifacts`, `dist`, `node_modules`, `out` |
+
+`.env.dev` (gitignored, `KEY=value` lines) and `make <target> LOG=verbose` forward `SMOKE_LOG`
+into the compose services so you can pick quiet/compact/verbose logs without editing manifests.
+Host-side steps are limited to container lifecycle (`deps`, `pack`, `build`, `ci-images`,
+`save`/`load`); never mount the Docker socket into a smokehouse container.
+
+## Repo orientation
+
+| Path | What lives there |
+| --- | --- |
+| `src/` | TypeScript sources, tests beside their modules ([module map](module-map.md)), Dockerfiles |
+| `examples/smoke/` + `examples/smoke.config.yml` | User-facing showcase projects |
+| `examples/e2e/` | Runner self-tests (one feature per manifest; `cli/`, `features/`, `container-backend/`) |
+| `scripts/run-configs.sh` | Compose orchestration for config loops |
+| `compose.yml` | `smoke`, `unprivileged`, `nested` services and the build-only `worker` image |
+| `.github/workflows/` | Reusable CI, PR previews, release gate/publish, manual smoke |
+| `smokehouse.schema.json` | Generated manifest schema (committed for the `main` raw URL) |
+
+Next: [architecture](architecture/index.md), [module map](module-map.md), [testing](testing.md),
+[release](release.md).

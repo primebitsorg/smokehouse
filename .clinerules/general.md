@@ -1,124 +1,29 @@
-## What it is
+# smokehouse
 
 Clean-room smoke tests for npm packages before publish: the runner installs the provided
 packed tarballs into a fresh consumer workspace, then runs the manifest's tasks once per
 Node.js version. No test framework API is provided: tests are ordinary shell commands,
 node/tsx programs, fixture projects or HTML pages that use the installed package as a user would.
 
-## Product decisions
+## Where knowledge lives (do not duplicate here)
 
-- The CLI package is published to npm as `smokehouse` (Apache-2.0; `bin: smokehouse ->
-dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, build,
-  `make cli-test` (which packs the tarball) and then `npm publish` (`prepack` rebuilds
-  `dist/` and the JSON Schema); it does not run `make e2e` — the CI release gate covers the
-  full smoke suite (`release-image.yml` passes `smoke: true`). Two Docker
-  images are published to GitHub Container Registry: the CLI `ghcr.io/primebitsorg/smokehouse`
-  and the worker task environment `ghcr.io/primebitsorg/smokehouse-worker`.
-- Image tags apply to both images: `latest` = newest stable release only; `X.Y.Z` immutable +
-  moving `X.Y`/`X`; `dev` = newest published image of any kind (including PR previews, do not
-  pin); PR previews are `pr-<number>` and `pr-<number>-<sha>`. Releases are driven by the
-  `package.json` version on `main` (idempotent when the version tag already exists; each image
-  is checked and published independently). Both GHCR packages must stay **public**: they
-  were made public once in the organization package settings — the workflow cannot do it
-  (`GITHUB_TOKEN` can publish, install, delete and restore packages of the workflow
-  repository but has no package-admin rights on org packages; the org packages API answers
-  404 for it, and no PAT secret is configured). A fresh-runner `verify` job does anonymous
-  `docker pull` of `latest` + version for both images (the guard that packages stay public),
-  and an `end-user` shell job on a
-  runner without `fnm` that installs the packed CLI globally, then runs `smokehouse init` and
-  `smokehouse` in a temp project (default paths, auto-selected container backend, public
-  worker image, artifact dirs under `<project>/.smokehouse/out`); the GitHub release job
-  depends on both.
-- The npm package also ships a typed dual ESM/CJS programmatic API bundled with `tsdown`:
-  `exports["."]` has `import` (`dist/index.js` + `dist/index.d.ts`) and `require`
-  (`dist/index.cjs` + `dist/index.d.cts`) conditions, plus `main`/`module`/`types` fallbacks;
-  `dist/` contains only bundled entries (`index.js`, `index.cjs`, `index.d.ts`, `index.d.cts`,
-  `cli.js`, `reaper.js`), never per-source files. `src/facade.ts` owns `runSmokehouse(options)`
-  and the real `RunnerDeps` wiring; `cli.ts` is a thin argv/signal/exit wrapper over it.
-  `src/index.ts` is the curated public surface (facade, `loadConfig`, `ConfigError`,
-  `formatSummary`, defaults, assertion/stub helpers, extension contracts); workspace/session/
-  reaper/run-lifecycle/CLI internals are never re-exported and deep imports are blocked by
-  `exports`. Extension contracts are experimental pre-1.0; imports stay side-effect-free.
-  `src/reaper-entry.ts` is a dedicated bundle entry spawned by `launchReaper` (`reaper.js`), so
-  the reaper check never runs when library/CLI bundles are imported. `tsdown` is a devDependency
-  (build-time Node `^22.18 || ^24.11 || >=26`); `tsconfig.json` still drives `npm run typecheck`.
-  `make cli-test` includes an `api` task that installs the packed tarball locally and checks
-  `import` + `require` runtime runs, NodeNext ESM/CJS typings and a bundler-resolution typecheck.
-- TypeScript only. The CLI image's runtime stage contains compiled `dist/` + production
-  `node_modules` only — never `.ts` sources; build happens in a multi-stage Docker build which
-  packs the package (`npm pack`) and installs that tarball (`bin: smokehouse`, `files: ["dist"]`),
-  so the image exercises the packaged artifact. Two Dockerfiles, both
-  self-contained: `src/Dockerfile` is the CLI image on `node:26-trixie-slim` (Node.js + fnm +
-  rootless Podman + `buildah` + Chromium system libraries via
-  `playwright@1.66.1 install-deps chromium`; default `USER root`, uid 2000 `smoke` ready for
-  compose non-root services; compose `smoke`, `unprivileged` (non-root host-backend CLI
-  self-test) and `nested`; `/var/cache/smokehouse/*` dirs owned by `smoke` with `.keep`
-  markers so fresh named volumes inherit that ownership), and `src/Dockerfile.worker` is the
-  worker image on `debian:trixie-slim` (`DEFAULT_CONTAINER_IMAGE`; fnm + `git` + Chromium
-  system libraries derived from the same Playwright `install-deps` in a throwaway Node build
-  stage; no Node.js, no smokehouse, no Podman; root, no entrypoint). Layer order keeps
-  expensive steps first (base/apt/fnm/Podman/user), then `package*.json` + `npm ci`, then `src`
-  build/pack, then the CLI install and verification checks, with a BuildKit npm cache mount
-  (`--prefer-offline`) so a `src` change does not redownload dependencies or reinstall the
-  system packages.
-- `tsconfig.json` lives at the package root (typecheck, `noEmit`); `tsdown.config.ts` bundles
-  `dist/` (ESM+CJS library with bundled declarations, ESM CLI and reaper entries). `vitest.config.ts`
-  is package-local.
-- Caching uses compose **named** volumes under `/var/cache/smokehouse/`:
-  `smoke-fnm → /var/cache/smokehouse/fnm` (FNM_DIR, Node runtimes),
-  `smoke-npm → /var/cache/smokehouse/npm` (npm `_cacache`),
-  `smoke-cache → /var/cache/smokehouse/xdg` (XDG cache),
-  `smoke-pm → /var/cache/smokehouse/pm`, `smoke-browsers → /var/cache/smokehouse/browsers`.
-  The `unprivileged` service uses separate named volumes (`smoke-unprivileged-*`) that are
-  never overridden by the CI host-mount cache envs (their ownership is the CI runner user).
-  Per-run workspaces are never cached — removed after each run. CLI/library path defaults are
-  host-neutral and resolved in `src/facade.ts`: `srcDir` cwd, `outDir`
-  `<src>/.smokehouse/out`, `runsDir` `<tmpdir>/smokehouse`, overridden by `SMOKE_SRC`,
-  `SMOKE_OUT`, `SMOKE_RUNS`; `src/cli.ts` embeds no filesystem locations. `/mnt/smokehouse/*`
-  and `/tmp/smokehouse` are only the Docker image's exported env/mount contract (compose
-  `smoke`/`nested`); task containers use `/tmp/smokehouse/{work,stubs,global,out,home}` and
-  `/var/cache/smokehouse/*`. Unwritable `out`/`runs` directories fail before planning with a
-  `ConfigError` naming the path and its `--flag`/`SMOKE_*` override (`src/paths.ts`);
-  auto-selection logs skipped candidates (`backend: host unavailable: …`) before the chosen
-  `backend: <name> (auto-selected)` line.
-- **Examples never touch the host**: every example and self-test runs smokehouse inside
-  Docker — host-backend manifests via compose `smoke` (the CLI self-test via `unprivileged`,
-  uid 2000), container-backend manifests via compose `nested` (rootless Podman inside the CLI
-  image). Host-side steps are only container
-  lifecycle (`deps`, `pack`, `build`, `ci-images`, save/load). The prerelease end-user smoke
-  (CI `end-user` job in `release-image.yml`) is not an `examples/` self-test: it intentionally
-  runs the packed CLI on the CI runner with a container runtime to prove the real user path.
-  Never mount the Docker socket into a smokehouse container. One feature per self-test manifest, grouped by meaning in
-  `examples/e2e/<group>/` (`cli`, `features`, `container-backend`); no "everything" manifests.
-- **Self-tests cover host defaults without root**: the CLI self-test
-  (`examples/e2e/cli/cli.yml`, `make cli-test`) runs in the `unprivileged` compose service as
-  uid/gid 2000 (so root-only permission bugs fail), declares `SMOKE_SRC`/`SMOKE_OUT`/`SMOKE_RUNS:
-  null` in the task `env:` (unset markers) so the nested installed binary sees no path
-  variables, and asserts cwd discovery, `.smokehouse/out` and the unwritable-path error; never
-  rely on the image's env to cover path defaults.
-- **Host-manageable output**: smokehouse normalizes everything it copies into `$SMOKE_OUT`
-  (artifacts and `smokehouse.log`): it chowns the run output tree to the `out` directory's
-  owner when privileged (containers running as root), otherwise it chmods the copied
-  directories 0777 (rootless `nested` uid 2000) so the host user can always `rm -rf out`.
-  Targets pre-create `out` as the host user (chmod 0777 for non-root `nested`/`unprivileged`
-  output dirs) and delete only fixed repo paths (`out`, `out/nested`, `out/unprivileged`);
-  never mount arbitrary host paths into root containers for cleanup. Shell
-  orchestration lives in `scripts/run-configs.sh`; the Makefile stays a thin target menu. It
-  reads an optional gitignored `.env.dev` (`KEY=value` lines) and forwards `LOG`/`SMOKE_LOG`
-  (`make e2e LOG=verbose`, or `SMOKE_LOG=…` in `.env.dev`) into the compose services (`smoke`,
-  `unprivileged`, `nested` pass `SMOKE_LOG` through), so devs pick quiet or detailed logs
-  without editing manifests; unset leaves the manifest `log:` levels in charge. The
-  wrapper validates every config path first, builds the compose images once with
-  `docker compose build --quiet` (skipped with `SKIP_IMAGE_BUILD=1`), runs each config with
-  `docker compose --progress quiet run --rm -T <service> --config …` (no `--build`, compose
-  progress suppressed; `--progress` is a global compose option), prints a `▶ examples/<rel>`
-  marker (never `==>`), tees each config's combined output to `out/logs/<mode>/<rel>.log`
-  (host-owned, removed by `make clean`), never fails fast, and ends with
-  `Configs: N passed, M failed (of K) in <loop wall time>` plus the failing configs with their
-  summary line and log path (exit `1`, exit-code and `^Summary: N passed, M failed` both
-  consulted; each config's own `Summary:` carries its run-phase duration).
+- User docs: `docs/` — `docs/index.md` (landing), philosophy, concepts, getting-started, guides,
+  reference, help.
+- Contributor docs: `docs/contributing/` — architecture (lifecycle, config/matrix, backends and
+  containers, packaging/API), module map, testing (canonical `examples/` rules), release.
+- Canonical owners: manifest fields `docs/reference/manifest.md`; CLI `docs/reference/cli.md`;
+  env/templates `docs/reference/environment.md`; `expect` grammar `docs/reference/expect.md`;
+  stub/run/matrix/backend model `docs/concepts.md`; examples rules
+  `docs/contributing/testing.md`.
+- Update the docs page instead of restating product or architecture facts here. The rules below
+  are process rules for working in this repo.
 
-## Runner mechanics
+
+
+## Runner mechanics (historical — canonical: `docs/concepts.md`, `docs/reference/`, `docs/contributing/architecture/`)
+
+> The details below are duplicated in the docs and are kept only until this section is trimmed;
+> update the docs pages instead of editing them.
 
 - Node version manager: **fnm**; `FNM_DIR` when configured (image:
   `/var/cache/smokehouse/fnm`; host: fnm's own default); every command is spawned as
@@ -352,7 +257,7 @@ dist/cli.js`, `files: ["dist"]`). `npm run release` runs typecheck, unit tests, 
   served from); `prepack` reruns `npm run schema` on every pack/publish so the tarball always
   ships a freshly generated schema — no drift check.
 
-## Architecture / testability
+## Architecture / testability (historical — canonical: `docs/contributing/`)
 
 - All external effects are injected through interfaces (`RunnerDeps`):
   `WorkspaceFs` (fs), `CommandRunner` (spawn), `NodeVersionManager`, `BackendFactory`,
@@ -540,14 +445,16 @@ TS/JS/JSON, two-space indentation in YAML.
 
 # Documentation
 
-- Docs record only significant decisions with rationale and trade-offs; never
-  restate code/config (API inventories, entity tables, workflow steps, config
-  values, stale roadmaps). Before writing/restructuring docs, explain what
-  will be documented and what is deliberately left to code/rules. Prefer short
-  module READMEs; link instead of duplicating and delete superseded docs in
-  the same task.
-- Every package, project, or tool mention gets a link (npm, GitHub, or registry
-  URL); claims about third-party projects need fetched evidence, never memory.
+- User docs live in `docs/`; contributor docs in `docs/contributing/`. Both are canonical — update
+  them and link instead of duplicating. `.clinerules` holds process rules only.
+- `ARCHITECTURE.md` and `ROADMAP.md` are superseded (banner + pointer in place) and await deletion
+  (`git rm`); do not edit them.
+- Docs record only significant decisions with rationale and trade-offs; never restate code/config
+  (API inventories, entity tables, workflow steps, config values). Prefer short single-domain pages;
+  link to the owning page/heading instead of copying; delete superseded docs in the same task.
+- Every package, project, or tool mention gets a link (npm, GitHub, or registry URL); claims about
+  third-party projects need fetched evidence, never memory.
+- Do not touch `README.md` until the user explicitly commands its rewrite.
 
 # Memory maintenance
 
