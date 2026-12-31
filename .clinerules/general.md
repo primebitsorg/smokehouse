@@ -91,12 +91,14 @@ TS/JS/JSON, two-space indentation in YAML.
   them and link instead of duplicating. `.clinerules` holds process rules only.
 - `ARCHITECTURE.md` and `ROADMAP.md` are superseded (banner + pointer in place) and await deletion
   (`git rm`); do not edit them.
+- `README.md` is the short landing page (npm-visible): keep it a scannable one-screen overview that
+  links to `docs/` with absolute GitHub URLs. Detailed knowledge goes into `docs/` pages, never
+  into the README.
 - Docs record only significant decisions with rationale and trade-offs; never restate code/config
   (API inventories, entity tables, workflow steps, config values). Prefer short single-domain pages;
   link to the owning page/heading instead of copying; delete superseded docs in the same task.
 - Every package, project, or tool mention gets a link (npm, GitHub, or registry URL); claims about
   third-party projects need fetched evidence, never memory.
-- Do not touch `README.md` until the user explicitly commands its rewrite.
 
 # Memory maintenance
 
