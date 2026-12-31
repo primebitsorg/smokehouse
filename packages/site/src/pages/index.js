@@ -106,6 +106,96 @@ const readNext = [
 	{ title: 'Examples', note: 'Runnable scenarios in the repository.', href: `${REPO}/tree/main/examples` },
 ];
 
+const ideas = [
+	{
+		title: 'Stub package',
+		note: 'The .tgz from npm pack — the exact bytes npm publish will upload. Injected into the example as its dependency; your source tree is never touched, and the example physically cannot import your src/.',
+	},
+	{
+		title: 'Example',
+		note: 'An ordinary npm project that consumes your package. npm install && npm test works there without smokehouse — no task API, nothing injected. That is what makes it a test and a showcase at once.',
+	},
+	{
+		title: 'Run',
+		note: 'One combination of task, Node version, package manager and peer range, executed in a fresh throwaway workspace: copy the example, inject the tarball, install, run, assert, clean up. Nothing leaks between runs.',
+	},
+];
+
+const exampleCases = [
+	{
+		title: 'Libraries — ESM & CJS',
+		note: 'Two scripts import and require the installed package under real Node resolution. Users see the correct import for both module worlds.',
+		href: `${REPO}/tree/main/examples/smoke/modules`,
+	},
+	{
+		title: 'CLIs and dev tools',
+		note: 'The tarball installs globally; the bin runs from PATH with expect: asserting output and exit codes. Users see the exact install-and-run recipe.',
+		href: `${REPO}/tree/main/examples/smoke/cli`,
+	},
+	{
+		title: 'Build and lint plugins',
+		note: 'The example integrates the plugin into a real build or lint run and asserts the emitted output. Users see a known-good configuration.',
+	},
+	{
+		title: 'TypeScript packages',
+		note: 'A consumer project runs tsc --noEmit against the installed tarball, then exercises the runtime with tsx. Users see a setup that works under a realistic tsconfig.',
+		href: `${REPO}/tree/main/examples/smoke/typescript`,
+	},
+	{
+		title: 'Servers and API clients',
+		note: 'A server boots from the installed package; a second step probes it with fetch. Users see a minimal integration that starts and answers.',
+		href: `${REPO}/tree/main/examples/smoke/express`,
+	},
+	{
+		title: 'UI libraries and design systems',
+		note: 'A page built with the package opens in Chromium; Playwright asserts the rendered DOM. Users see a demo that really builds and renders.',
+		href: `${REPO}/tree/main/examples/smoke/react`,
+	},
+	{
+		title: 'WASM modules',
+		note: 'Image codecs, SVG renderers and crypto primitives compiled to WebAssembly: the example instantiates the module on fixture input and asserts the result — across the Node matrix, and in Chromium for the browser path.',
+	},
+	{
+		title: 'Compiler binaries and native addons',
+		note: 'Packages whose product is an executable: the example runs the installed bin against a fixture and asserts the output; native addons are exercised on every Node version in the matrix.',
+	},
+	{
+		title: 'AI runtimes and tokenizers',
+		note: 'The example loads a fixture model, runs one inference, asserts the output; env templates supply keys for API-backed SDKs. Missing model assets fail in the clean install, not in the wild.',
+	},
+	{
+		title: 'Browser extensions',
+		note: 'The example builds the extension from the installed package, loads it into a real Chromium with its own Playwright config, and asserts the content script and background worker on a fixture page.',
+	},
+];
+
+const alternatives = [
+	{
+		title: 'Your CI suite',
+		note: 'Tests the source tree with devDependencies and a permissive test-runner resolver; the packed artifact is never installed or executed.',
+	},
+	{
+		title: 'npm link, workspaces, file:',
+		note: 'Point at the source directory, not the tarball; files filtering and package layout are never applied.',
+	},
+	{
+		title: 'Publishing a prerelease',
+		note: 'Tests the real thing — after it is already in the registry. Needs auth, a slow round-trip, an unpublish.',
+	},
+	{
+		title: 'publint, arethetypeswrong',
+		note: 'Check static metadata; nothing is installed, imported or run. Keep them — run them as a run: step.',
+	},
+	{
+		title: 'A local registry',
+		note: 'Real tarball, plus a daemon and configuration you now own.',
+	},
+	{
+		title: 'A hand-rolled Makefile',
+		note: 'Nothing here is impossible by hand; the difference is where in the pipeline it runs and what it can see — and that you keep a harness instead of maintaining one.',
+	},
+];
+
 function Hero() {
 	return (
 		<Section
@@ -156,6 +246,39 @@ function HowItWorks() {
 	);
 }
 
+function ThreeIdeas() {
+	return (
+		<Section title="Three ideas" lead="Three small ideas hold the whole model.">
+			<Grid>
+				{ideas.map((idea) => (
+					<Entry key={idea.title} title={idea.title} note={idea.note} />
+				))}
+			</Grid>
+		</Section>
+	);
+}
+
+function WhatAnExampleCanBe() {
+	return (
+		<Section
+			title="What an example can be"
+			lead="Because an example is a real consumer, the same files are an end-to-end test of the shipped tarball and a usage scenario users can copy — and it runs before every release, so it cannot rot."
+		>
+			<Grid>
+				{exampleCases.map((example) => (
+					<Entry
+						key={example.title}
+						link={Boolean(example.href)}
+						title={example.title}
+						note={example.note}
+						href={example.href}
+					/>
+				))}
+			</Grid>
+		</Section>
+	);
+}
+
 function RunOutput() {
 	return (
 		<Section
@@ -172,6 +295,21 @@ function WhatItCatches() {
 		<Section title="What it catches">
 			<Grid>
 				{catches.map((item) => (
+					<Entry key={item.title} title={item.title} note={item.note} />
+				))}
+			</Grid>
+		</Section>
+	);
+}
+
+function WhyNotJust() {
+	return (
+		<Section
+			title="Why not just…"
+			lead="Every alternative below is worth running — and each has a structural blind spot."
+		>
+			<Grid>
+				{alternatives.map((item) => (
 					<Entry key={item.title} title={item.title} note={item.note} />
 				))}
 			</Grid>
@@ -202,8 +340,11 @@ export default function Home() {
 					<Hero />
 					<TheBug />
 					<HowItWorks />
+					<ThreeIdeas />
+					<WhatAnExampleCanBe />
 					<RunOutput />
 					<WhatItCatches />
+					<WhyNotJust />
 					<ReadNext />
 				</main>
 				<Footer
