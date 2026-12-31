@@ -41,15 +41,16 @@ tasks:
     dir: smoke/express
     packages:
       - artifacts/nanoid-6.0.2.tgz
-    scripts: [test]
+    scripts:
+      - test
     expect:
       contains: "express ok: id=req_"
 ```
 
-- `scripts: [test]` runs `npm run test`; the example's script owns the server lifecycle. Every
-  command's process group is killed when it exits, so nothing survives into the next step.
-- Add an `expect` on step output when you want to assert what the client printed, e.g.
-  `- script: test` with `expect: { contains: "express ok" }`, or the task-level `expect` above.
+- The `scripts` entry `test` runs `npm run test`; the example's script owns the server lifecycle.
+  Every command's process group is killed when it exits, so nothing survives into the next step.
+- Add an `expect` on step output when you want to assert what the client printed, e.g. a step
+  object with its own `expect:` block, or the task-level `expect` above.
   Grammar: [Expect reference](../reference/expect.md).
 - Fixed loopback ports are fine: steps are sequential, and concurrent container-backend runs each
   get their own network namespace ([Concepts → Isolation](../concepts.md#isolation-what-a-run-can-actually-see)).

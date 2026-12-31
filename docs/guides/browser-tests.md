@@ -60,8 +60,14 @@ tasks:
     dir: smoke/react
     packages:
       - artifacts/nanoid-6.0.2.tgz
-    scripts: [typecheck, test, build, test:e2e]
-    artifacts: [test-results, playwright-report]
+    scripts:
+      - typecheck
+      - test
+      - build
+      - test:e2e
+    artifacts:
+      - test-results
+      - playwright-report
     timeoutMs: 300000
 ```
 

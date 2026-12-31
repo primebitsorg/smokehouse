@@ -8,10 +8,10 @@ every example passes on every Node.js version, package manager, peer range and m
 combination you configured.
 
 ```sh
-npm install -g smokehouse     # or: npx smokehouse
-smokehouse init               # starter smoke.config.yml + pinned editor schema
-npm pack                      # build the tarball you are about to publish
-smokehouse                    # install it into fresh workspaces and run your examples
+npm install --save-dev smokehouse   # or install globally: npm install -g smokehouse
+npx smokehouse init                 # starter smoke.config.yml + pinned editor schema
+npm pack                            # build the tarball you are about to publish
+npx smokehouse                      # install it into fresh workspaces and run your examples
 ```
 
 ## The problem
@@ -30,20 +30,31 @@ Smokehouse is the last gate before `npm publish`. Keep your tests, typecheck, li
 ## Usage
 
 ```yaml
-# smoke.config.yml
-node: [lts, 22]                        # every active LTS line + Node 22
+# yaml-language-server: $schema=https://unpkg.com/smokehouse/smokehouse.schema.json
+
+node:
+  - lts                              # every active LTS line
+  - 22
+
 packages:
-  - smoke/artifacts/my-lib-1.2.3.tgz   # your npm pack output, installed as a dependency
+  - smoke/artifacts/my-lib-1.2.3.tgz # your npm pack output, installed as a dependency
 
 tasks:
   - name: modules
-    dir: smoke/project                 # ordinary npm project, copied into a fresh workspace
-    scripts: [esm, cjs]                # npm run <name>
+    dir: smoke/project               # ordinary npm project, copied into a fresh workspace
+    scripts:
+      - esm
+      - cjs
     run:
       - command: my-cli --version
-        expect: { contains: "1.2.3" }
-    artifacts: [test-results]          # copied out on success and failure
+        expect:
+          contains: "1.2.3"
+    artifacts:
+      - test-results                 # copied out on success and failure
 ```
+
+The schema directive at the top gives editors validation and autocomplete: open the link to see
+the full manifest schema. Pin the version in the URL (`smokehouse@<version>`) if you prefer.
 
 Every run gets its own workspace with your tarball installed (as a dependency or, for CLIs,
 `install: global`), your scripts and commands executed in order, declared artifacts copied out,
@@ -96,7 +107,7 @@ tarball the way a consumer would, and every manifest shows which fields declare 
   - [typescript](https://github.com/primebitsorg/smokehouse/tree/main/examples/smoke/typescript) — `tsc --noEmit` plus a `tsx` program
   - [express](https://github.com/primebitsorg/smokehouse/tree/main/examples/smoke/express) — a real server plus a separate `fetch` client
   - [react](https://github.com/primebitsorg/smokehouse/tree/main/examples/smoke/react) — a [React](https://react.dev/) + [Vite](https://vite.dev/) production build tested in Chromium by [Playwright](https://playwright.dev/)
-- Runner self-tests — [examples/e2e/](https://github.com/primebitsorg/smokehouse/blob/main/examples/e2e): one manifest per feature (CLI, `expect`, matrix, peers, backends, container features). Everything runs inside Docker: `make deps && make e2e` (see [Contributing](https://github.com/primebitsorg/smokehouse/blob/main/docs/contributing/index.md)).
+- Runner self-tests — [examples/e2e/](https://github.com/primebitsorg/smokehouse/blob/main/examples/e2e): one manifest per feature (CLI, `expect`, matrix, peers, backends, container features). Everything runs inside Docker: `make deps e2e` (see [Contributing](https://github.com/primebitsorg/smokehouse/blob/main/docs/contributing/index.md)).
 
 ## Requirements
 

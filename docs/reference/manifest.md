@@ -54,34 +54,55 @@ task execution isolation and backends are unaffected.
 ## Example manifest
 
 ```yaml
-node: [lts, 22]
+node:
+  - lts
+  - 22
 packages:
   - smoke/artifacts/my-lib-1.2.3.tgz
-  - { file: smoke/artifacts/my-cli-1.0.0.tgz, install: global }
-pm: [npm, pnpm, yarn]
-peers: { react: ["^18", "^19"] }
-matrix: { bundler: [vite, esbuild] }
-envFile: [smoke.env]
-env: { API_URL: "http://127.0.0.1:3000" }
+  - file: smoke/artifacts/my-cli-1.0.0.tgz
+    install: global
+pm:
+  - npm
+  - pnpm
+  - yarn
+peers:
+  react:
+    - "^18"
+    - "^19"
+matrix:
+  bundler:
+    - vite
+    - esbuild
+envFile:
+  - smoke.env
+env:
+  API_URL: "http://127.0.0.1:3000"
 backends:
   containers:
     type: container
     runtime: podman
     concurrency: 4
-    environment: { image: ghcr.io/primebitsorg/smokehouse-worker:latest }
-policy: { backend: containers }
+    environment:
+      image: ghcr.io/primebitsorg/smokehouse-worker:latest
+policy:
+  backend: containers
 log: compact
 timeoutMs: 120000
 
 tasks:
   - name: cli
     dir: smoke/cli
-    packages: [smoke/artifacts/my-cli-1.0.0.tgz]
-    scripts: [build, test]
+    packages:
+      - smoke/artifacts/my-cli-1.0.0.tgz
+    scripts:
+      - build
+      - test
     run:
       - command: my-cli --version
-        expect: { contains: "1.0.0" }
-    artifacts: [test-results]
+        expect:
+          contains: "1.0.0"
+    artifacts:
+      - test-results
     node: 24
     backend: containers
     timeoutMs: 60000

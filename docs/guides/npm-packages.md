@@ -40,7 +40,7 @@ tasks:
 | Dual ESM/CJS package | two scripts: `node esm.mjs`, `node cjs.cjs` | the `require()` path is never exercised under plain Node ([defect 6](../philosophy.md#defects-it-catches)) |
 | TypeScript consumers | example with `tsc --noEmit` + `tsx script.ts` (see [typescript example](https://github.com/primebitsorg/smokehouse/tree/main/examples/smoke/ts)) | declarations resolve against your source/workspace, not the installed package |
 | Peer-range claim | `peers: { react: ["^18", "^19"] }` | npm only warns; consumers on the wrong peer crash at runtime ([defect 7](../philosophy.md#defects-it-catches)) |
-| Strict `node_modules` | `pm: [npm, pnpm, yarn]` | npm hoisting hides undeclared dependencies ([defect 8](../philosophy.md#defects-it-catches)) |
+| Strict `node_modules` | `pm:` listing npm, pnpm and Yarn | npm hoisting hides undeclared dependencies ([defect 8](../philosophy.md#defects-it-catches)) |
 | Hardened installs | `{ name: pnpm, ignoreScripts: true }` | your repo installs with scripts enabled; hardened environments do not ([defect 9](../philosophy.md#defects-it-catches)) |
 | Node support claims | `node: lts` (or an explicit list) | only the runner's Node version is tested ([defect 4](../philosophy.md#defects-it-catches)) |
 | Runtime-loaded assets | an example that reads the file or imports a plugin | missing from `files`; static checks see only literal paths ([defect 2](../philosophy.md#defects-it-catches)) |
@@ -49,7 +49,9 @@ tasks:
 ## Node versions
 
 ```yaml
-node: [lts, 22] # default: ['22']
+node:              # default: [22]
+  - lts
+  - 22
 ```
 
 - Numeric specs (`22`, `22.12`, `22.12.3`, optional leading `v`) resolve to the newest matching
@@ -63,9 +65,14 @@ node: [lts, 22] # default: ['22']
 ```yaml
 pm: # default: [npm]
   - npm
-  - { name: pnpm, version: "12" }        # newest 12.x compatible with each Node
-  - { name: yarn, label: yarn-latest }   # omitted/`latest` → newest compatible per Node
-  - { name: pnpm, label: pnpm-13, version: "13.0.0", onIncompatible: skip }
+  - name: pnpm                     # newest 12.x compatible with each Node
+    version: "12"
+  - name: yarn                     # omitted/`latest` version → newest compatible per Node
+    label: yarn-latest
+  - name: pnpm
+    label: pnpm-13
+    version: "13.0.0"
+    onIncompatible: skip
 ```
 
 - `npm` is the npm bundled with each Node (its version comes from Node metadata; setting `version`
@@ -85,8 +92,12 @@ pm: # default: [npm]
 
 ```yaml
 peers:
-  react: ["^18", "^19"]
-  react-dom: ["^18", "^19"]
+  react:
+    - "^18"
+    - "^19"
+  react-dom:
+    - "^18"
+    - "^19"
 ```
 
 - Each range resolves to the highest matching stable release from the registry once per invocation;
@@ -104,12 +115,15 @@ peers:
 
 ```yaml
 matrix: # default: {}
-  bundler: [vite, esbuild]
+  bundler:
+    - vite
+    - esbuild
 
 tasks:
   - name: bundle
-    matrix:
-      bundler: [esbuild] # per-task value replaces the global map; `{}` clears it
+    matrix:              # per-task value replaces the global map; `{}` clears it
+      bundler:
+        - esbuild
     run:
       - "npx ${{ matrix.bundler }} build"
 ```

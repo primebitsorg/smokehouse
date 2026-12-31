@@ -3,7 +3,7 @@
 ## Install and requirements
 
 ```sh
-npm install -g smokehouse     # or run it with: npx smokehouse
+npm install --save-dev smokehouse   # or install globally: npm install -g smokehouse
 ```
 
 - The CLI needs Node.js 22.12+.
@@ -21,7 +21,7 @@ logs the choice. For the concepts behind this, read [Concepts](concepts.md).
 ## 1. Create a manifest
 
 ```sh
-smokehouse init
+npx smokehouse init
 ```
 
 This writes a commented starter `smoke.config.yml` — Node.js `lts` across `npm` and `pnpm`, one
@@ -68,7 +68,9 @@ a directory with a script:
 Declare the task in `smoke.config.yml`:
 
 ```yaml
-node: [lts, 22]                # Node specs: numeric, 'lts' (all active LTS lines) or 'latest'
+node:                          # Node specs: numeric, 'lts' (all active LTS lines) or 'latest'
+  - lts
+  - 22
 
 packages:                      # stub tarballs installed into every run
   - smoke/artifacts/my-lib-1.2.3.tgz
@@ -76,12 +78,15 @@ packages:                      # stub tarballs installed into every run
 tasks:
   - name: modules
     dir: smoke/project         # copied into a fresh workspace for every run
-    scripts: [esm, cjs]        # npm run <name> steps, in order
+    scripts:                   # npm run <name> steps, in order
+      - esm
+      - cjs
     run:
       - command: node tests/esm.mjs
         expect:
           contains: "ok"
-    artifacts: [test-results]  # copied to $SMOKE_OUT/<run>/ on success and failure
+    artifacts:                 # copied to $SMOKE_OUT/<run>/ on success and failure
+      - test-results
 ```
 
 Notes:
@@ -97,7 +102,7 @@ Notes:
 ## 4. Run it
 
 ```sh
-smokehouse
+npx smokehouse
 ```
 
 Without flags smokehouse tests the current directory: the manifest is discovered there, runs read

@@ -30,9 +30,13 @@ backends:
       # or build a local image:
       # containerfile: smoke/Containerfile
       # context: smoke
-      # buildArgs: { NODE_IMAGE: node:24 }
+      # buildArgs:
+      #   NODE_IMAGE: node:24
     network: pasta             # podman: pasta | none; docker: bridge | none
-    limits: { memory: 4g, cpus: 2, pids: 512 }
+    limits:
+      memory: 4g
+      cpus: 2
+      pids: 512
     cache:                     # default: enabled with these container paths
       fnm: /var/cache/smokehouse/fnm
       pm: /var/cache/smokehouse/pm
