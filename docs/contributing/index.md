@@ -1,8 +1,8 @@
 # Contributing
 
-This tree documents how smokehouse itself is built. User documentation lives one level up in
-`docs/` and is the published site; `docs/contributing/` is excluded from the site build. Agent-facing
-process rules live in `.clinerules/`.
+This tree documents how smokehouse itself is built — it is the last section of the published docs
+site. User documentation lives one level up in `docs/`. Agent-facing process rules live in
+`.clinerules/`.
 
 ## Where knowledge belongs
 
@@ -50,6 +50,18 @@ menu):
 into the compose services so you can pick quiet/compact/verbose logs without editing manifests.
 Host-side steps are limited to container lifecycle (`deps`, `pack`, `build`, `ci-images`,
 `save`/`load`); never mount the Docker socket into a smokehouse container.
+
+## Docs site
+
+The docs (including this contributing section) are rendered with [Docusaurus](https://docusaurus.io/)
+from the `packages/site` workspace; the sidebar reading order lives in `packages/site/sidebars.js`.
+Run it from the repo root:
+
+```sh
+npm install                              # installs the workspace dependencies too
+npm run start --workspace packages/site  # dev server
+npm run build --workspace packages/site  # static build into packages/site/build
+```
 
 ## Repo orientation
 

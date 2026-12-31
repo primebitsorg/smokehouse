@@ -64,7 +64,4 @@ runtime for the container backend — or run the prebuilt Docker image ([Docker 
 | [Guides](guides/npm-packages.md) | Task how-tos: npm packages, containers, Docker, HTTP servers, browsers, CI, editor schema |
 | [Reference](reference/manifest.md) | Manifest fields, expect grammar, environment, CLI, programmatic API |
 | [Help](help.md) | FAQ, troubleshooting, limitations |
-
-Contributor documentation (repository only, excluded from the published site) lives in
-`docs/contributing/`: repo setup and commands, architecture internals, module map, testing and
-examples rules, release process.
+| [Contributing](contributing/index.md) | Repo setup, architecture internals, module map, testing and examples rules, release process |

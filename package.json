@@ -62,6 +62,9 @@
 		"LICENSE",
 		"README.md"
 	],
+	"workspaces": [
+		"packages/site"
+	],
 	"engines": {
 		"node": ">=22.12"
 	},
