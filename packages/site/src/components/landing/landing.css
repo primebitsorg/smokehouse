@@ -1,0 +1,49 @@
+/*
+ * Landing design tokens — a calm editorial palette: ivory paper, warm ink,
+ * hairlines and exactly one accent (clay). Blocks in `components/landing/`
+ * consume only these tokens; they never hard-code colors. Scoped to
+ * `.landing` (set by `pages/index.js`) so the rest of the site keeps its
+ * theme. Nothing on the page lifts or animates — hover changes color only.
+ */
+
+.landing {
+	--landing-bg: #faf9f5;
+	--landing-band: #f0eee6;
+	--landing-ink: #29261e;
+	--landing-muted: #6f6a5e;
+	--landing-line: #e5e0d6;
+
+	--landing-clay: #c96442;
+	--landing-clay-strong: #a94e30;
+
+	--landing-code-bg: #f5f2ec;
+	--landing-code-ink: #3f3a30;
+	--landing-code-muted: #99917f;
+
+	--landing-radius: 4px;
+	--landing-radius-code: 6px;
+
+	--landing-font-display: 'Fraunces Variable', 'Iowan Old Style', Georgia, serif;
+	--landing-font-body: 'Nunito Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+	--landing-font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+	background: var(--landing-bg);
+	color: var(--landing-ink);
+	font-family: var(--landing-font-body);
+}
+
+html[data-theme='dark'] .landing {
+	--landing-bg: #232019;
+	--landing-band: #2b2720;
+	--landing-ink: #f0ebdf;
+	--landing-muted: #b0a894;
+	--landing-line: #413b30;
+
+	--landing-clay: #d97757;
+	--landing-clay-strong: #e0896b;
+
+	--landing-code-bg: #2b2620;
+	--landing-code-ink: #d8d0c0;
+	--landing-code-muted: #8d8574;
+}
+

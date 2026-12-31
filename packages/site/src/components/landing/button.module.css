@@ -1,0 +1,33 @@
+/* Block `button` — one quiet text link, one clay-filled variant. */
+
+.button {
+	color: var(--landing-ink);
+	font-weight: 600;
+	text-decoration: underline;
+	text-decoration-color: var(--landing-clay);
+	text-decoration-thickness: 1.5px;
+	text-underline-offset: 3px;
+}
+
+.button:hover {
+	color: var(--landing-clay-strong);
+	text-decoration-color: var(--landing-clay-strong);
+}
+
+.button--primary {
+	padding: 0.55rem 1.15rem;
+	border: 1px solid var(--landing-clay);
+	border-radius: var(--landing-radius);
+	background: var(--landing-clay);
+	color: #fff8f3;
+	font-weight: 700;
+	text-decoration: none;
+}
+
+.button--primary:hover {
+	border-color: var(--landing-clay-strong);
+	background: var(--landing-clay-strong);
+	color: #fff8f3;
+	text-decoration: none;
+}
+

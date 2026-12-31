@@ -1,197 +1,193 @@
-import Link from '@docusaurus/Link';
 import Layout from '@theme/Layout';
-import styles from './index.module.css';
 
-const steps = [
-	{ cmd: 'npm install --save-dev smokehouse', note: 'or install globally' },
-	{ cmd: 'npx smokehouse init', note: 'starter smoke.config.yml + editor schema' },
-	{ cmd: 'npm pack', note: 'the tarball you are about to publish' },
-	{ cmd: 'npx smokehouse', note: 'run your examples on every configured target' },
+import Button from '../components/landing/Button';
+import CodeBlock from '../components/landing/CodeBlock';
+import Entry from '../components/landing/Entry';
+import Footer from '../components/landing/Footer';
+import Grid from '../components/landing/Grid';
+import Section, { SectionAccent, SectionLink, SectionRow } from '../components/landing/Section';
+import '../components/landing/landing.css';
+
+const REPO = 'https://github.com/primebitsorg/smokehouse';
+
+// Token helpers keep the code samples readable at a glance.
+const com = (t) => ({ t, k: 'comment' });
+const key = (t) => ({ t, k: 'key' });
+const val = (t) => ({ t, k: 'str' });
+const prompt = () => ({ t: '$ ', k: 'prompt' });
+const txt = (t) => ({ t });
+
+const quickStart = [
+	[prompt(), txt('npm install --save-dev smokehouse')],
+	[prompt(), txt('npx smokehouse init'), com('      # writes smoke.config.yml')],
+	[prompt(), txt('npm pack'), com('                 # → my-lib-1.2.3.tgz')],
+	[prompt(), txt('npx smokehouse')],
 ];
 
-const features = [
+const exampleTree = [
+	[txt('.')],
+	[txt('├── smoke.config.yml')],
+	[txt('└── smoke/')],
+	[txt('    ├── artifacts/my-lib-1.2.3.tgz'), com('   # what npm pack produced')],
+	[txt('    └── project/'), com('                   # an ordinary npm project')],
+	[txt('        ├── package.json')],
+	[txt('        └── tests/')],
+	[txt('            ├── esm.mjs'), com('            # imports the installed package')],
+	[txt('            └── legacy.cjs'), com('         # require()s it')],
+];
+
+const manifest = [
+	[key('node: '), com('                    # numeric, "lts" (every active LTS line) or "latest"')],
+	[val('  - lts')],
+	[val('  - 22')],
+	[],
+	[key('packages: '), com('                # installed into every run')],
+	[val('  - smoke/artifacts/my-lib-1.2.3.tgz')],
+	[],
+	[key('tasks:')],
+	[key('  - name: '), val('modules')],
+	[key('    dir: '), val('smoke/project'), com('       # copied into a fresh workspace for every run')],
+	[key('    scripts: '), com('              # npm run <name> steps, in order')],
+	[val('      - esm')],
+	[val('      - cjs')],
+	[key('    run:')],
+	[key('      - command: '), val('node tests/esm.mjs')],
+	[key('        expect:')],
+	[key('          contains: '), val('"ok"')],
+];
+
+const runOutput = [
+	[txt('backend: host (auto-selected)')],
+	[],
+	[txt('==> modules @ node v22.20.0 (Jod) · npm@10.9.2')],
+	[txt('  '), prompt(), txt('node tests/esm.mjs')],
+	[txt('    │ ok: my-lib works')],
+	[val('    ✓ contains "ok"')],
+	[val('PASS modules @ node v22.20.0 (Jod) · npm@10.9.2 (0.3s)')],
+	[],
+	[val('Summary: 1 passed, 0 failed (of 1) in 0.4s')],
+];
+
+const catches = [
 	{
-		title: 'Tests the tarball, not the repo',
-		body: 'Installs the exact file npm publish uploads into a fresh consumer project. A file missing from files, a wrong exports condition, a broken bin or an undeclared dependency fails before release.',
+		title: 'A file missing from the tarball',
+		note: 'A template, locale file or WASM binary loaded at runtime works from your repo but breaks in a clean install — the example exercises it against the packed archive.',
 	},
 	{
-		title: 'Smoke tests are examples',
-		body: 'Every task is a small runnable consumer scenario — a CLI call, an import, a server, a browser page — so verification doubles as usage documentation that cannot rot.',
+		title: 'An exports condition only bundlers forgive',
+		note: 'Test runners resolve directories and extensionless imports more permissively than Node; the example runs under the real Node binary.',
 	},
 	{
-		title: 'Ephemeral clean room per run',
-		body: 'Fresh workspace, fresh install, deleted afterwards. Nothing leaks between runs or Node.js versions; --keep lets you look inside a workspace.',
+		title: 'An undeclared dependency hidden by hoisting',
+		note: 'Your repo’s flat node_modules supplies it silently. The fresh workspace installs only what the example declares plus your tarball.',
 	},
 	{
-		title: 'Real matrix in one invocation',
-		body: 'Node versions (lts expands to every active LTS line), npm, pnpm, Yarn 4, peer dependency ranges and your own matrix dimensions, with one summary and one exit code.',
+		title: 'An API newer than your engines claim',
+		note: 'node: lts runs the scenario under every active LTS line, so a newer runtime API fails on the versions you claim to support.',
 	},
 	{
-		title: 'Two backends, auto-selected',
-		body: 'The host backend needs only fnm; the container backend runs each task in its own ephemeral rootless Podman or Docker container with isolated filesystem, network and processes.',
+		title: 'A bin that works only from the repo',
+		note: 'The example installs the tarball and invokes the command the way a user does — from a fresh workspace, not from your checkout.',
 	},
 	{
-		title: 'No test framework API',
-		body: 'Examples are ordinary projects, scripts, servers and Playwright tests. Nothing is injected into your code; the manifest only says where, what to patch, what to run and what to keep.',
+		title: 'Hoisting pnpm and Yarn will not replicate',
+		note: 'pm: [npm, pnpm] re-runs the same scenario under strict node_modules layouts, where the undeclared import fails.',
 	},
 ];
 
-const examples = [
+const readNext = [
 	{
-		name: 'cli',
-		note: 'globally installed CLI (Prettier)',
-		href: 'https://github.com/primebitsorg/smokehouse/tree/main/examples/smoke/cli',
+		title: 'Getting started',
+		note: 'Install, first manifest, first example, first run.',
+		to: '/docs/getting-started',
 	},
-	{
-		name: 'modules',
-		note: 'ESM and CommonJS entries of one package',
-		href: 'https://github.com/primebitsorg/smokehouse/tree/main/examples/smoke/modules',
-	},
-	{
-		name: 'typescript',
-		note: 'tsc --noEmit plus a tsx program',
-		href: 'https://github.com/primebitsorg/smokehouse/tree/main/examples/smoke/typescript',
-	},
-	{
-		name: 'express',
-		note: 'a real server plus a separate fetch client',
-		href: 'https://github.com/primebitsorg/smokehouse/tree/main/examples/smoke/express',
-	},
-	{
-		name: 'react',
-		note: 'React + Vite build tested in Chromium by Playwright',
-		href: 'https://github.com/primebitsorg/smokehouse/tree/main/examples/smoke/react',
-	},
+	{ title: 'Concepts', note: 'Stubs, runs, the matrix, backends and isolation.', to: '/docs/concepts' },
+	{ title: 'Manifest reference', note: 'Every field and its default.', to: '/docs/reference/manifest' },
+	{ title: 'Examples', note: 'Runnable scenarios in the repository.', href: `${REPO}/tree/main/examples` },
 ];
 
 function Hero() {
 	return (
-		<header className={styles.hero}>
-			<div className={`container ${styles.heroContent}`}>
-				<p className={styles.brand}>smokehouse</p>
-				<h1 className={styles.title}>
-					Test the tarball,
-					<br />
-					not the repo.
-				</h1>
-				<p className={styles.subtitle}>
-					Installs the <strong>packed tarball</strong> — the exact file <code>npm publish</code>{' '}
-					uploads — into a fresh consumer project, then runs your examples on every Node.js version,
-					package manager, peer range and matrix combination you claim to support.
-				</p>
-				<div className={styles.actions}>
-					<Link className={`button button--lg ${styles.primaryButton}`} to="/docs/getting-started">
-						Get started
-					</Link>
-					<Link className={`button button--lg ${styles.secondaryButton}`} to="/docs/">
-						Read the docs
-					</Link>
-					<Link className={styles.textLink} href="https://github.com/primebitsorg/smokehouse">
-						GitHub
-					</Link>
-				</div>
-				<div className={styles.terminal}>
-					{steps.map((step) => (
-						<div key={step.cmd} className={styles.termRow}>
-							<span className={styles.prompt}>$</span>
-							<span className={styles.cmd}>{step.cmd}</span>
-							<span className={styles.note}># {step.note}</span>
-						</div>
-					))}
-				</div>
-			</div>
-		</header>
+		<Section
+			titleAs="h1"
+			hero
+			title={
+				<>
+					Test <SectionAccent>the tarball</SectionAccent> your users will install.
+				</>
+			}
+			lead="Your CI tests the repository. Users install the tarball — and the two don't fail together. smokehouse installs the exact .tgz that npm pack builds into a fresh example project, then runs your install, import and CLI scenarios on every Node.js version and package manager you claim to support — before you publish."
+		>
+			<SectionRow>
+				<Button primary to="/docs/getting-started">
+					Get started
+				</Button>
+				<Button to="/docs/">Read the docs</Button>
+				<Button href={REPO}>GitHub</Button>
+			</SectionRow>
+			<CodeBlock file="terminal" lines={quickStart} />
+		</Section>
 	);
 }
 
-function Problem() {
+function TheBug() {
 	return (
-		<section className={styles.problem}>
-			<div className="container">
-				<p className={styles.statement}>Your CI tests the repository. Users install the tarball.</p>
-				<p className={styles.problemBody}>
-					In that gap live the classic “green CI, broken release” bugs: a file missing from{' '}
-					<code>files</code>, a wrong <code>exports</code> condition, a broken <code>bin</code>, an
-					undeclared dependency hidden by hoisting, a runtime API newer than <code>engines</code>.
-				</p>
-				<Link className={styles.textLink} to="/docs/philosophy">
-					Why smokehouse exists →
-				</Link>
-			</div>
-		</section>
+		<Section
+			muted
+			title="The bug it exists for"
+			lead="transly@2.0.0 shipped an ESM entry that imported a dependency's directory subpath. CommonJS allowed it. Bundlers and test-runner resolvers allowed it. Native Node ESM does not. Every test, typecheck and lint passed — a clean install of the published tarball crashed with ERR_UNSUPPORTED_DIR_IMPORT. That class of bug survives green pipelines because your repo's node_modules — hoisted, resolved through permissive loaders — is not what users install."
+		>
+			<SectionRow trailing>
+				<SectionLink to="/docs/philosophy">Why smokehouse exists →</SectionLink>
+			</SectionRow>
+		</Section>
 	);
 }
 
-function Features() {
+function HowItWorks() {
 	return (
-		<section className={styles.section}>
-			<div className="container">
-				<h2 className={styles.sectionTitle}>Why smokehouse</h2>
-				<div className={styles.grid}>
-					{features.map((feature) => (
-						<article key={feature.title} className={styles.card}>
-							<h3>{feature.title}</h3>
-							<p>{feature.body}</p>
-						</article>
-					))}
-				</div>
-			</div>
-		</section>
+		<Section
+			title="How it works"
+			lead="Copy an example, patch its dependencies with the given tarballs, install, run the example's commands, collect declared artifacts, clean up. An example is an ordinary npm project that consumes your package the way a user would — smokehouse never injects anything into it."
+		>
+			<CodeBlock file="example project" lines={exampleTree} />
+			<CodeBlock file="smoke.config.yml" lines={manifest} />
+		</Section>
 	);
 }
 
-function Examples() {
+function RunOutput() {
 	return (
-		<section className={styles.section}>
-			<div className="container">
-				<h2 className={styles.sectionTitle}>Examples in the repository</h2>
-				<p className={styles.lead}>
-					Every example is an ordinary npm project that consumes its stub tarball the way a consumer
-					would; each manifest shows which fields declare the scenario.
-				</p>
-				<div className={styles.exampleGrid}>
-					{examples.map((example) => (
-						<Link key={example.name} className={styles.exampleCard} href={example.href}>
-							<code>{example.name}</code>
-							<span>{example.note}</span>
-						</Link>
-					))}
-				</div>
-				<p className={styles.more}>
-					<Link href="https://github.com/primebitsorg/smokehouse/tree/main/examples">
-						Browse all examples on GitHub →
-					</Link>
-				</p>
-			</div>
-		</section>
+		<Section
+			title="What a run looks like"
+			lead="One block per combination of task, Node version and package manager, then a summary. A failed run prints the failing step, the assertion and a transcript: path with the full output."
+		>
+			<CodeBlock file="npx smokehouse" lines={runOutput} />
+		</Section>
 	);
 }
 
-function NextSteps() {
+function WhatItCatches() {
 	return (
-		<section className={styles.section}>
-			<div className="container">
-				<h2 className={styles.sectionTitle}>Start reading</h2>
-				<div className={styles.nextGrid}>
-					<Link className={styles.nextCard} to="/docs/getting-started">
-						<span>Getting started</span>
-						<small>Install, first manifest, first example, first run</small>
-					</Link>
-					<Link className={styles.nextCard} to="/docs/concepts">
-						<span>Concepts</span>
-						<small>Stub packages, runs, matrix, backends and isolation</small>
-					</Link>
-					<Link className={styles.nextCard} to="/docs/reference/manifest">
-						<span>Reference</span>
-						<small>Manifest fields, expect, environment, CLI, API</small>
-					</Link>
-					<Link className={styles.nextCard} to="/docs/contributing/">
-						<span>Contributing</span>
-						<small>Setup, architecture internals, testing, release</small>
-					</Link>
-				</div>
-			</div>
-		</section>
+		<Section title="What it catches">
+			<Grid>
+				{catches.map((item) => (
+					<Entry key={item.title} title={item.title} note={item.note} />
+				))}
+			</Grid>
+		</Section>
+	);
+}
+
+function ReadNext() {
+	return (
+		<Section title="Read next">
+			<Grid>
+				{readNext.map((page) => (
+					<Entry key={page.title} link title={page.title} note={page.note} to={page.to} href={page.href} />
+				))}
+			</Grid>
+		</Section>
 	);
 }
 
@@ -201,13 +197,20 @@ export default function Home() {
 			title="smokehouse"
 			description="Clean-room smoke tests for npm packages before publish"
 		>
-			<Hero />
-			<main>
-				<Problem />
-				<Features />
-				<Examples />
-				<NextSteps />
-			</main>
+			<div className="landing">
+				<main>
+					<Hero />
+					<TheBug />
+					<HowItWorks />
+					<RunOutput />
+					<WhatItCatches />
+					<ReadNext />
+				</main>
+				<Footer
+					note="smokehouse · Apache-2.0"
+					link={{ href: REPO, label: 'github.com/primebitsorg/smokehouse' }}
+				/>
+			</div>
 		</Layout>
 	);
 }
