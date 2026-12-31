@@ -67,22 +67,26 @@ const examples = [
 function Hero() {
 	return (
 		<header className={styles.hero}>
-			<div className="container">
-				<p className={styles.kicker}>Pre-publish gate for npm packages</p>
-				<h1 className={styles.title}>smokehouse</h1>
+			<div className={`container ${styles.heroContent}`}>
+				<p className={styles.brand}>smokehouse</p>
+				<h1 className={styles.title}>
+					Test the tarball,
+					<br />
+					not the repo.
+				</h1>
 				<p className={styles.subtitle}>
 					Installs the <strong>packed tarball</strong> — the exact file <code>npm publish</code>{' '}
 					uploads — into a fresh consumer project, then runs your examples on every Node.js version,
 					package manager, peer range and matrix combination you claim to support.
 				</p>
 				<div className={styles.actions}>
-					<Link className="button button--primary button--lg" to="/docs/getting-started">
+					<Link className={`button button--lg ${styles.primaryButton}`} to="/docs/getting-started">
 						Get started
 					</Link>
-					<Link className={styles.ghostButton} to="/docs/">
+					<Link className={`button button--lg ${styles.secondaryButton}`} to="/docs/">
 						Read the docs
 					</Link>
-					<Link className={styles.ghostButton} href="https://github.com/primebitsorg/smokehouse">
+					<Link className={styles.textLink} href="https://github.com/primebitsorg/smokehouse">
 						GitHub
 					</Link>
 				</div>
@@ -104,13 +108,15 @@ function Problem() {
 	return (
 		<section className={styles.problem}>
 			<div className="container">
-				<p>
-					<strong>Your CI tests the repository; users install the tarball.</strong> In that gap live the
-					classic “green CI, broken release” bugs: a file missing from <code>files</code>, a wrong{' '}
-					<code>exports</code> condition, a broken <code>bin</code>, an undeclared dependency hidden by
-					hoisting, a runtime API newer than <code>engines</code>.
+				<p className={styles.statement}>Your CI tests the repository. Users install the tarball.</p>
+				<p className={styles.problemBody}>
+					In that gap live the classic “green CI, broken release” bugs: a file missing from{' '}
+					<code>files</code>, a wrong <code>exports</code> condition, a broken <code>bin</code>, an
+					undeclared dependency hidden by hoisting, a runtime API newer than <code>engines</code>.
 				</p>
-				<Link to="/docs/philosophy">Why smokehouse exists →</Link>
+				<Link className={styles.textLink} to="/docs/philosophy">
+					Why smokehouse exists →
+				</Link>
 			</div>
 		</section>
 	);

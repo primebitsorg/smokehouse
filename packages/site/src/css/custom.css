@@ -1,0 +1,78 @@
+:root {
+	--claude-serif: 'Tiempos Headline', 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+
+	--claude-bg: #faf9f5;
+	--claude-surface: #ffffff;
+	--claude-surface-2: #f5f4ef;
+	--claude-ink: #141413;
+	--claude-muted: #6b6862;
+	--claude-border: #e6e2d8;
+	--claude-accent: #b05730;
+	--claude-accent-soft: #f3e5dd;
+
+	--claude-code-bg: #1f1e1d;
+	--claude-code-ink: #eceae4;
+	--claude-code-muted: #8f8b84;
+	--claude-code-accent: #d97757;
+
+	--ifm-color-primary: #b05730;
+	--ifm-color-primary-dark: #9e4e2b;
+	--ifm-color-primary-darker: #954a29;
+	--ifm-color-primary-darkest: #7b3d22;
+	--ifm-color-primary-light: #c26841;
+	--ifm-color-primary-lighter: #c9724d;
+	--ifm-color-primary-lightest: #d9a184;
+
+	--ifm-background-color: var(--claude-bg);
+	--ifm-background-surface-color: var(--claude-surface);
+	--ifm-font-color-base: var(--claude-ink);
+	--ifm-heading-color: var(--claude-ink);
+	--ifm-navbar-background-color: var(--claude-bg);
+	--ifm-footer-background-color: var(--claude-surface-2);
+	--ifm-toc-border-color: var(--claude-border);
+	--ifm-color-emphasis-200: var(--claude-border);
+	--ifm-font-family-base: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue',
+		Arial, sans-serif;
+}
+
+[data-theme='dark'] {
+	--claude-bg: #1f1e1d;
+	--claude-surface: #262624;
+	--claude-surface-2: #2b2a27;
+	--claude-ink: #f0eee6;
+	--claude-muted: #b3afa5;
+	--claude-border: #3a3833;
+	--claude-accent: #d97757;
+	--claude-accent-soft: #3b2a22;
+
+	--claude-code-bg: #141413;
+	--claude-code-ink: #eceae4;
+	--claude-code-muted: #8f8b84;
+	--claude-code-accent: #e08a6a;
+
+	--ifm-color-primary: #d97757;
+	--ifm-color-primary-dark: #c96a4c;
+	--ifm-color-primary-darker: #bd6245;
+	--ifm-color-primary-darkest: #9f4f36;
+	--ifm-color-primary-light: #e28a6f;
+	--ifm-color-primary-lighter: #e6957c;
+	--ifm-color-primary-lightest: #f2c1b1;
+}
+
+.navbar {
+	border-bottom: 1px solid var(--claude-border);
+	box-shadow: none;
+}
+
+.navbar__title {
+	font-weight: 700;
+	letter-spacing: -0.01em;
+}
+
+code {
+	border-color: var(--claude-border);
+}
+
+.theme-code-block {
+	border-radius: 12px;
+}
