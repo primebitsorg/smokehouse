@@ -18,7 +18,8 @@
 
 	--landing-code-bg: #f5f2ec;
 	--landing-code-ink: #3f3a30;
-	--landing-code-muted: #99917f;
+	--landing-code-muted: #7d7565;
+	--landing-code-line: #b0a78f;
 
 	--landing-radius: 4px;
 	--landing-radius-code: 6px;
@@ -45,5 +46,6 @@ html[data-theme='dark'] .landing {
 	--landing-code-bg: #2b2620;
 	--landing-code-ink: #d8d0c0;
 	--landing-code-muted: #8d8574;
+	--landing-code-line: #6b6350;
 }
 

@@ -56,6 +56,31 @@ const exampleTree = [
 	[txt('            └── legacy.cjs'), com('         # require()s it')],
 ];
 
+// The same checklist in two environments: your CI, against your checkout, and
+// a user, against the package you published. Same rows, different answers —
+// every line is a way the gap shows up.
+const ourEnv = [
+	[txt('npm ci && npm test')],
+	[txt('✓  '), val('deps     '), com('everything installed')],
+	[txt('✓  '), val('runtime  '), com('the version you pinned')],
+	[txt('✓  '), val('pm       '), com('npm — flat node_modules')],
+	[txt('✓  '), val('peer     '), com('the range you tested')],
+	[txt('✓  '), val('config   '), com('.env on your disk')],
+	[txt('✓  '), val('scripts  '), com('postinstall ran')],
+	[txt('✓  '), val('lockfile '), com('every version pinned')],
+];
+
+const theirEnv = [
+	[txt('npm install my-lib')],
+	[key('✗  '), val('deps     '), com('cannot find module \'chalk\'')],
+	[key('✗  '), val('runtime  '), com('withResolvers is not a function')],
+	[key('✗  '), val('pm       '), com('strict layout — the import fails')],
+	[key('✗  '), val('peer     '), com('a new major changed the API')],
+	[key('✗  '), val('config   '), com('API_URL is not set')],
+	[key('✗  '), val('scripts  '), com('--ignore-scripts skipped it')],
+	[key('✗  '), val('lockfile '), com('today’s versions, resolved fresh')],
+];
+
 const manifest = [
 	[key('node: '), com('                    # numeric, "lts" (every active LTS line) or "latest"')],
 	[val('  - lts')],
@@ -304,13 +329,21 @@ function Hero() {
 	);
 }
 
-function TheBug() {
+function TheGap() {
 	return (
 		<Section
 			muted
-			title="The bug it exists for"
-			lead="transly@2.0.0 shipped an ESM entry that imported a dependency's directory subpath. CommonJS allowed it. Bundlers and test-runner resolvers allowed it. Native Node ESM does not. Every test, typecheck and lint passed — a clean install of the published tarball crashed with ERR_UNSUPPORTED_DIR_IMPORT. That class of bug survives green pipelines because your repo's node_modules — hoisted, resolved through permissive loaders — is not what users install."
+			title="The gap"
+			lead={[
+				'It works on your machine. It works on your CI. It ships — and breaks on someone else’s machine.',
+				'CI is still your environment: your checkout, your dependencies, the versions you pinned. A user gets none of it.',
+				'You tested your environment. They run theirs — the same checklist, both sides:',
+			]}
 		>
+			<Split>
+				<CodeBlock file="your CI" lines={ourEnv} />
+				<CodeBlock file="a user’s machine" lines={theirEnv} />
+			</Split>
 			<SectionRow trailing>
 				<SectionLink to="/docs/philosophy">Why smokehouse exists →</SectionLink>
 			</SectionRow>
@@ -412,7 +445,7 @@ export default function Home() {
 			<div className="landing">
 				<main>
 					<Hero />
-					<TheBug />
+					<TheGap />
 					<HowItWorks />
 					<WhatAnExampleCanBe />
 					<WhatItCatches />

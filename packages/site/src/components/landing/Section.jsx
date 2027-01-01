@@ -3,10 +3,41 @@ import { cx } from './utils';
 import styles from './section.module.css';
 
 /**
+ * Section prose: a lead is either one sentence or a short sequence of
+ * paragraphs and bullet groups, spaced by one rhythm.
+ */
+function Lead({ blocks }) {
+	if (!Array.isArray(blocks)) {
+		return <p className={styles.section__lead}>{blocks}</p>;
+	}
+
+	return (
+		<div className={styles.section__prose}>
+			{blocks.map((block) =>
+				Array.isArray(block) ? (
+					<ul key={block[0]} className={styles.section__points}>
+						{block.map((point) => (
+							<li key={point} className={styles.section__point}>
+								{point}
+							</li>
+						))}
+					</ul>
+				) : (
+					<p key={block} className={styles.section__lead}>
+						{block}
+					</p>
+				),
+			)}
+		</div>
+	);
+}
+
+/**
  * The page rhythm block: every section of the landing goes through it, so
  * padding, container width, backgrounds and headers are defined once.
  * `muted` is the single tinted band; `divided` closes the header with a
- * hairline rule where the content below needs the separation. Everything is
+ * hairline rule where the content below needs the separation. `lead` takes a
+ * sentence or a block sequence (strings and bullet arrays). Everything is
  * left-aligned, fluid and static — the landing moves nothing, ever.
  */
 export default function Section({
@@ -33,7 +64,7 @@ export default function Section({
 						{title && (
 							<Title className={styles.section__title}>{title}</Title>
 						)}
-						{lead && <p className={styles.section__lead}>{lead}</p>}
+						{lead && <Lead blocks={lead} />}
 					</header>
 				)}
 				{children}

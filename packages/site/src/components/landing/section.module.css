@@ -55,6 +55,34 @@
 	line-height: 1.75;
 }
 
+.section__points {
+	display: grid;
+	gap: 0.35rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	color: var(--landing-muted);
+	font-size: clamp(1rem, 1.4vw, 1.08rem);
+	line-height: 1.65;
+}
+
+.section__point {
+	position: relative;
+	padding-left: 1.2rem;
+}
+
+.section__point::before {
+	content: '–';
+	position: absolute;
+	left: 0;
+	color: var(--landing-clay);
+}
+
+/* Last on purpose: a sibling block's own `margin: 0` must not eat the rhythm. */
+.section__prose > * + * {
+	margin-top: 0.85rem;
+}
+
 .section__row {
 	display: flex;
 	flex-wrap: wrap;
