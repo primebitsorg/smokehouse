@@ -28,7 +28,7 @@
 	margin: 0 0 0.9rem;
 	color: var(--landing-ink);
 	font-family: var(--landing-font-display);
-	font-variation-settings: 'SOFT' 0, 'WONK' 0, 'opsz' 60;
+	font-variation-settings: var(--landing-display-variation);
 	font-size: clamp(1.6rem, 3.6vw, 2.2rem);
 	font-weight: 600;
 	letter-spacing: -0.01em;
@@ -51,31 +51,8 @@
 .section__lead {
 	margin: 0;
 	color: var(--landing-muted);
-	font-size: clamp(1.05rem, 1.6vw, 1.18rem);
+	font-size: var(--landing-text-body);
 	line-height: 1.75;
-}
-
-.section__points {
-	display: grid;
-	gap: 0.35rem;
-	margin: 0;
-	padding: 0;
-	list-style: none;
-	color: var(--landing-muted);
-	font-size: clamp(1rem, 1.4vw, 1.08rem);
-	line-height: 1.65;
-}
-
-.section__point {
-	position: relative;
-	padding-left: 1.2rem;
-}
-
-.section__point::before {
-	content: '–';
-	position: absolute;
-	left: 0;
-	color: var(--landing-clay);
 }
 
 /* Last on purpose: a sibling block's own `margin: 0` must not eat the rhythm. */
@@ -93,19 +70,5 @@
 
 .section__row--trailing {
 	margin: 1.7rem 0 0;
-}
-
-.section__link {
-	color: var(--landing-ink);
-	font-weight: 600;
-	text-decoration: underline;
-	text-decoration-color: var(--landing-clay);
-	text-decoration-thickness: 1.5px;
-	text-underline-offset: 3px;
-}
-
-.section__link:hover {
-	color: var(--landing-clay-strong);
-	text-decoration-color: var(--landing-clay-strong);
 }
 

@@ -1,4 +1,4 @@
-import Link from '@docusaurus/Link';
+import Points from './Points';
 import { cx } from './utils';
 import styles from './section.module.css';
 
@@ -15,13 +15,7 @@ function Lead({ blocks }) {
 		<div className={styles.section__prose}>
 			{blocks.map((block) =>
 				Array.isArray(block) ? (
-					<ul key={block[0]} className={styles.section__points}>
-						{block.map((point) => (
-							<li key={point} className={styles.section__point}>
-								{point}
-							</li>
-						))}
-					</ul>
+					<Points key={block[0]} items={block} />
 				) : (
 					<p key={block} className={styles.section__lead}>
 						{block}
@@ -43,12 +37,10 @@ function Lead({ blocks }) {
 export default function Section({
 	muted = false,
 	divided = false,
-	titleAs = 'h2',
 	title,
 	lead,
 	children,
 }) {
-	const Title = titleAs;
 	const hasHeader = Boolean(title || lead);
 
 	return (
@@ -61,9 +53,7 @@ export default function Section({
 							divided && styles['section__header--divided'],
 						)}
 					>
-						{title && (
-							<Title className={styles.section__title}>{title}</Title>
-						)}
+						{title && <h2 className={styles.section__title}>{title}</h2>}
 						{lead && <Lead blocks={lead} />}
 					</header>
 				)}
@@ -79,15 +69,6 @@ export function SectionRow({ trailing = false, children }) {
 		<div className={cx(styles.section__row, trailing && styles['section__row--trailing'])}>
 			{children}
 		</div>
-	);
-}
-
-/** Inline text link: ink text with a clay underline. */
-export function SectionLink({ to, href, children }) {
-	return (
-		<Link className={styles.section__link} to={to} href={href}>
-			{children}
-		</Link>
 	);
 }
 

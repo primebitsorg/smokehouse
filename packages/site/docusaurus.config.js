@@ -34,9 +34,6 @@ const config = {
 					sidebarPath: path.resolve(__dirname, 'sidebars.js'),
 				},
 				blog: false,
-				// theme: {
-				// 	customCss: [path.resolve(__dirname, 'src/css/custom.css')],
-				// },
 			}),
 		],
 	],

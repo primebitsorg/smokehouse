@@ -9,12 +9,12 @@ import Footer from '../components/landing/Footer';
 import Section, {
 	SectionAccent,
 	SectionLead,
-	SectionLink,
 	SectionRow,
 	SectionTitle,
 } from '../components/landing/Section';
 import Split from '../components/landing/Split';
 import Step from '../components/landing/Step';
+import TextLink from '../components/landing/TextLink';
 import Tiles from '../components/landing/Tiles';
 import '../components/landing/landing.css';
 
@@ -353,7 +353,7 @@ function TheGap() {
 				<CodeBlock file="a user’s machine" lines={theirEnv} />
 			</Split>
 			<SectionRow trailing>
-				<SectionLink to="/docs/philosophy">Why smokehouse exists →</SectionLink>
+				<TextLink to="/docs/philosophy">Why smokehouse exists →</TextLink>
 			</SectionRow>
 		</Section>
 	);

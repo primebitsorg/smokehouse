@@ -1,4 +1,4 @@
-/* Block `entry` — a tile of a list: a header, a sentence, short points and an optional link. */
+/* Block `entry` — a tile of a list: header, sentence, points, optional link. */
 
 .entry {
 	padding: 1.3rem 1.35rem 1.45rem;
@@ -18,7 +18,7 @@
 	margin: 0 0 0.4rem;
 	color: var(--landing-ink);
 	font-family: var(--landing-font-display);
-	font-variation-settings: 'SOFT' 0, 'WONK' 0, 'opsz' 40;
+	font-variation-settings: var(--landing-display-variation);
 	font-size: clamp(1.2rem, 1.9vw, 1.4rem);
 	font-weight: 600;
 	line-height: 1.3;
@@ -27,50 +27,17 @@
 .entry__note {
 	margin: 0;
 	color: var(--landing-muted);
-	font-size: clamp(1.05rem, 1.6vw, 1.18rem);
+	font-size: var(--landing-text-body);
 	line-height: 1.7;
 }
 
 .entry__points {
-	display: grid;
-	gap: 0.35rem;
-	margin: 0.55rem 0 0;
-	padding: 0;
-	list-style: none;
-	color: var(--landing-muted);
-	font-size: clamp(1rem, 1.4vw, 1.08rem);
-	line-height: 1.65;
-}
-
-.entry__point {
-	position: relative;
-	padding-left: 1.2rem;
-}
-
-.entry__point::before {
-	content: '–';
-	position: absolute;
-	left: 0;
-	color: var(--landing-clay);
+	margin-top: 0.55rem;
 }
 
 .entry__link {
 	margin: 0.6rem 0 0;
-	font-size: clamp(1rem, 1.4vw, 1.08rem);
-}
-
-.entry__cite {
-	color: var(--landing-ink);
-	font-weight: 600;
-	text-decoration: underline;
-	text-decoration-color: var(--landing-clay);
-	text-decoration-thickness: 1.5px;
-	text-underline-offset: 3px;
-}
-
-.entry__cite:hover {
-	color: var(--landing-clay-strong);
-	text-decoration-color: var(--landing-clay-strong);
+	font-size: var(--landing-text-small);
 }
 
 

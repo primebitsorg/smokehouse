@@ -1,0 +1,24 @@
+/* Block `points` — the shared dash-marked bullet list; parents add their spacing. */
+
+.points {
+	display: grid;
+	gap: 0.35rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	color: var(--landing-muted);
+	font-size: var(--landing-text-small);
+	line-height: 1.65;
+}
+
+.points__item {
+	position: relative;
+	padding-left: 1.2rem;
+}
+
+.points__item::before {
+	content: '–';
+	position: absolute;
+	left: 0;
+	color: var(--landing-clay);
+}

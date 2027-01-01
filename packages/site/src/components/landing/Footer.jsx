@@ -1,4 +1,4 @@
-import Link from '@docusaurus/Link';
+import TextLink from './TextLink';
 import styles from './footer.module.css';
 
 /** Slim sign-off strip; `link` is optional (`{ href, label }`). */
@@ -10,9 +10,7 @@ export default function Footer({ note, link }) {
 				{link && (
 					<>
 						{' · '}
-						<Link className={styles.footer__link} href={link.href}>
-							{link.label}
-						</Link>
+						<TextLink href={link.href}>{link.label}</TextLink>
 					</>
 				)}
 			</p>

@@ -12,17 +12,3 @@
 	font-family: var(--landing-font-mono);
 	font-size: 0.76rem;
 }
-
-.footer__link {
-	color: var(--landing-ink);
-	font-weight: 600;
-	text-decoration: underline;
-	text-decoration-color: var(--landing-clay);
-	text-decoration-thickness: 1.5px;
-	text-underline-offset: 3px;
-}
-
-.footer__link:hover {
-	color: var(--landing-clay-strong);
-	text-decoration-color: var(--landing-clay-strong);
-}

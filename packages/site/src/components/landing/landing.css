@@ -15,6 +15,7 @@
 
 	--landing-clay: #c96442;
 	--landing-clay-strong: #a94e30;
+	--landing-on-clay: #fff8f3;
 
 	--landing-code-bg: #f5f2ec;
 	--landing-code-ink: #3f3a30;
@@ -27,6 +28,11 @@
 	--landing-font-display: 'Fraunces Variable', 'Iowan Old Style', Georgia, serif;
 	--landing-font-body: 'Nunito Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 	--landing-font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+	/* One type scale: every block picks its sentence size from these. */
+	--landing-text-body: clamp(1.05rem, 1.6vw, 1.18rem);
+	--landing-text-small: clamp(1rem, 1.4vw, 1.08rem);
+	--landing-display-variation: 'SOFT' 0, 'WONK' 0, 'opsz' 40;
 
 	background: var(--landing-bg);
 	color: var(--landing-ink);
@@ -42,6 +48,7 @@ html[data-theme='dark'] .landing {
 
 	--landing-clay: #d97757;
 	--landing-clay-strong: #e0896b;
+	--landing-on-clay: #fff8f3;
 
 	--landing-code-bg: #2b2620;
 	--landing-code-ink: #d8d0c0;

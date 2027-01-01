@@ -1,9 +1,10 @@
-import Link from '@docusaurus/Link';
+import Points from './Points';
+import TextLink from './TextLink';
 import styles from './entry.module.css';
 
 /**
- * One point of a list: a serif header, the sentence under it, the few short
- * lines that carry the detail and an optional link (`{ to | href, label }`).
+ * One tile of a list: a serif header, the sentence under it, the short lines
+ * that carry the detail and an optional link (`{ to | href, label }`).
  * `index` adds the small numeral a catalogue of items is read by.
  */
 export default function Entry({ index, title, note, points = [], cite }) {
@@ -14,20 +15,12 @@ export default function Entry({ index, title, note, points = [], cite }) {
 			)}
 			<h3 className={styles.entry__title}>{title}</h3>
 			{note && <p className={styles.entry__note}>{note}</p>}
-			{points.length > 0 && (
-				<ul className={styles.entry__points}>
-					{points.map((point) => (
-						<li key={point} className={styles.entry__point}>
-							{point}
-						</li>
-					))}
-				</ul>
-			)}
+			{points.length > 0 && <Points items={points} className={styles.entry__points} />}
 			{cite && (
 				<p className={styles.entry__link}>
-					<Link className={styles.entry__cite} to={cite.to} href={cite.href}>
+					<TextLink to={cite.to} href={cite.href}>
 						{cite.label}
-					</Link>
+					</TextLink>
 				</p>
 			)}
 		</article>

@@ -1,20 +1,23 @@
 import Link from '@docusaurus/Link';
-import { cx } from './utils';
+import TextLink from './TextLink';
 import styles from './button.module.css';
 
 /**
- * The only CTA control. One look variant — `primary` (clay fill) — because a
- * calm page needs exactly one loud action; without it the button is a quiet
- * underlined text link. `to` targets Docusaurus routes, `href` external URLs.
+ * The only CTA control. `primary` is the one clay-filled action on the page;
+ * without it the button is the quiet link. `to` routes, `href` leaves.
  */
 export default function Button({ primary = false, to, href, children }) {
+	if (primary) {
+		return (
+			<Link to={to} href={href} className={styles.button}>
+				{children}
+			</Link>
+		);
+	}
+
 	return (
-		<Link
-			to={to}
-			href={href}
-			className={cx(styles.button, primary && styles['button--primary'])}
-		>
+		<TextLink to={to} href={href}>
 			{children}
-		</Link>
+		</TextLink>
 	);
 }
