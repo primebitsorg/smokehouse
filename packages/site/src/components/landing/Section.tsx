@@ -1,12 +1,16 @@
+import type { ReactNode } from 'react';
 import Points from './Points';
 import { cx } from './utils';
 import styles from './section.module.css';
+
+export type LeadBlock = string | string[];
+export type Lead = string | LeadBlock[];
 
 /**
  * Section prose: a lead is either one sentence or a short sequence of
  * paragraphs and bullet groups, spaced by one rhythm.
  */
-function Lead({ blocks }) {
+function LeadContent({ blocks }: { readonly blocks: Lead }) {
 	if (!Array.isArray(blocks)) {
 		return <p className={styles.section__lead}>{blocks}</p>;
 	}
@@ -26,6 +30,14 @@ function Lead({ blocks }) {
 	);
 }
 
+export type SectionProps = {
+	readonly muted?: boolean;
+	readonly divided?: boolean;
+	readonly title?: string;
+	readonly lead?: Lead;
+	readonly children?: ReactNode;
+};
+
 /**
  * The page rhythm block: every section of the landing goes through it, so
  * padding, container width, backgrounds and headers are defined once.
@@ -40,7 +52,7 @@ export default function Section({
 	title,
 	lead,
 	children,
-}) {
+}: SectionProps) {
 	const hasHeader = Boolean(title || lead);
 
 	return (
@@ -54,7 +66,7 @@ export default function Section({
 						)}
 					>
 						{title && <h2 className={styles.section__title}>{title}</h2>}
-						{lead && <Lead blocks={lead} />}
+						{lead && <LeadContent blocks={lead} />}
 					</header>
 				)}
 				{children}
@@ -63,8 +75,13 @@ export default function Section({
 	);
 }
 
+export type SectionRowProps = {
+	readonly trailing?: boolean;
+	readonly children: ReactNode;
+};
+
 /** Flex row for actions and trailing links inside a section. */
-export function SectionRow({ trailing = false, children }) {
+export function SectionRow({ trailing = false, children }: SectionRowProps) {
 	return (
 		<div className={cx(styles.section__row, trailing && styles['section__row--trailing'])}>
 			{children}
@@ -72,13 +89,23 @@ export function SectionRow({ trailing = false, children }) {
 	);
 }
 
+export type SectionAccentProps = {
+	readonly children: ReactNode;
+};
+
 /** Underlined word inside a section title. */
-export function SectionAccent({ children }) {
+export function SectionAccent({ children }: SectionAccentProps) {
 	return <span className={styles.section__accent}>{children}</span>;
 }
 
+export type SectionTitleProps = {
+	readonly as?: 'h1' | 'h2' | 'h3';
+	readonly hero?: boolean;
+	readonly children: ReactNode;
+};
+
 /** Standalone title, for splits where the header block is not used. */
-export function SectionTitle({ as: Title = 'h2', hero = false, children }) {
+export function SectionTitle({ as: Title = 'h2', hero = false, children }: SectionTitleProps) {
 	return (
 		<Title className={cx(styles.section__title, hero && styles['section__title--hero'])}>
 			{children}
@@ -86,7 +113,11 @@ export function SectionTitle({ as: Title = 'h2', hero = false, children }) {
 	);
 }
 
+export type SectionLeadProps = {
+	readonly children: ReactNode;
+};
+
 /** Standalone lead paragraph, for splits where the header block is not used. */
-export function SectionLead({ children }) {
+export function SectionLead({ children }: SectionLeadProps) {
 	return <p className={styles.section__lead}>{children}</p>;
 }

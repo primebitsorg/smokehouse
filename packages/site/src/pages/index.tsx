@@ -3,8 +3,8 @@ import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import Layout from '@theme/Layout';
 
 import Button from '../components/landing/Button';
-import CodeBlock from '../components/landing/CodeBlock';
-import Entry from '../components/landing/Entry';
+import CodeBlock, { type Line, type Token } from '../components/landing/CodeBlock';
+import Entry, { type Cite } from '../components/landing/Entry';
 import Footer from '../components/landing/Footer';
 import Section, {
 	SectionAccent,
@@ -28,14 +28,14 @@ const PAGE_DESCRIPTION =
 	'smokehouse installs the package you are about to publish into a clean example project and runs real scenarios across Node.js versions and package managers.';
 
 // Token helpers keep the code samples readable at a glance.
-const com = (t) => ({ t, k: 'comment' });
-const key = (t) => ({ t, k: 'key' });
-const val = (t) => ({ t, k: 'str' });
-const txt = (t) => ({ t });
+const com = (t: string): Token => ({ t, k: 'comment' });
+const key = (t: string): Token => ({ t, k: 'key' });
+const val = (t: string): Token => ({ t, k: 'str' });
+const txt = (t: string): Token => ({ t });
 
 // A small example run, printed as-is: the backend is picked, the matrix
 // expands, runs interleave, one PASS per combination, then the summary.
-const exampleRun = [
+const exampleRun: Line[] = [
 	'backend: host (auto-selected)',
 	'',
 	'==> modules @ node v26.15.1 (Lithium) · npm@11.21.3',
@@ -53,7 +53,7 @@ const exampleRun = [
 	'Summary: 3 passed, 0 failed (of 3) in 12.3s',
 ].map((line) => [txt(line)]);
 
-const exampleTree = [
+const exampleTree: Line[] = [
 	[txt('.')],
 	[txt('├── smoke.config.yml')],
 	[txt('└── smoke/')],
@@ -68,7 +68,7 @@ const exampleTree = [
 // The same checklist in two environments: your CI, against your checkout, and
 // a user, against the package you published. Same rows, different answers —
 // every line is a way the gap shows up.
-const ourEnv = [
+const ourEnv: Line[] = [
 	[txt('npm ci && npm test')],
 	[txt('✓  '), val('deps     '), com('everything installed')],
 	[txt('✓  '), val('runtime  '), com('the version you pinned')],
@@ -79,7 +79,7 @@ const ourEnv = [
 	[txt('✓  '), val('lockfile '), com('every version pinned')],
 ];
 
-const theirEnv = [
+const theirEnv: Line[] = [
 	[txt('npm install my-lib')],
 	[key('✗  '), val('deps     '), com('cannot find module \'chalk\'')],
 	[key('✗  '), val('runtime  '), com('withResolvers is not a function')],
@@ -90,7 +90,7 @@ const theirEnv = [
 	[key('✗  '), val('lockfile '), com('today’s versions, resolved fresh')],
 ];
 
-const manifest = [
+const manifest: Line[] = [
 	[key('node:'.padEnd(26)), com('# numeric, "lts" (every active LTS line) or "latest"')],
 	[val('  - lts')],
 	[val('  - 22')],
@@ -110,7 +110,9 @@ const manifest = [
 	[key('          contains: '), val('"ok"')],
 ];
 
-const catches = [
+type CatchData = { title: string; note: string; points: string[] };
+
+const catches: CatchData[] = [
 	{
 		title: 'A file missing from the package',
 		note: 'A template, locale file or WASM binary loaded at runtime works from your repo but breaks in a clean install.',
@@ -143,7 +145,9 @@ const catches = [
 	},
 ];
 
-const readNext = [
+type ReadNextData = { title: string; note: string; cite: Cite };
+
+const readNext: ReadNextData[] = [
 	{
 		title: 'Getting started',
 		note: 'Install, first manifest, first example, first run.',
@@ -166,10 +170,17 @@ const readNext = [
 	},
 ];
 
+type StepData = {
+	title: string;
+	note: string;
+	points: string[];
+	code?: { file: string; lines: Line[] };
+};
+
 // The story of one loop, in the order a user meets it: the package, the
 // example that consumes it, the manifest that names both, then the run.
 // Two steps carry the sample that belongs to them.
-const steps = [
+const steps: StepData[] = [
 	{
 		title: 'Build the package',
 		note: 'npm pack builds the package users will install — the exact bytes npm publish will upload.',
@@ -206,7 +217,14 @@ const steps = [
 	},
 ];
 
-const exampleCases = [
+type CaseData = {
+	title: string;
+	note: string;
+	points: string[];
+	cite?: Cite;
+};
+
+const exampleCases: CaseData[] = [
 	{
 		title: 'Libraries — ESM & CJS',
 		note: 'Two scripts import and require the installed package under real Node resolution.',
@@ -276,7 +294,9 @@ const exampleCases = [
 	},
 ];
 
-const alternatives = [
+type AlternativeData = { title: string; note: string; points?: string[] };
+
+const alternatives: AlternativeData[] = [
 	{
 		title: 'Your CI suite',
 		note: 'Tests the source tree with devDependencies and a permissive test-runner resolver.',
@@ -445,7 +465,7 @@ function ReadNext() {
 }
 
 export default function Home() {
-	const {siteConfig} = useDocusaurusContext();
+	const { siteConfig } = useDocusaurusContext();
 	const pageUrl = `${siteConfig.url}${siteConfig.baseUrl}`;
 
 	return (
@@ -471,3 +491,6 @@ export default function Home() {
 		</Layout>
 	);
 }
+
+
+
