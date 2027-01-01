@@ -1,0 +1,74 @@
+/* Block `section` — the single owner of page rhythm and section headers. */
+
+.section {
+	padding: clamp(3rem, 5.5vw, 4.25rem) 1.25rem;
+	background: var(--landing-bg);
+}
+
+.section--muted {
+	background: var(--landing-band);
+}
+
+.section__inner {
+	max-width: 66rem;
+	margin-inline: auto;
+}
+
+.section__header {
+	margin-bottom: 1.7rem;
+}
+
+.section__header--divided {
+	padding-bottom: 1.4rem;
+	margin-bottom: 0;
+	border-bottom: 1px solid var(--landing-line);
+}
+
+.section__title {
+	margin: 0 0 0.9rem;
+	color: var(--landing-ink);
+	font-family: var(--landing-font-display);
+	font-variation-settings: var(--landing-display-variation);
+	font-size: clamp(1.6rem, 3.6vw, 2.2rem);
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	line-height: 1.2;
+}
+
+.section__title--hero {
+	font-size: clamp(2.2rem, 5vw, 3.2rem);
+	letter-spacing: -0.015em;
+	line-height: 1.15;
+}
+
+.section__accent {
+	text-decoration: underline;
+	text-decoration-color: var(--landing-clay);
+	text-decoration-thickness: 2px;
+	text-underline-offset: 0.18em;
+}
+
+.section__lead {
+	margin: 0;
+	color: var(--landing-muted);
+	font-size: var(--landing-text-body);
+	line-height: 1.75;
+}
+
+/* Last on purpose: a sibling block's own `margin: 0` must not eat the rhythm. */
+.section__prose > * + * {
+	margin-top: 0.85rem;
+}
+
+.section__row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.9rem 1.6rem;
+	margin: 1.4rem 0 1.6rem;
+}
+
+.section__row--trailing {
+	margin: 1.7rem 0 0;
+}
+

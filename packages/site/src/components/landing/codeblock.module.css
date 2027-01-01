@@ -1,0 +1,50 @@
+/* Block `codeblock` — quiet light code window; keys carry the accent. */
+
+.codeblock {
+	overflow: hidden;
+	border: 1px solid var(--landing-code-line);
+	border-radius: var(--landing-radius-code);
+	background: var(--landing-code-bg);
+	font-family: var(--landing-font-mono);
+	font-size: 0.82rem;
+	line-height: 1.65;
+}
+
+.codeblock__bar {
+	padding: 0.45rem 0.95rem;
+	border-bottom: 1px solid var(--landing-code-line);
+	color: var(--landing-muted);
+	font-size: 0.72rem;
+	letter-spacing: 0.06em;
+}
+
+.codeblock__body {
+	padding: 0.9rem 0.95rem 1rem;
+}
+
+.codeblock__line {
+	min-height: 1.65em;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	color: var(--landing-code-ink);
+}
+
+.codeblock__token--key {
+	color: var(--landing-clay);
+	font-weight: 600;
+}
+
+.codeblock__token--str {
+	font-weight: 600;
+}
+
+.codeblock__token--comment {
+	color: var(--landing-code-muted);
+	font-style: italic;
+}
+
+@media (max-width: 576px) {
+	.codeblock {
+		font-size: 0.76rem;
+	}
+}

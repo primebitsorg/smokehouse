@@ -1,0 +1,63 @@
+name: Docs
+
+# Builds the Docusaurus site from the `packages/site` workspace and deploys it
+# to GitHub Pages. The site is served at https://smokehouse.js.org (a js.org
+# subdomain whose DNS points at this repository's Pages site); the custom
+# domain itself is configured in the repository's Pages settings — GitHub does
+# not read a CNAME file when a site is deployed through a workflow.
+#
+# Pages must be configured with "Source: GitHub Actions" in the repository
+# settings.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/**
+      - packages/site/**
+      - .github/workflows/docs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time: a newer push queues behind a deploy in flight
+# instead of cancelling it.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --prefer-offline
+      - run: npm run typecheck -w packages/site
+      - run: npm run build -w packages/site
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: packages/site/build
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

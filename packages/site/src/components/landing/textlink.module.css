@@ -1,0 +1,15 @@
+/* Block `textlink` — the one quiet link: ink text, clay underline. */
+
+.textlink {
+	color: var(--landing-ink);
+	font-weight: 600;
+	text-decoration: underline;
+	text-decoration-color: var(--landing-clay);
+	text-decoration-thickness: 1.5px;
+	text-underline-offset: 3px;
+}
+
+.textlink:hover {
+	color: var(--landing-clay-strong);
+	text-decoration-color: var(--landing-clay-strong);
+}

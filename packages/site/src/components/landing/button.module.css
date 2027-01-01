@@ -1,0 +1,19 @@
+/* Block `button` — the one loud action; the quiet variant is `textlink`. */
+
+.button {
+	padding: 0.55rem 1.15rem;
+	border: 1px solid var(--landing-clay);
+	border-radius: var(--landing-radius);
+	background: var(--landing-clay);
+	color: var(--landing-on-clay);
+	font-weight: 700;
+	text-decoration: none;
+}
+
+.button:hover {
+	border-color: var(--landing-clay-strong);
+	background: var(--landing-clay-strong);
+	color: var(--landing-on-clay);
+	text-decoration: none;
+}
+

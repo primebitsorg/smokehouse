@@ -1,0 +1,14 @@
+/* Block `footer` — the sign-off strip. */
+
+.footer {
+	padding: 1.6rem 1.25rem 2.2rem;
+	border-top: 1px solid var(--landing-line);
+	background: var(--landing-bg);
+}
+
+.footer__text {
+	margin: 0;
+	color: var(--landing-muted);
+	font-family: var(--landing-font-mono);
+	font-size: 0.76rem;
+}

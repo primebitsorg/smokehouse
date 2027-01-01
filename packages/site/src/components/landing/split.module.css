@@ -1,0 +1,9 @@
+/* Block `split` — a fluid side-by-side pair; the browser collapses it on narrow screens. */
+
+.split {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+	gap: 3rem;
+	align-items: start;
+}
+
