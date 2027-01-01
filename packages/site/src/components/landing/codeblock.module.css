@@ -1,7 +1,6 @@
-/* Block `codeblock` — quiet light code window; keys and prompts carry the accent. */
+/* Block `codeblock` — quiet light code window; keys carry the accent. */
 
 .codeblock {
-	max-width: 42rem;
 	overflow: hidden;
 	border: 1px solid var(--landing-line);
 	border-radius: var(--landing-radius-code);
@@ -9,10 +8,6 @@
 	font-family: var(--landing-font-mono);
 	font-size: 0.82rem;
 	line-height: 1.65;
-}
-
-.codeblock + .codeblock {
-	margin-top: 1.4rem;
 }
 
 .codeblock__bar {
@@ -46,11 +41,6 @@
 .codeblock__token--comment {
 	color: var(--landing-code-muted);
 	font-style: italic;
-}
-
-.codeblock__token--prompt {
-	color: var(--landing-clay);
-	user-select: none;
 }
 
 @media (max-width: 576px) {

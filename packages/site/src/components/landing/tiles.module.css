@@ -1,0 +1,15 @@
+/* Block `tiles` — a hairline lattice; columns adapt to the viewport. */
+
+.tiles {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+	border-top: 1px solid var(--landing-line);
+	border-left: 1px solid var(--landing-line);
+	border-radius: var(--landing-radius);
+	overflow: hidden;
+}
+
+.tiles > * {
+	border-right: 1px solid var(--landing-line);
+	border-bottom: 1px solid var(--landing-line);
+}

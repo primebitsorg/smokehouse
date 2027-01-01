@@ -4,7 +4,7 @@ import styles from './codeblock.module.css';
 /**
  * The only code surface: a hairline-bordered, light, quiet window.
  * `file` names it in the title bar; each line is an array of `{ t, k }`
- * tokens where `k` is 'key' | 'str' | 'comment' | 'prompt' (optional).
+ * tokens where `k` is 'key' | 'str' | 'comment' (optional).
  */
 export default function CodeBlock({ file, lines = [] }) {
 	return (

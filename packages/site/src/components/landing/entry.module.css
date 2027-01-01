@@ -1,37 +1,76 @@
-/* Block `entry` — a newspaper-style story item: hairline rule, title, text. */
+/* Block `entry` — a tile of a list: a header, a sentence, short points and an optional link. */
 
 .entry {
+	padding: 1.3rem 1.35rem 1.45rem;
+}
+
+.entry__index {
 	display: block;
-	min-width: 0;
-	padding: 1.15rem 0 1.5rem;
-	border-top: 1px solid var(--landing-line);
+	margin-bottom: 0.4rem;
+	color: var(--landing-clay);
+	font-family: var(--landing-font-mono);
+	font-size: 0.78rem;
+	font-weight: 600;
+	letter-spacing: 0.08em;
 }
 
 .entry__title {
-	margin: 0 0 0.35rem;
+	margin: 0 0 0.4rem;
 	color: var(--landing-ink);
 	font-family: var(--landing-font-display);
 	font-variation-settings: 'SOFT' 0, 'WONK' 0, 'opsz' 40;
-	font-size: 1.08rem;
+	font-size: clamp(1.2rem, 1.9vw, 1.4rem);
 	font-weight: 600;
 	line-height: 1.3;
 }
 
-.entry__text {
+.entry__note {
 	margin: 0;
 	color: var(--landing-muted);
-	font-size: 0.92rem;
-	line-height: 1.6;
+	font-size: clamp(1.05rem, 1.6vw, 1.18rem);
+	line-height: 1.7;
 }
 
-.entry--link {
-	text-decoration: none;
+.entry__points {
+	display: grid;
+	gap: 0.35rem;
+	margin: 0.55rem 0 0;
+	padding: 0;
+	list-style: none;
+	color: var(--landing-muted);
+	font-size: clamp(1rem, 1.4vw, 1.08rem);
+	line-height: 1.65;
 }
 
-.entry__arrow {
+.entry__point {
+	position: relative;
+	padding-left: 1.2rem;
+}
+
+.entry__point::before {
+	content: '–';
+	position: absolute;
+	left: 0;
 	color: var(--landing-clay);
 }
 
-.entry--link:hover .entry__title {
-	color: var(--landing-clay-strong);
+.entry__link {
+	margin: 0.6rem 0 0;
+	font-size: clamp(1rem, 1.4vw, 1.08rem);
 }
+
+.entry__cite {
+	color: var(--landing-ink);
+	font-weight: 600;
+	text-decoration: underline;
+	text-decoration-color: var(--landing-clay);
+	text-decoration-thickness: 1.5px;
+	text-underline-offset: 3px;
+}
+
+.entry__cite:hover {
+	color: var(--landing-clay-strong);
+	text-decoration-color: var(--landing-clay-strong);
+}
+
+

@@ -1,7 +1,2 @@
-/* Block `grid` — two calm columns; collapses to one on narrow screens. */
+/* Superseded by the fluid layout system — safe to delete this file. */
 
-.grid {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
-	column-gap: 3rem;
-}
