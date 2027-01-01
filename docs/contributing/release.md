@@ -46,6 +46,9 @@ The GitHub release job depends on both.
   pulls, runs the end-user smoke, then creates the GitHub release.
 - `smoke.yml` — manual `workflow_dispatch` (optional `ref`) that runs the full smoke gate against any
   branch, tag, SHA or PR head (`ref=refs/pull/<n>/head`) and publishes nothing.
+- `docs.yml` — builds the Docusaurus site (`packages/site`) and deploys it to GitHub Pages
+  ([smokehouse.js.org](https://smokehouse.js.org)) on pushes to `main`; see
+  [Contributing → Docs site](index.md#docs-site) for the manual repository settings it needs.
 
 ## Schema
 

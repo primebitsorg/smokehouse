@@ -1,4 +1,4 @@
-# smokehouse
+# Smokehouse
 
 `smokehouse` verifies the **packed tarball** you are about to publish to npm — the exact artifact
 `npm publish` uploads — by installing it into a fresh consumer project and running the examples
@@ -56,12 +56,12 @@ runtime for the container backend — or run the prebuilt Docker image ([Docker 
 
 ## Documentation map
 
-| Section | What you find |
-| --- | --- |
-| [Philosophy](philosophy.md) | Why smokehouse exists, defects it catches, what it is not, alternatives |
-| [Concepts](concepts.md) | Stub packages, examples, tasks/runs/workspaces, matrix, backends and isolation |
-| [Getting started](getting-started.md) | Install, first manifest, first example, first run, reading output |
-| [Guides](guides/npm-packages.md) | Task how-tos: npm packages, containers, Docker, HTTP servers, browsers, CI, editor schema |
-| [Reference](reference/manifest.md) | Manifest fields, expect grammar, environment, CLI, programmatic API |
-| [Help](help.md) | FAQ, troubleshooting, limitations |
+| Section                               | What you find                                                                               |
+| ------------------------------------- | ------------------------------------------------------------------------------------------- |
+| [Philosophy](philosophy.md)           | Why smokehouse exists, defects it catches, what it is not, alternatives                     |
+| [Concepts](concepts.md)               | Stub packages, examples, tasks/runs/workspaces, matrix, backends and isolation              |
+| [Getting started](getting-started.md) | Install, first manifest, first example, first run, reading output                           |
+| [Guides](guides/npm-packages.md)      | Task how-tos: npm packages, containers, Docker, HTTP servers, browsers, CI, editor schema   |
+| [Reference](reference/manifest.md)    | Manifest fields, expect grammar, environment, CLI, programmatic API                         |
+| [Help](help.md)                       | FAQ, troubleshooting, limitations                                                           |
 | [Contributing](contributing/index.md) | Repo setup, architecture internals, module map, testing and examples rules, release process |

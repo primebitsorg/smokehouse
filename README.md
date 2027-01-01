@@ -88,6 +88,8 @@ Compared with CI suites, Makefiles, `npm link`, `publint` or a local registry:
 
 ## Documentation
 
+Read the docs at **[smokehouse.js.org](https://smokehouse.js.org)**, or in the repository:
+
 - [Getting started](https://github.com/primebitsorg/smokehouse/blob/main/docs/getting-started.md) — install, first example, first run
 - [Philosophy](https://github.com/primebitsorg/smokehouse/blob/main/docs/philosophy.md) — why it exists, defects it catches, non-goals
 - [Concepts](https://github.com/primebitsorg/smokehouse/blob/main/docs/concepts.md) — stub packages, runs, workspaces, matrix, backends and isolation

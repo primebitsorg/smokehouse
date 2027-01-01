@@ -2,17 +2,19 @@
 
 const path = require('node:path');
 
-const SITE_URL = 'https://primebitsorg.github.io';
+const SITE_URL = 'https://smokehouse.js.org';
 const BASE_URL = '/';
 const DESCRIPTION =
 	'smokehouse installs the package you are about to publish into a clean example project and runs real scenarios across Node.js versions and package managers.';
 
 /** @type {import('@docusaurus/types').Config} */
 const config = {
-	title: 'smokehouse',
+	title: 'Smokehouse',
 	tagline: 'Clean-room smoke tests for npm packages before publish',
 	url: SITE_URL,
 	baseUrl: BASE_URL,
+	organizationName: 'primebitsorg',
+	projectName: 'smokehouse',
 	favicon: 'img/favicon.svg',
 	onBrokenLinks: 'warn',
 	onBrokenAnchors: 'warn',
@@ -49,7 +51,7 @@ const config = {
 			{ name: 'twitter:card', content: 'summary' },
 		],
 		navbar: {
-			title: 'smokehouse',
+			title: 'Smokehouse',
 			items: [
 				{
 					to: '/docs/',
