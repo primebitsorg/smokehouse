@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://smokehouse.primebits.org/sitemap.xml
+Sitemap: https://smokehouse.js.org/sitemap.xml

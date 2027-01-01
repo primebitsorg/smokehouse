@@ -65,9 +65,9 @@ npm run build --workspace packages/site  # static build into packages/site/build
 
 Publishing: `.github/workflows/docs.yml` builds the site and deploys it to GitHub Pages on pushes
 to `main` that touch `docs/`, `packages/site/` or the workflow. The site is served at
-[smokehouse.primebits.org](https://smokehouse.primebits.org) — a [js.org](https://js.org/) subdomain whose DNS
+[smokehouse.js.org](https://smokehouse.js.org) — a [js.org](https://js.org/) subdomain whose DNS
 points at this repository's Pages site. Two repository-level settings are manual and cannot live in
-the workflow: Pages must use **Source: GitHub Actions**, and the custom domain `smokehouse.primebits.org`
+the workflow: Pages must use **Source: GitHub Actions**, and the custom domain `smokehouse.js.org`
 must be set under **Settings → Pages** (GitHub ignores a `CNAME` file when a site is deployed
 through a workflow; the committed `packages/site/static/CNAME` documents the intent and keeps a
 branch-based fallback working). The subdomain is claimed by a pull request to
