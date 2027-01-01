@@ -1,7 +1,7 @@
 name: Docs
 
 # Builds the Docusaurus site from the `packages/site` workspace and deploys it
-# to GitHub Pages. The site is served at https://smokehouse.js.org (a js.org
+# to GitHub Pages. The site is served at https://smokehouse.primebits.org (a js.org
 # subdomain whose DNS points at this repository's Pages site); the custom
 # domain itself is configured in the repository's Pages settings — GitHub does
 # not read a CNAME file when a site is deployed through a workflow.

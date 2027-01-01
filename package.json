@@ -29,7 +29,7 @@
 	],
 	"author": "Robert Vitonsky <robert@vitonsky.net>",
 	"license": "Apache-2.0",
-	"homepage": "https://github.com/primebitsorg/smokehouse#readme",
+	"homepage": "https://smokehouse.primebits.org",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/primebitsorg/smokehouse.git"

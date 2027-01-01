@@ -2,7 +2,7 @@
 
 const path = require('node:path');
 
-const SITE_URL = 'https://smokehouse.js.org';
+const SITE_URL = 'https://smokehouse.primebits.org';
 const BASE_URL = '/';
 const DESCRIPTION =
 	'smokehouse installs the package you are about to publish into a clean example project and runs real scenarios across Node.js versions and package managers.';

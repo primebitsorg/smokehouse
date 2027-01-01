@@ -1,3 +1,7 @@
+[![npm version](https://img.shields.io/npm/v/smokehouse)](https://www.npmjs.com/package/smokehouse)
+[![docs](https://img.shields.io/badge/docs-smokehouse.primebits.org-blue)](https://smokehouse.primebits.org)
+[![license](https://img.shields.io/github/license/primebitsorg/smokehouse)](https://github.com/primebitsorg/smokehouse/blob/main/LICENSE)
+
 # smokehouse
 
 Clean-room smoke tests for npm packages before publish.
@@ -33,7 +37,7 @@ Smokehouse is the last gate before `npm publish`. Keep your tests, typecheck, li
 # yaml-language-server: $schema=https://unpkg.com/smokehouse/smokehouse.schema.json
 
 node:
-  - lts                              # every active LTS line
+  - lts # every active LTS line
   - 22
 
 packages:
@@ -41,7 +45,7 @@ packages:
 
 tasks:
   - name: modules
-    dir: smoke/project               # ordinary npm project, copied into a fresh workspace
+    dir: smoke/project # ordinary npm project, copied into a fresh workspace
     scripts:
       - esm
       - cjs
@@ -50,7 +54,7 @@ tasks:
         expect:
           contains: "1.2.3"
     artifacts:
-      - test-results                 # copied out on success and failure
+      - test-results # copied out on success and failure
 ```
 
 The schema directive at the top gives editors validation and autocomplete: open the link to see
@@ -88,7 +92,7 @@ Compared with CI suites, Makefiles, `npm link`, `publint` or a local registry:
 
 ## Documentation
 
-Read the docs at **[smokehouse.js.org](https://smokehouse.js.org)**, or in the repository:
+Read the docs at **[smokehouse.primebits.org](https://smokehouse.primebits.org)**, or in the repository:
 
 - [Getting started](https://github.com/primebitsorg/smokehouse/blob/main/docs/getting-started.md) — install, first example, first run
 - [Philosophy](https://github.com/primebitsorg/smokehouse/blob/main/docs/philosophy.md) — why it exists, defects it catches, non-goals
@@ -120,3 +124,7 @@ tarball the way a consumer would, and every manifest shows which fields declare 
 ## License
 
 Apache-2.0 — see [LICENSE](https://github.com/primebitsorg/smokehouse/blob/main/LICENSE).
+
+[![](https://primebits.org/badges/built-by.svg)](https://primebits.org)
+
+[![release gate](https://img.shields.io/github/actions/workflow/status/primebitsorg/smokehouse/release-image.yml?branch=main&label=release%20gate)](https://github.com/primebitsorg/smokehouse/actions/workflows/release-image.yml)
