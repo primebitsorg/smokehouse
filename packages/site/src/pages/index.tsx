@@ -469,7 +469,7 @@ export default function Home() {
 	const pageUrl = `${siteConfig.url}${siteConfig.baseUrl}`;
 
 	return (
-		<Layout title={PAGE_TITLE} description={PAGE_DESCRIPTION}>
+		<Layout noNavbar title={PAGE_TITLE} description={PAGE_DESCRIPTION}>
 			<Head>
 				<meta property="og:url" content={pageUrl} />
 			</Head>
