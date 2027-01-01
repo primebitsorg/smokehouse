@@ -34,17 +34,17 @@ npm run schema       # regenerate smokehouse.schema.json
 `make` targets (shell orchestration lives in `scripts/run-configs.sh`; the Makefile is a thin
 menu):
 
-| Target | What it runs |
-| --- | --- |
-| `make deps` | Download example tarballs into `examples/artifacts/` (gitignored) |
-| `make pack` | Build and pack the smokehouse tarball into `examples/artifacts/smokehouse.tgz` |
-| `make test` | Unit tests |
-| `make build` | Build the compose images (`smoke`, `nested`, `worker`) |
-| `make cli-test` | CLI self-test (`examples/e2e/cli/cli.yml`) in the `unprivileged` service |
-| `make e2e` | User-facing showcase (`examples/smoke.config.yml`) in the `smoke` service |
-| `make e2e-features` | Every `examples/e2e/features/*.yml` (single: `make e2e-config CONFIG=...`) |
+| Target                       | What it runs                                                                                              |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `make deps`                  | Download example tarballs into `examples/artifacts/` (gitignored)                                         |
+| `make pack`                  | Build and pack the smokehouse tarball into `examples/artifacts/smokehouse.tgz`                            |
+| `make test`                  | Unit tests                                                                                                |
+| `make build`                 | Build the compose images (`smoke`, `nested`, `worker`)                                                    |
+| `make cli-test`              | CLI self-test (`examples/e2e/cli/cli.yml`) in the `unprivileged` service                                  |
+| `make e2e`                   | User-facing showcase (`examples/smoke.config.yml`) in the `smoke` service                                 |
+| `make e2e-features`          | Every `examples/e2e/features/*.yml` (single: `make e2e-config CONFIG=...`)                                |
 | `make e2e-container-backend` | Every `examples/e2e/container-backend/*.yml` in `nested` (single: `make e2e-container-config CONFIG=...`) |
-| `make clean` | Remove `examples/artifacts`, `dist`, `node_modules`, `out` |
+| `make clean`                 | Remove `examples/artifacts`, `dist`, `node_modules`, `out`                                                |
 
 `.env.dev` (gitignored, `KEY=value` lines) and `make <target> LOG=verbose` forward `SMOKE_LOG`
 into the compose services so you can pick quiet/compact/verbose logs without editing manifests.
@@ -65,9 +65,9 @@ npm run build --workspace packages/site  # static build into packages/site/build
 
 Publishing: `.github/workflows/docs.yml` builds the site and deploys it to GitHub Pages on pushes
 to `main` that touch `docs/`, `packages/site/` or the workflow. The site is served at
-[smokehouse.js.org](https://smokehouse.js.org) — a [js.org](https://js.org/) subdomain whose DNS
+[smokehouse.primebits.org](https://smokehouse.primebits.org) — a [js.org](https://js.org/) subdomain whose DNS
 points at this repository's Pages site. Two repository-level settings are manual and cannot live in
-the workflow: Pages must use **Source: GitHub Actions**, and the custom domain `smokehouse.js.org`
+the workflow: Pages must use **Source: GitHub Actions**, and the custom domain `smokehouse.primebits.org`
 must be set under **Settings → Pages** (GitHub ignores a `CNAME` file when a site is deployed
 through a workflow; the committed `packages/site/static/CNAME` documents the intent and keeps a
 branch-based fallback working). The subdomain is claimed by a pull request to
@@ -76,15 +76,15 @@ branch-based fallback working). The subdomain is claimed by a pull request to
 
 ## Repo orientation
 
-| Path | What lives there |
-| --- | --- |
-| `src/` | TypeScript sources, tests beside their modules ([module map](module-map.md)), Dockerfiles |
-| `examples/smoke/` + `examples/smoke.config.yml` | User-facing showcase projects |
-| `examples/e2e/` | Runner self-tests (one feature per manifest; `cli/`, `features/`, `container-backend/`) |
-| `scripts/run-configs.sh` | Compose orchestration for config loops |
-| `compose.yml` | `smoke`, `unprivileged`, `nested` services and the build-only `worker` image |
-| `.github/workflows/` | Reusable CI, PR previews, release gate/publish, manual smoke |
-| `smokehouse.schema.json` | Generated manifest schema (committed for the `main` raw URL) |
+| Path                                            | What lives there                                                                          |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `src/`                                          | TypeScript sources, tests beside their modules ([module map](module-map.md)), Dockerfiles |
+| `examples/smoke/` + `examples/smoke.config.yml` | User-facing showcase projects                                                             |
+| `examples/e2e/`                                 | Runner self-tests (one feature per manifest; `cli/`, `features/`, `container-backend/`)   |
+| `scripts/run-configs.sh`                        | Compose orchestration for config loops                                                    |
+| `compose.yml`                                   | `smoke`, `unprivileged`, `nested` services and the build-only `worker` image              |
+| `.github/workflows/`                            | Reusable CI, PR previews, release gate/publish, manual smoke                              |
+| `smokehouse.schema.json`                        | Generated manifest schema (committed for the `main` raw URL)                              |
 
 Next: [architecture](architecture/index.md), [module map](module-map.md), [testing](testing.md),
 [release](release.md).
