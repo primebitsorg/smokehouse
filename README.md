@@ -1,5 +1,5 @@
 [![npm version](https://img.shields.io/npm/v/smokehouse)](https://www.npmjs.com/package/smokehouse)
-[![docs](https://img.shields.io/badge/docs-smokehouse.primebits.org-blue)](https://smokehouse.primebits.org)
+[![docs](https://img.shields.io/badge/docs-smokehouse.js.org-blue)](https://smokehouse.js.org)
 [![license](https://img.shields.io/github/license/primebitsorg/smokehouse)](https://github.com/primebitsorg/smokehouse/blob/main/LICENSE)
 
 # smokehouse
@@ -92,7 +92,7 @@ Compared with CI suites, Makefiles, `npm link`, `publint` or a local registry:
 
 ## Documentation
 
-Read the docs at **[smokehouse.primebits.org](https://smokehouse.primebits.org)**, or in the repository:
+Read the docs at **[smokehouse.js.org](https://smokehouse.js.org)**, or in the repository:
 
 - [Getting started](https://github.com/primebitsorg/smokehouse/blob/main/docs/getting-started.md) — install, first example, first run
 - [Philosophy](https://github.com/primebitsorg/smokehouse/blob/main/docs/philosophy.md) — why it exists, defects it catches, non-goals
