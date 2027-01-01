@@ -1,3 +1,5 @@
+import Head from '@docusaurus/Head';
+import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import Layout from '@theme/Layout';
 
 import Button from '../components/landing/Button';
@@ -17,6 +19,13 @@ import Tiles from '../components/landing/Tiles';
 import '../components/landing/landing.css';
 
 const REPO = 'https://github.com/primebitsorg/smokehouse';
+
+// The page's own metadata. Docusaurus appends the site title to the title
+// ("… | smokehouse") and writes both to <title> and og:title/<meta
+// name="description">/og:description through Layout -> PageMetadata.
+const PAGE_TITLE = 'Smoke tests for npm packages before publish';
+const PAGE_DESCRIPTION =
+	'smokehouse installs the package you are about to publish into a clean example project and runs real scenarios across Node.js versions and package managers.';
 
 // Token helpers keep the code samples readable at a glance.
 const com = (t) => ({ t, k: 'comment' });
@@ -436,11 +445,14 @@ function ReadNext() {
 }
 
 export default function Home() {
+	const {siteConfig} = useDocusaurusContext();
+	const pageUrl = `${siteConfig.url}${siteConfig.baseUrl}`;
+
 	return (
-		<Layout
-			title="smokehouse"
-			description="Clean-room smoke tests for npm packages before publish"
-		>
+		<Layout title={PAGE_TITLE} description={PAGE_DESCRIPTION}>
+			<Head>
+				<meta property="og:url" content={pageUrl} />
+			</Head>
 			<div className="landing">
 				<main>
 					<Hero />
