@@ -48,12 +48,12 @@ const exampleTree = [
 	[txt('.')],
 	[txt('├── smoke.config.yml')],
 	[txt('└── smoke/')],
-	[txt('    ├── artifacts/my-lib-1.2.3.tgz'), com('   # what npm pack produced')],
-	[txt('    └── project/'), com('                   # an ordinary npm project')],
+	[txt('    ├── artifacts/my-lib-1.2.3.tgz'.padEnd(36)), com('# what npm pack produced')],
+	[txt('    └── project/'.padEnd(36)), com('# an ordinary npm project')],
 	[txt('        ├── package.json')],
 	[txt('        └── tests/')],
-	[txt('            ├── esm.mjs'), com('            # imports the installed package')],
-	[txt('            └── legacy.cjs'), com('         # require()s it')],
+	[txt('            ├── esm.mjs'.padEnd(36)), com('# imports the installed package')],
+	[txt('            └── legacy.cjs'.padEnd(36)), com('# require()s it')],
 ];
 
 // The same checklist in two environments: your CI, against your checkout, and
@@ -82,17 +82,17 @@ const theirEnv = [
 ];
 
 const manifest = [
-	[key('node: '), com('                    # numeric, "lts" (every active LTS line) or "latest"')],
+	[key('node:'.padEnd(26)), com('# numeric, "lts" (every active LTS line) or "latest"')],
 	[val('  - lts')],
 	[val('  - 22')],
 	[],
-	[key('packages: '), com('                # installed into every run')],
+	[key('packages:'.padEnd(26)), com('# installed into every run')],
 	[val('  - smoke/artifacts/my-lib-1.2.3.tgz')],
 	[],
 	[key('tasks:')],
 	[key('  - name: '), val('modules')],
-	[key('    dir: '), val('smoke/project'), com('       # copied into a fresh workspace for every run')],
-	[key('    scripts: '), com('              # npm run <name> steps, in order')],
+	[key('    dir: '), val('smoke/project'.padEnd(17)), com('# copied into a fresh workspace for every run')],
+	[key('    scripts:'.padEnd(26)), com('# npm run <name> steps, in order')],
 	[val('      - esm')],
 	[val('      - cjs')],
 	[key('    run:')],
@@ -103,7 +103,7 @@ const manifest = [
 
 const catches = [
 	{
-		title: 'A file missing from the tarball',
+		title: 'A file missing from the package',
 		note: 'A template, locale file or WASM binary loaded at runtime works from your repo but breaks in a clean install.',
 		points: ['The example exercises it against the packed archive.'],
 	},
@@ -115,7 +115,7 @@ const catches = [
 	{
 		title: 'An undeclared dependency hidden by hoisting',
 		note: 'Your repo’s flat node_modules supplies it silently.',
-		points: ['The fresh workspace installs only what the example declares plus your tarball.'],
+		points: ['The fresh workspace installs only what the example declares plus your package.'],
 	},
 	{
 		title: 'An API newer than your engines claim',
@@ -124,7 +124,7 @@ const catches = [
 	},
 	{
 		title: 'A bin that works only from the repo',
-		note: 'The example installs the tarball and invokes the command the way a user does.',
+		note: 'The example installs your package and invokes the command the way a user does.',
 		points: ['From a fresh workspace, not from your checkout.'],
 	},
 	{
@@ -157,16 +157,16 @@ const readNext = [
 	},
 ];
 
-// The story of one loop, in the order a user meets it: the tarball, the
+// The story of one loop, in the order a user meets it: the package, the
 // example that consumes it, the manifest that names both, then the run.
 // Two steps carry the sample that belongs to them.
 const steps = [
 	{
-		title: 'Pack the tarball',
-		note: 'The stub package is the tarball npm pack builds — the exact bytes npm publish will upload.',
+		title: 'Build the package',
+		note: 'npm pack builds the package users will install — the exact bytes npm publish will upload.',
 		points: [
-			'A run installs it into a copy of your example, never into your source tree.',
-			'The example resolves your package from the tarball, never from src/.',
+			'A run installs it into a copy of your example — your source tree is only read.',
+			'The example resolves your package from that install, never from your checkout.',
 		],
 	},
 	{
@@ -180,7 +180,7 @@ const steps = [
 	},
 	{
 		title: 'Declare it in the manifest',
-		note: 'smoke.config.yml says where the example is, which tarballs to patch in, what to run and what to assert.',
+		note: 'smoke.config.yml says where the example is, which packages to patch in, what to run and what to assert.',
 		points: [
 			'node: expands into a matrix of Node versions; tasks: lists example projects and their commands.',
 			'How to build, test or serve stays in the example — the manifest only points at it.',
@@ -191,7 +191,7 @@ const steps = [
 		title: 'Run it in a fresh workspace',
 		note: 'One run is one combination of task, Node version, package manager and peer range.',
 		points: [
-			'Copy the example, patch its dependencies with the tarballs, install, run its commands, collect artifacts, clean up.',
+			'Copy the example, patch its dependencies with your packages, install, run its commands, collect artifacts, clean up.',
 			'Nothing leaks between runs or Node versions.',
 		],
 	},
@@ -206,7 +206,7 @@ const exampleCases = [
 	},
 	{
 		title: 'CLIs and dev tools',
-		note: 'The tarball installs globally; the bin runs from PATH with expect: asserting output and exit codes.',
+		note: 'The package installs globally and the bin runs from PATH, with expectations asserting its output and exit codes.',
 		points: ['Users see the exact install-and-run recipe.'],
 		cite: { href: `${REPO}/tree/main/examples/smoke/cli`, label: 'cli example →' },
 	},
@@ -217,7 +217,7 @@ const exampleCases = [
 	},
 	{
 		title: 'TypeScript packages',
-		note: 'A consumer project runs tsc --noEmit against the installed tarball, then exercises the runtime with tsx.',
+		note: 'A consumer project runs tsc --noEmit against the installed package, then exercises the runtime with tsx.',
 		points: ['Users see a setup that works under a realistic tsconfig.'],
 		cite: { href: `${REPO}/tree/main/examples/smoke/typescript`, label: 'typescript example →' },
 	},
@@ -275,7 +275,7 @@ const alternatives = [
 	},
 	{
 		title: 'npm link, workspaces, file: dependencies',
-		note: 'Point at the source directory, not the tarball.',
+		note: 'Point at the source directory, not the published package.',
 		points: ['Files filtering and package layout are never applied.'],
 	},
 	{
@@ -290,7 +290,7 @@ const alternatives = [
 	},
 	{
 		title: 'A local registry',
-		note: 'Real tarball, plus a daemon and configuration you now own.',
+		note: 'The real package, plus a daemon and configuration you now own.',
 	},
 	{
 		title: 'A hand-rolled Makefile',
@@ -307,13 +307,12 @@ function Hero() {
 			<Split>
 				<div>
 					<SectionTitle as="h1" hero>
-						Test <SectionAccent>the tarball</SectionAccent> your users will install.
+						Test what you <SectionAccent>publish</SectionAccent>, before your users do.
 					</SectionTitle>
 					<SectionLead>
-						Your CI tests the repository. Users install the tarball — and the two don't fail
-						together. smokehouse installs the exact .tgz that npm pack builds into a fresh
-						example project, then runs your install, import and CLI scenarios on every
-						Node.js version and package manager you claim to support — before you publish.
+						smokehouse installs the package npm pack produces into a clean example project,
+						the way a user would, then runs real install, import and CLI scenarios on every
+						Node.js version and package manager you claim to support.
 					</SectionLead>
 					<SectionRow>
 						<Button primary to="/docs/getting-started">
@@ -356,7 +355,7 @@ function HowItWorks() {
 		<Section
 			divided
 			title="How it works"
-			lead="Four steps, no task API: the tarball you are about to publish, an example that consumes it, a manifest that points at both, and a fresh workspace for every combination."
+			lead="Four steps, no task API: the package you are about to publish, an example that consumes it, a manifest that points at both, and a fresh workspace for every combination."
 		>
 			{steps.map((step) => (
 				<Step
@@ -375,7 +374,7 @@ function WhatAnExampleCanBe() {
 	return (
 		<Section
 			title="What an example can be"
-			lead="Because an example is a real consumer, the same files are an end-to-end test of the shipped tarball and a usage scenario users can copy — and it runs before every release, so it cannot rot."
+			lead="An example is an ordinary project that consumes your package the way a user would. The same files do three jobs at once: an end-to-end test of the published package, a usage scenario others can copy, and documentation that stays current because it runs before every release."
 		>
 			<Tiles>
 				{exampleCases.map((example) => (
