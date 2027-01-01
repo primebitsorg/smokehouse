@@ -63,6 +63,30 @@ npm run start --workspace packages/site  # dev server
 npm run build --workspace packages/site  # static build into packages/site/build
 ```
 
+The site reports anonymous pageviews, engagement, session scoring and link clicks to a self-hosted
+[Plausible](https://plausible.io/) instance through
+[`plausible-client`](https://github.com/vitonsky/plausible-client), the same client the
+[Linguist](https://github.com/translate-tools/linguist) docs site uses.
+`packages/site/src/theme/Root.tsx` swizzles `@theme/Root` to wrap the app in the provider, the
+analytics domain is derived from `url` in `docusaurus.config.js` (so a URL change cannot leave
+analytics pointing at the old hostname), and the receiving instance is a constant in that `Root.tsx`.
+The site must be registered under that domain in the Plausible instance — events for an unknown
+domain are rejected server-side and nothing shows up anywhere.
+
+Events from `localhost` are dropped, so `npm run start` stays silent by design (a `console.warn`
+says so); that is not a broken integration. Nothing is emitted into the static HTML either — the
+provider sends events from the client bundle after hydration, so `grep` the build rather than the
+markup:
+
+```sh
+npm run build --workspace packages/site
+grep -rl uxt.vitonsky.net packages/site/build/assets/js   # the analytics bundle shipped
+npm run serve --workspace packages/site -- --port 3000    # then open http://127.0.0.1:3000
+```
+
+`127.0.0.1` is not `localhost`, so the same build reports from there and DevTools → Network shows
+`POST https://uxt.vitonsky.net/api/event` with `pageview` on load and on every SPA navigation.
+
 Publishing: `.github/workflows/docs.yml` builds the site and deploys it to GitHub Pages on pushes
 to `main` that touch `docs/`, `packages/site/` or the workflow. The site is served at
 [smokehouse.js.org](https://smokehouse.js.org) — a [js.org](https://js.org/) subdomain whose DNS
